@@ -1,5 +1,4 @@
 import React, { memo, useLayoutEffect } from 'react';
-import './helper-overlay.scss';
 import { HelperStatus } from '../contexts';
 
 const setStyleToSiblings = (setStyle: (style: CSSStyleDeclaration) => void) => {
@@ -28,13 +27,11 @@ export const HelperOverlay = memo((props: { helperStatus: HelperStatus }) => {
     if (props.helperStatus !== idleStatus)
         return null;
 
-    return <>
-        <div className="helper-overlay__component">
-            <span className="__text">
-                The session has expired
-            </span>
-            <br /><br />
-            <a className="__link" href="/_polo_/">Return to dashboard</a>
+    return <div className="overlay" role="alertdialog" aria-label="The session has expired">
+        <div className="card">
+            <div className="title">The session has expired</div>
+            <div className="text">It stopped after a while without visits. Polo can start it again.</div>
+            <a href="/_polo_/">Back to Polo</a>
         </div>
-    </>;
+    </div>;
 }, (prev, next) => prev.helperStatus === next.helperStatus);

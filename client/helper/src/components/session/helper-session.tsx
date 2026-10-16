@@ -1,98 +1,190 @@
 import { APIRequestResult } from '@polo/common/api/common';
-import { IAPISession, retrieveSessionStatusAPI, untrackSessionAPI } from '@polo/common/api/session';
-import React, { memo, useEffect, useRef, useState } from 'react';
-import { HelperStatus, HelperStatusContext } from '../contexts';
-import { expiredAgeValue, noExpirationAgeValue } from '../status/helper-status-provider';
-import { SessionAge } from './helper-session-age';
-import { LinkIcon } from '@heroicons/react/outline';
-import './helper-session.scss';
+import { IAPISession, retrieveLogsAndStatusAPI, untrackSessionAPI } from '@polo/common/api/session';
+import { ISessionLog } from '@polo/common/state/types';
 import { useClipboard } from '@polo/common/components/hooks/use-clipboard';
+import React, { useContext, useEffect, useRef, useState } from 'react';
+import { HelperStatusContext } from '../contexts';
+import { expiredAgeValue, noExpirationAgeValue } from '../status/helper-status-provider';
+import { Icon, PoloMark } from '../icons';
+
+type TView = 'collapsed' | 'menu' | 'confirm' | 'logs';
 
 type TProps = {
     session: IAPISession;
+    right?: boolean;
 }
 
-export const HelperSession = (props: TProps) => {
+// Under five minutes left, the timer and its bar turn red
+const expiringSeconds = 300;
 
-    const [open, setOpen] = useState(false);
+const formatTime = (seconds: number) => {
+    const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60), s = seconds % 60;
+    return (h ? `${h}:${String(m).padStart(2, '0')}` : `${m}`) + ':' + String(s).padStart(2, '0');
+};
+
+const levelColors: Record<string, string> = {
+    info: 'var(--ok)', warn: 'var(--ok)', stderr: 'var(--warn)', error: 'var(--warn)', critical: 'var(--warn)',
+    stdin: 'var(--faint)', stdout: 'var(--faint)', debug: 'var(--fainter)', trace: 'var(--fainter)',
+};
+
+const ansi = /\x1b\[[0-9;?]*[A-Za-z]/g;
+
+export const HelperSession = ({ session, right }: TProps) => {
+    const [view, setView] = useState<TView>('collapsed');
+    const [copied, setCopied] = useState<'link' | 'perma' | null>(null);
+    const copyTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     const copy = useClipboard();
+    const { age } = useContext(HelperStatusContext);
 
-    const detach = async () => {
+    // The bar shows the time left out of the longest seen (the inactivity timeout)
+    const total = useRef(Math.max(age, 1));
+    if (age > total.current) total.current = age;
+    const expires = session.age > noExpirationAgeValue && session.age > expiredAgeValue;
+    const expiring = expires && age < expiringSeconds;
+    const time = formatTime(Math.max(age, 0));
+
+    useEffect(() => () => clearTimeout(copyTimeout.current), []);
+
+    const pathSuffix = () => {
+        const path = location.pathname + location.search;
+        return path === '/' ? '' : path;
+    };
+    const copyURL = (which: 'link' | 'perma') => {
+        copy(`${location.origin}${which === 'link' ? session.smartURL : session.permalink}${pathSuffix()}`);
+        clearTimeout(copyTimeout.current);
+        setCopied(which);
+        copyTimeout.current = setTimeout(() => setCopied(null), 1600);
+    };
+    const leave = async () => {
         const untrack = await untrackSessionAPI();
         if (untrack.result === APIRequestResult.SUCCEEDED) {
             location.href = '/_polo_/';
         }
-    }
+    };
 
-    const age =
-        props.session.age > noExpirationAgeValue &&
-        props.session.age > expiredAgeValue;
+    const timer = expires && <span className={`time ${expiring ? '--expiring' : ''}`}>{time}</span>;
+    const collapse = () => setView('collapsed');
 
-    const copySmartURL = () => {
-        let fullpath = location.pathname + location.search;
-        fullpath = fullpath === '/' ? '' : fullpath;
-        copy(`${location.origin}${props.session.smartURL}${fullpath}`);
-        setOpen(false);
-    }
+    return <div className={`helper ${right ? '--right' : ''}`}>
+        {view === 'collapsed' && <button className="pill" onClick={() => setView('menu')} aria-label="Open the Polo session helper">
+            <PoloMark />
+            <span className="divider" />
+            <span className="name"><Icon name="branch" className="branch-icon" /><span>{session.displayName}</span></span>
+            {timer}
+            <Icon name="up" className="branch-icon" />
+        </button>}
 
-    const copyPermalink = () => {
-        let fullpath = location.pathname + location.search;
-        fullpath = fullpath === '/' ? '' : fullpath;
-        copy(`${location.origin}${props.session.permalink}${fullpath}`);
-        setOpen(false);
-    }
-    const goToLogs = () => location.href = `/_polo_/session/${props.session.uuid}/logs`;
-
-    return <div className={`helper-session__component background-hover ${open ? '--open' : ''}`}>
-        <div className={`__visible ${open ? '--open' : ''}`} onClick={() => setOpen(open => !open)}>
-            <div className="__content">
-                <div className="__checkout">
-                    <span>On <b className="__checkout-title" title={props.session.displayName}>{props.session.displayName}</b></span>
-                </div>
-                {age && <div className="__info">
-                    <SessionAge />
-                </div>}
+        {(view === 'menu' || view === 'confirm') && <div className="panel" role="dialog" aria-label="Polo session">
+            <div className="head">
+                <span className="eyebrow">Session</span>
+                <button className="icon-button" onClick={collapse} aria-label="Close"><Icon name="down" /></button>
             </div>
-            <span className="__icon-container">
-                <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 -3 24 24" stroke="currentColor" width={16} height={16}>
-                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
-                </svg>
-            </span>    
-        </div>
-        
-        <div className="__collapsible">
-            {props.session.smartURL &&
-                <div className="__shortcut" onClick={copySmartURL}>
-                    <span className="__desc">Copy link</span>
-                    <div className="__icon-container">
-                        <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" width={16} height={16}>
-                            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M8 5H6a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2v-1M8 5a2 2 0 002 2h2a2 2 0 002-2M8 5a2 2 0 012-2h2a2 2 0 012 2m0 0h2a2 2 0 012 2v3m2 4H10m0 0l3-3m-3 3l3 3" />
-                        </svg>
-                    </div>
+            <div className="details">
+                <span className="name"><Icon name="branch" className="branch-icon" /><span title={session.displayName}>{session.displayName}</span></span>
+                {session.commitMessage && <span className="message" title={session.commitMessage}>{session.commitMessage.split('\n')[0]}</span>}
+                <span className="ids">{session.commitID.slice(0, 7)} · {session.uuid.slice(0, 8)}</span>
+            </div>
+            {expires && <div className="expiry">
+                <div className="row">
+                    <span className="label">Expires in</span>
+                    {timer}
                 </div>
+                <div className="bar"><div className={expiring ? '--expiring' : ''} style={{ width: `${Math.max(0, Math.min(100, age / total.current * 100))}%` }} /></div>
+            </div>}
+
+            {view === 'confirm' && <div className="confirm">
+                <div>
+                    <div className="title">Leave this session?</div>
+                    <div className="text">You'll go back to Polo. The session keeps running until it expires.</div>
+                </div>
+                <div className="buttons">
+                    <button className="text-button" onClick={() => setView('menu')}>Stay</button>
+                    <button className="danger-button" onClick={leave}>Leave <Icon name="exit" /></button>
+                </div>
+            </div>}
+
+            {view === 'menu' && <div className="actions">
+                {session.smartURL && <button className="action" onClick={() => copyURL('link')}>
+                    <Icon name={copied === 'link' ? 'check' : 'clipboard'} className={copied === 'link' ? '--done' : ''} />
+                    {copied === 'link' ? 'Link copied' : 'Copy link'}
+                </button>}
+                <button className="action" onClick={() => copyURL('perma')}>
+                    <Icon name={copied === 'perma' ? 'check' : 'link'} className={copied === 'perma' ? '--done' : ''} />
+                    {copied === 'perma' ? 'Permalink copied' : 'Copy permalink'}
+                </button>
+                <button className="action" onClick={() => setView('logs')}>
+                    <Icon name="logs" /><span className="grow">View logs</span><Icon name="right" className="chevron" />
+                </button>
+                <div className="separator" />
+                <button className="action --exit" onClick={() => setView('confirm')}><Icon name="exit" />Exit session</button>
+            </div>}
+        </div>}
+
+        {view === 'logs' && <div className="panel --logs" role="dialog" aria-label="Build logs">
+            <div className="logs-head">
+                <button className="icon-button" onClick={() => setView('menu')} aria-label="Back"><Icon name="back" /></button>
+                <span className="title">Build logs</span>
+                <span className="branch"><Icon name="branch" /><span>{session.displayName}</span></span>
+                {timer || <span className="time" />}
+                <button className="icon-button" onClick={collapse} aria-label="Close"><Icon name="down" /></button>
+            </div>
+            <HelperLogs uuid={session.uuid} />
+        </div>}
+    </div>;
+};
+
+/** HelperLogs follows the logs of the session while it is shown, newest at the bottom */
+const HelperLogs = ({ uuid }: { uuid: string }) => {
+    const [logs, setLogs] = useState<ISessionLog[] | null>(null);
+    const container = useRef<HTMLDivElement>(null);
+    const stick = useRef(true);
+
+    useEffect(() => {
+        let cancelled = false;
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        const known = new Map<string, ISessionLog>();
+        const poll = async () => {
+            const last = Array.from(known.keys()).pop();
+            const response = await retrieveLogsAndStatusAPI(uuid, last);
+            if (cancelled) return;
+            if (response.result === APIRequestResult.SUCCEEDED) {
+                let changed = known.size === 0;
+                for (const log of response.payload.logs) {
+                    if (!known.has(log.uuid)) {
+                        known.set(log.uuid, log);
+                        changed = true;
+                    }
+                }
+                if (changed) setLogs(Array.from(known.values()));
+            } else {
+                setLogs(logs => logs ?? []);
             }
-            <div className="__shortcut" onClick={copyPermalink}>
-                <span className="__desc">Copy permalink</span>
-                <div className="__icon-container">
-                    <LinkIcon width="14" height="14" />
-                </div>
-            </div>
-            <div className="__shortcut" onClick={goToLogs}>
-                <span className="__desc">View logs</span>
-                <div className="__icon-container">
-                    <svg xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24" stroke="currentColor" width={16} height={16}>
-                        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h16M4 12h16m-7 6h7" />
-                    </svg>
-                </div>
-            </div>
-            <div className="__shortcut" onClick={detach}>
-                <span className="__desc">Exit</span>
-                <div className="__icon-container">
-                    <svg className="__icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor" width={16} height={16}>
-                        <path fillRule="evenodd" d="M3 3a1 1 0 00-1 1v12a1 1 0 102 0V4a1 1 0 00-1-1zm10.293 9.293a1 1 0 001.414 1.414l3-3a1 1 0 000-1.414l-3-3a1 1 0 10-1.414 1.414L14.586 9H7a1 1 0 100 2h7.586l-1.293 1.293z" clipRule="evenodd" />
-                    </svg>
-                </div>
-            </div>
-        </div>
-    </div>
-}
+            timeout = setTimeout(poll, 2000);
+        };
+        poll();
+        return () => {
+            cancelled = true;
+            clearTimeout(timeout);
+        };
+    }, [uuid]);
+
+    // Follows the end, unless the reader scrolled up
+    useEffect(() => {
+        const el = container.current;
+        if (el && stick.current) el.scrollTop = el.scrollHeight;
+    }, [logs]);
+
+    return <div className="logs" ref={container}
+        onScroll={e => {
+            const el = e.currentTarget;
+            stick.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 24;
+        }}>
+        {logs === null && <span className="empty">Loading…</span>}
+        {logs !== null && logs.length === 0 && <span className="empty">No logs.</span>}
+        {logs?.map(log => <div className="log" key={log.uuid}>
+            <span className="when">{new Date(log.when).toLocaleTimeString([], { hour12: false })}</span>
+            <span className="level" style={{ color: levelColors[log.type] ?? 'var(--faint)' }}>{log.type}</span>
+            <span className="message">{log.message.replace(ansi, '')}</span>
+        </div>)}
+    </div>;
+};

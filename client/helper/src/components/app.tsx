@@ -1,7 +1,7 @@
 import { IAPISession } from '@polo/common/api/session';
 import React from 'react';
 import { createRoot, Root } from 'react-dom/client';
-import './app.scss';
+import styles from './helper.css?inline';
 import { HelperSession } from './session/helper-session';
 import { HelperStatusContext } from './contexts';
 import { HelperOverlay } from './overlay/helper-overlay';
@@ -9,6 +9,7 @@ import { HelperStatusProvider } from './status/helper-status-provider';
 
 type TProps = {
     session: IAPISession;
+    right: boolean;
 }
 export const App = (props: TProps) => {
 
@@ -28,15 +29,29 @@ export const App = (props: TProps) => {
         <HelperStatusContext.Consumer>
             {({ helperStatus }) => <HelperOverlay helperStatus={helperStatus} />}
         </HelperStatusContext.Consumer>
-        <div className="session-helper__component">
-            <HelperSession session={props.session} />
-        </div>
+        <HelperSession session={props.session} right={props.right} />
     </HelperStatusProvider>
 };
 
-const mount = (element: HTMLElement) => {
-    const root = createRoot(element);
-    root.render(<App session={window.currentSession} />);
+// The helper lives in a shadow root: the page's CSS cannot break it, and its own CSS
+// cannot leak into the page (F5)
+const mount = (host: HTMLElement) => {
+    const right = host.getAttribute('data-pos-x') === 'right';
+    const top = host.getAttribute('data-pos-y') === 'top';
+    Object.assign(host.style, {
+        position: 'fixed',
+        zIndex: '2147483000',
+        [right ? 'right' : 'left']: '16px',
+        [top ? 'top' : 'bottom']: '16px',
+    });
+    const shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
+    shadow.replaceChildren();
+    const style = document.createElement('style');
+    style.textContent = styles;
+    const container = document.createElement('div');
+    shadow.append(style, container);
+    const root = createRoot(container);
+    root.render(<App session={window.currentSession} right={right} />);
     return root;
 };
 
