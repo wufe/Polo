@@ -3,6 +3,7 @@ package background
 import (
 	"context"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"path"
@@ -63,10 +64,11 @@ func (w *SessionHealthcheckWorker) startHealthchecking(session *models.Session) 
 		healthcheck := conf.Healthcheck
 		headers := conf.Headers
 		host := conf.Host
+		interval := intervalFromSeconds(healthcheck.RetryInterval)
 
 		retryCount := 0
 
-		time.Sleep(time.Duration(healthcheck.RetryInterval) * time.Second)
+		time.Sleep(interval)
 
 		for {
 			// Failed or destroyed
@@ -84,33 +86,15 @@ func (w *SessionHealthcheckWorker) startHealthchecking(session *models.Session) 
 				return
 			}
 			target.Path = path.Join(target.Path, healthcheck.URL)
-			client := &http.Client{
-				Timeout: time.Duration(healthcheck.Timeout) * time.Second,
-			}
-			req, err := http.NewRequest(
-				healthcheck.Method,
-				target.String(),
-				nil,
-			)
+
+			healthy, err := probe(healthcheck.RequestConfiguration, target.String(), headers, host)
 			if err != nil {
-				w.log.Errorln("Could not build HTTP request", req)
+				w.log.Debugf("Healthcheck of session %s: %s", session.UUID, err.Error())
 			}
-			ctx, cancel := context.WithTimeout(context.Background(), time.Duration(healthcheck.Timeout)*time.Second)
-			req.WithContext(ctx)
-			err = headers.ApplyTo(req)
-			if err != nil {
-				w.log.Errorf("Error applying headers to the request: %s", err.Error())
-			}
-			if host != "" {
-				req.Header.Add("Host", host)
-				req.Host = host
-			}
-			response, err := client.Do(req)
-			cancel()
-			if err != nil || response.StatusCode != healthcheck.Status {
+			if !healthy {
 				retryCount++
 
-				if session.Status == models.SessionStatusStarted {
+				if session.GetStatus() == models.SessionStatusStarted {
 					session.LogWarn([]byte("Session health degraded"))
 					session.SetStatus(models.SessionStatusDegraded)
 				}
@@ -144,8 +128,66 @@ func (w *SessionHealthcheckWorker) startHealthchecking(session *models.Session) 
 				retryCount = 0
 			}
 
-			time.Sleep(time.Duration(healthcheck.RetryInterval) * time.Second)
+			time.Sleep(interval)
 
 		}
 	}()
+}
+
+// minProbeInterval keeps a misconfigured (zero or tiny) interval from
+// turning the healthcheck into a busy loop against the session
+const minProbeInterval = 100 * time.Millisecond
+
+// intervalFromSeconds converts a configured number of seconds, possibly fractional
+// (retry_interval: 0.5), into a duration. Converting the float to a Duration first
+// truncated it: 1.5 became 1s and 0.5 became 0.
+func intervalFromSeconds(seconds float32) time.Duration {
+	interval := time.Duration(float64(seconds) * float64(time.Second))
+	if interval < minProbeInterval {
+		return minProbeInterval
+	}
+	return interval
+}
+
+// probeClient is shared by every healthcheck and warmup request, so connections get reused.
+// Timeouts come from each request's context.
+var probeClient = &http.Client{
+	Transport: &http.Transport{
+		Proxy:               http.ProxyFromEnvironment,
+		MaxIdleConnsPerHost: 2,
+		IdleConnTimeout:     30 * time.Second,
+	},
+}
+
+// probe sends one request described by conf to url,
+// and tells whether it answered with the expected status code
+func probe(conf models.RequestConfiguration, url string, headers models.Headers, host string) (bool, error) {
+	timeout := time.Duration(conf.Timeout) * time.Second
+	if timeout <= 0 {
+		timeout = 20 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, conf.Method, url, nil)
+	if err != nil {
+		return false, fmt.Errorf("could not build the request: %w", err)
+	}
+	// A malformed header is skipped (and reported when the configuration is loaded)
+	headers.ApplyTo(req)
+	if host != "" {
+		req.Header.Add("Host", host)
+		req.Host = host
+	}
+	response, err := probeClient.Do(req)
+	if err != nil {
+		return false, err
+	}
+	// Drain (up to a limit) and close the body, or the connection leaks
+	io.Copy(io.Discard, io.LimitReader(response.Body, 64<<10))
+	response.Body.Close()
+	if response.StatusCode != conf.Status {
+		return false, fmt.Errorf("received status code %d, wanted %d", response.StatusCode, conf.Status)
+	}
+	return true, nil
 }

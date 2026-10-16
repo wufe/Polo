@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"time"
 
 	"github.com/google/uuid"
@@ -76,12 +75,11 @@ func (w *SessionBuildWorker) RequestNewSession(buildInput *queues.SessionBuildIn
 	return w.mediator.BuildSession.Enqueue(buildInput.Checkout, buildInput.Application, buildInput.PreviousSession, buildInput.SessionsToBeReplaced, buildInput.DetectBranchOrTag)
 }
 
-func (w *SessionBuildWorker) acceptSessionBuild(input *queues.SessionBuildInput) *queues.SessionBuildResult {
-
-	var result *queues.SessionBuildResult
+func (w *SessionBuildWorker) acceptSessionBuild(input *queues.SessionBuildInput) (result *queues.SessionBuildResult) {
 
 	defer func() {
 		if err := recover(); err != nil {
+			w.log.Errorf("Session build request for %s failed: %v", input.Checkout, err)
 			result = &queues.SessionBuildResult{
 				Result:        queues.SessionBuildResultFailed,
 				FailingReason: fmt.Errorf("uncaught error: %v", err).Error(),
@@ -140,9 +138,12 @@ func (w *SessionBuildWorker) acceptSessionBuild(input *queues.SessionBuildInput)
 		})
 	}
 
-	// Build new alias
-	sessionsNames := w.sessionStorage.GetAllSessionsNames()
-	session.Alias = models.NewSessionAlias(sessionsNames)
+	// Build new alias, unless the session is being retried:
+	// links shared during the first attempt keep working
+	if !recyclingPreviousSession || session.Alias == "" {
+		sessionsNames := w.sessionStorage.GetAllSessionsNames()
+		session.Alias = models.NewSessionAlias(sessionsNames)
+	}
 
 	appBus.PublishEvent(models.ApplicationEventTypeSessionBuild, input.Application, session)
 
@@ -252,8 +253,9 @@ func (w *SessionBuildWorker) buildSession(session *models.Session) {
 	appStartupTimeout := conf.Startup.Timeout
 	appHealthcheck := conf.Healthcheck
 
-	sessionStartContext, cancelSessionStart := context.WithTimeout(context.Background(), time.Second*time.Duration(appStartupTimeout))
-	sessionStartContext, cancelSessionStart = context.WithCancel(sessionStartContext)
+	sessionStartTimeoutContext, cancelSessionStartTimeout := context.WithTimeout(context.Background(), time.Second*time.Duration(appStartupTimeout))
+	defer cancelSessionStartTimeout()
+	sessionStartContext, cancelSessionStart := context.WithCancel(sessionStartTimeoutContext)
 	defer session.Context.
 		Named(models.SessionBuildContextKey).
 		With(sessionStartContext, cancelSessionStart).
@@ -336,7 +338,7 @@ func (w *SessionBuildWorker) buildSession(session *models.Session) {
 	calcBuildMetrics()
 	w.sessionStorage.Update(session)
 
-	if appHealthcheck == (models.Healthcheck{}) {
+	if !appHealthcheck.IsEnabled() {
 		if session.Status != models.SessionStatusStarted {
 			w.mediator.StartSession.Enqueue(queues.SessionStartInput{
 				Session: session,
@@ -396,7 +398,7 @@ func (w *SessionBuildWorker) execCommands(ctx context.Context, session *models.S
 				}
 			} else {
 				w.sessionStorage.Update(session)
-				if command.StartHealthchecking && !healthcheckingStarted && appHealthcheck != (models.Healthcheck{}) {
+				if command.StartHealthchecking && !healthcheckingStarted && appHealthcheck.IsEnabled() {
 					w.mediator.HealthcheckSession.Enqueue(queues.SessionHealthcheckInput{
 						Session: session,
 					})
@@ -441,65 +443,28 @@ func (w *SessionBuildWorker) execWarmups(ctx context.Context, session *models.Se
 }
 
 func (w *SessionBuildWorker) execWarmup(ctx context.Context, session *models.Session, conf models.ApplicationConfiguration, warmup models.Warmup, warmups models.Warmups) (bool, string, error) {
-	reqCtx := ctx
-
 	retryCount := 0
 
 	for {
-		var client *http.Client
-		cancelCtx := func() {}
-		if warmup.Timeout != -1 {
-			timeout := 60
-			if warmup.Timeout > 0 {
-				timeout = warmup.Timeout
-			}
-			timeCtx, cancel := context.WithTimeout(reqCtx, time.Duration(timeout)*time.Second)
-			reqCtx = timeCtx
-			cancelCtx = func() {
-				cancel()
-			}
-			defer cancelCtx()
-			client = &http.Client{
-				Timeout: time.Duration(timeout) * time.Second,
-			}
-		} else {
-			client = &http.Client{}
-		}
-
 		url := session.Variables.ApplyTo(warmup.URL)
 		session.LogTrace([]byte(fmt.Sprintf("Requesting warmup URL %s", url)))
-		req, err := http.NewRequest(warmup.Method, url, nil)
-		if err != nil {
-			return false, url, err
-		}
-		req.WithContext(reqCtx)
-		err = conf.Headers.ApplyTo(req)
-		if err != nil {
-			return false, url, err
-		}
-		if conf.Host != "" {
-			req.Header.Add("Host", conf.Host)
-			req.Host = conf.Host
-		}
-		response, err := client.Do(req)
-		if err != nil || response.StatusCode != warmup.Status {
 
-			retryCount++
-
-			if err != nil {
-				session.LogTrace([]byte(fmt.Sprintf("Warmup error: %s", err.Error())))
-			} else {
-				session.LogTrace([]byte(fmt.Sprintf("Warmup error: received status code %d, wanted %d", response.StatusCode, warmup.Status)))
-			}
-
-			if retryCount >= warmups.MaxRetries {
-				return false, url, fmt.Errorf("Warmup did not return successfull status code")
-			}
-
-			time.Sleep(time.Duration(warmups.RetryInterval) * time.Second)
-			cancelCtx()
-		} else {
+		success, err := probe(warmup.RequestConfiguration, url, conf.Headers, conf.Host)
+		if success {
 			return true, url, nil
+		}
+
+		retryCount++
+		session.LogTrace([]byte(fmt.Sprintf("Warmup error: %s", err.Error())))
+
+		if retryCount >= warmups.MaxRetries {
+			return false, url, fmt.Errorf("Warmup did not return successfull status code")
+		}
+
+		select {
+		case <-ctx.Done():
+			return false, url, ctx.Err()
+		case <-time.After(time.Duration(warmups.RetryInterval) * time.Second):
 		}
 	}
 }
