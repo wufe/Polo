@@ -93,7 +93,7 @@ func main() {
 		}
 		w.Write([]byte("ok"))
 	})
-	mux.HandleFunc("/echo", func(w http.ResponseWriter, r *http.Request) {
+	echo := func(w http.ResponseWriter, r *http.Request) {
 		headers := map[string]string{}
 		for k, v := range r.Header {
 			headers[k] = strings.Join(v, ",")
@@ -108,7 +108,8 @@ func main() {
 			"host":    r.Host,
 			"headers": headers,
 		})
-	})
+	}
+	mux.HandleFunc("/echo", echo)
 	mux.HandleFunc("/gzip.html", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Content-Encoding", "gzip")
@@ -132,5 +133,14 @@ func main() {
 		w.Write([]byte(page(r.URL.Path)))
 	})
 
-	log.Fatal(http.ListenAndServe(fmt.Sprintf("127.0.0.1:%d", *port), mux))
+	// /echo... is answered before the ServeMux, which would clean (redirect) the path:
+	// tests check the path exactly as Polo forwarded it
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(strings.ToLower(r.URL.Path), "/echo") {
+			echo(w, r)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	})
+	log.Fatal(http.ListenAndServe(fmt.Sprintf("127.0.0.1:%d", *port), handler))
 }
