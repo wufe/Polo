@@ -63,8 +63,9 @@ func (w *SessionFilesystemWorker) buildStructureCopying(session *models.Session,
 	sessionCommitFolder := filepath.Join(session.Application.Folder, checkout)
 	sessionCommit := session.CommitID
 
-	// If the folder exists delete it
-	if _, err := os.Stat(sessionCommitFolder); err != nil {
+	// If the folder exists delete it: the condition was inverted, so stale
+	// files from a previous build survived into the copy
+	if _, err := os.Stat(sessionCommitFolder); err == nil {
 		session.LogInfo([]byte(fmt.Sprintf("Removing folder %s", sessionCommitFolder)))
 		err := os.RemoveAll(sessionCommitFolder)
 		if err != nil {

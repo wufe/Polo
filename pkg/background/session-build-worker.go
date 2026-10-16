@@ -92,6 +92,44 @@ func (w *SessionBuildWorker) acceptSessionBuild(input *queues.SessionBuildInput)
 	conf := input.Application.GetConfiguration()
 	appMaxConcurrentSessions := conf.MaxConcurrentSessions
 
+	var basedOnPreviousSession bool
+	var recyclingPreviousSession bool
+
+	if input.PreviousSession != nil {
+		basedOnPreviousSession = true
+		killReason := input.PreviousSession.GetKillReason()
+		switch killReason {
+		case models.KillReasonBuildFailed, models.KillReasonHealthcheckFailed:
+			recyclingPreviousSession = true
+		default:
+		}
+	}
+
+	var commitID string
+	var commitFound bool
+	input.Application.WithRLock(func(a *models.Application) {
+		commitID, commitFound = a.ObjectsToHashMap[input.Checkout]
+	})
+
+	if !basedOnPreviousSession && commitFound {
+		// Check if someone else just requested the same type of session
+		// looking through all open session and comparing applications and checkouts.
+		// Done before the limits: at the limit, asking for a session that already
+		// exists used to fail
+		sessionAlreadyBeingBuilt := w.sessionStorage.GetAliveApplicationSessionByCommitID(
+			commitID,
+			input.Application,
+		)
+		if sessionAlreadyBeingBuilt != nil {
+			// Not in the session logs: forward links ask for their session on every request
+			w.log.Tracef("Another session with the UUID %s has already being requested for checkout %s", sessionAlreadyBeingBuilt.UUID, input.Checkout)
+			return &queues.SessionBuildResult{
+				Result:  queues.SessionBuildResultAlreadyBuilt,
+				Session: sessionAlreadyBeingBuilt,
+			}
+		}
+	}
+
 	aliveCount := len(w.sessionStorage.GetAllAliveSessions())
 	if aliveCount >= w.global.MaxConcurrentSessions {
 		return &queues.SessionBuildResult{
@@ -104,19 +142,6 @@ func (w *SessionBuildWorker) acceptSessionBuild(input *queues.SessionBuildInput)
 		return &queues.SessionBuildResult{
 			Result:        queues.SessionBuildResultFailed,
 			FailingReason: "Reached maximum concurrent sessions for this application",
-		}
-	}
-
-	var basedOnPreviousSession bool
-	var recyclingPreviousSession bool
-
-	if input.PreviousSession != nil {
-		basedOnPreviousSession = true
-		killReason := input.PreviousSession.GetKillReason()
-		switch killReason {
-		case models.KillReasonBuildFailed, models.KillReasonHealthcheckFailed:
-			recyclingPreviousSession = true
-		default:
 		}
 	}
 
@@ -155,8 +180,7 @@ func (w *SessionBuildWorker) acceptSessionBuild(input *queues.SessionBuildInput)
 	conf = session.GetConfiguration()
 	appPort := conf.Port
 
-	commitID, ok := input.Application.ObjectsToHashMap[input.Checkout]
-	if !ok {
+	if !commitFound {
 		return &queues.SessionBuildResult{
 			Result:        queues.SessionBuildResultFailed,
 			FailingReason: fmt.Sprintf("Could not find the hash of the selected checkout %s", input.Checkout),
@@ -209,22 +233,6 @@ func (w *SessionBuildWorker) acceptSessionBuild(input *queues.SessionBuildInput)
 		session.DisplayName = session.Alias
 	} else {
 		session.DisplayName = input.Checkout
-	}
-
-	if !basedOnPreviousSession {
-		// Check if someone else just requested the same type of session
-		// looking through all open session and comparing applications and checkouts
-		sessionAlreadyBeingBuilt := w.sessionStorage.GetAliveApplicationSessionByCommitID(
-			commitID,
-			input.Application,
-		)
-		if sessionAlreadyBeingBuilt != nil {
-			session.LogWarn([]byte(fmt.Sprintf("Another session with the UUID %s has already being requested for checkout %s", sessionAlreadyBeingBuilt.UUID, input.Checkout)))
-			return &queues.SessionBuildResult{
-				Result:  queues.SessionBuildResultAlreadyBuilt,
-				Session: sessionAlreadyBeingBuilt,
-			}
-		}
 	}
 
 	session.LogInfo([]byte(fmt.Sprintf("Session target is %s", session.GetTarget())))

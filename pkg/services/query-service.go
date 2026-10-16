@@ -1,7 +1,7 @@
 package services
 
 import (
-	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/go-git/go-git/v5/plumbing/object"
@@ -131,19 +131,20 @@ func (s *QueryService) GetMatchingCheckoutBySmartUrl(rawInput string) (checkout 
 		return "", "", "", false, nil
 	}
 
-	// First of all, we check for a RUNNING (started) session with the same checkout
+	// First of all, we check for a RUNNING (started) session with the same checkout.
+	// The URL is formed like /s/<branch> or /s/<branch>/<path>: with both "feature" and
+	// "feature/x", /s/feature/x/page is "feature/x", the longest match.
 	sessions := s.sessionStorage.GetAliveApplicationSession(defaultApp)
+	startedByCheckout := map[string]*models.Session{}
 	for _, session := range sessions {
-		if session.Status == models.SessionStatusStarted {
-			if session.Checkout == rawInput {
-				// In case the url is formed like /s/<branch>
-				return rawInput, defaultApp.GetConfiguration().Name, "", true, session
-			} else if strings.HasPrefix(rawInput, session.Checkout+"/") {
-				// In case the url is formed like /s/<branch>/<path>
-				path := strings.Replace(rawInput, fmt.Sprintf(`%s/`, session.Checkout), "", 1)
-				return session.Checkout, defaultApp.GetConfiguration().Name, path, true, session
+		if session.GetStatus() == models.SessionStatusStarted {
+			if _, exists := startedByCheckout[session.Checkout]; !exists {
+				startedByCheckout[session.Checkout] = session
 			}
 		}
+	}
+	if checkout, path, found := longestCheckoutMatch(rawInput, mapKeys(startedByCheckout), true); found {
+		return checkout, defaultApp.GetConfiguration().Name, path, true, startedByCheckout[checkout]
 	}
 
 	// Then we check by all existing objects (tag, branch, commit)
@@ -152,17 +153,42 @@ func (s *QueryService) GetMatchingCheckoutBySmartUrl(rawInput string) (checkout 
 	defaultApp.WithRLock(func(a *models.Application) {
 		objectsToHashMap = a.ObjectsToHashMap
 	})
-	for k := range objectsToHashMap {
-		if k == rawInput {
-			// In case the url is formed like /s/<branch>
-			return rawInput, defaultApp.GetConfiguration().Name, "", true, nil
-		} else if strings.HasPrefix(rawInput, k+"/") {
-			// In case the url is formed like /s/<branch>/<path>
-			path := strings.Replace(rawInput, fmt.Sprintf(`%s/`, k), "", 1)
-			return k, defaultApp.GetConfiguration().Name, path, true, nil
-		}
+	if checkout, path, found := longestCheckoutMatch(rawInput, mapKeys(objectsToHashMap), true); found {
+		return checkout, defaultApp.GetConfiguration().Name, path, true, nil
 	}
 	return "", "", "", false, nil
+}
+
+// longestCheckoutMatch finds the longest checkout (branch, tag or commit) input starts with,
+// followed by "/" or by nothing, and returns it with the rest of input.
+// Map iteration order used to decide between "feature" and "feature/x".
+// With trimSlash, the "/" separating the checkout from the rest is not returned.
+func longestCheckoutMatch(input string, checkouts []string, trimSlash bool) (checkout string, rest string, found bool) {
+	for _, candidate := range checkouts {
+		if candidate == "" || len(candidate) <= len(checkout) {
+			continue
+		}
+		if input == candidate || strings.HasPrefix(input, candidate+"/") {
+			checkout = candidate
+			found = true
+		}
+	}
+	if !found {
+		return "", "", false
+	}
+	rest = strings.TrimPrefix(input, checkout)
+	if trimSlash {
+		rest = strings.TrimPrefix(rest, "/")
+	}
+	return checkout, rest, true
+}
+
+func mapKeys[V any](m map[string]V) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	return keys
 }
 
 func (s *QueryService) GetMatchingCheckoutByPermalink(rawInput string) (checkout string, application string, path string, found bool) {
@@ -254,24 +280,22 @@ func (s *QueryService) GetMatchingCheckoutByForwardLink(rawInput string) (checko
 		objectsToHashMap = a.ObjectsToHashMap
 	})
 
-	for commitOrName := range objectsToHashMap {
-		commitOrNamePrefix := commitOrName
-		if strings.HasPrefix(rawInput, commitOrNamePrefix) {
-			// We found a match
-			// Strip the prefix and continue
-			rawInput := strings.TrimPrefix(rawInput, commitOrNamePrefix)
-			return commitOrName, foundAppName, rawInput, true
-		}
+	// The longest checkout wins ("feature/x" over "feature"), and it must end at a "/":
+	// "feature-2/page" used to match "feature", leaving "-2/page" as the path
+	if commitOrName, rest, found := longestCheckoutMatch(rawInput, mapKeys(objectsToHashMap), false); found {
+		return commitOrName, foundAppName, rest, true
 	}
 
 	// Format: /<path>?
 	// No commits, branchs, tags or objects in general found.
-	// Try to fallback on the branch flagged as "main"
+	// Try to fallback on the branch flagged as "main" (the first one, by name)
 	var branchesMap map[string]*models.Branch
 	foundApp.WithRLock(func(a *models.Application) {
 		branchesMap = a.BranchesMap
 	})
-	for branchName := range branchesMap {
+	branchNames := mapKeys(branchesMap)
+	sort.Strings(branchNames)
+	for _, branchName := range branchNames {
 		if foundAppConfiguration.Branches.BranchIsMain(branchName, s.log) {
 			return branchName, foundAppName, rawInput, true
 		}
