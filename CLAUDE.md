@@ -6,6 +6,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Polo is a **git-based reverse proxy** that enables serving different git commits/branches of a web application through a single HTTP interface. It handles the full lifecycle of application sessions including git checkout, build, startup, health checking, and cleanup.
 
+## JavaScript dependencies: always `pnpm --ignore-scripts`
+
+**This is of the utmost importance.** The npm ecosystem has been hit by many malicious packages that run code from `preinstall`/`postinstall` scripts. Install and add JavaScript dependencies with pnpm and lifecycle scripts disabled, every time:
+
+- `pnpm install --ignore-scripts` (never plain `pnpm install`, `npm install` or `yarn`)
+- `pnpm add --ignore-scripts <pkg>` / `pnpm add -D --ignore-scripts <pkg>`
+- Don't run `npx`/`pnpm dlx` on packages that aren't already pinned in the lockfile.
+
+If a package really needs its build script (a native module, for example), read the script first and run that one step by hand.
+
 ## Development Commands
 
 All commands use yarn (node package manager) to orchestrate Go and Node tasks:
