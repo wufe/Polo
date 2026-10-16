@@ -33,6 +33,10 @@ type KubernetesHelm struct {
 	Values []string `yaml:"values" json:"values"`
 	// Set are values on the command line (--set key=value); they accept placeholders
 	Set map[string]string `yaml:"set" json:"set"`
+	// ValuesInline is a values document with placeholders ({{port2}} allocates a port, like
+	// in commands), passed after the value files. Lists go here: --set list[0].key replaces
+	// the whole list of the chart.
+	ValuesInline string `yaml:"values_inline" json:"valuesInline"`
 }
 
 type KubernetesReady struct {

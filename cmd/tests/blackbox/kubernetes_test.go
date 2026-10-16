@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -32,8 +33,16 @@ case "$*" in
 esac
 `
 
+// fakeHelm records its arguments and the content of the value files
 const fakeHelm = `#!/bin/sh
 echo "helm $*" >> "$FAKE_LOG"
+next=""
+for arg in "$@"; do
+  if [ "$next" = values ]; then echo "values $arg:" >> "$FAKE_LOG"; cat "$arg" >> "$FAKE_LOG"; fi
+  next=""
+  [ "$arg" = "--values" ] && next=values
+done
+exit 0
 `
 
 const availableDeployments = `{"items": [{"metadata": {"name": "web", "generation": 2},
@@ -78,6 +87,10 @@ func TestKubernetesRuntimeInstallsAReleasePerSession(t *testing.T) {
         set:
           image.tag: "{{commit}}"
           host: "{{dns_name}}.preview.test"
+        values_inline: |
+          game:
+            namespace: "{{kubernetes_namespace}}"
+            ports: [{{port2}}, {{port3}}]
       ready:
         deployments: [web]
       expose:
@@ -114,11 +127,17 @@ func TestKubernetesRuntimeInstallsAReleasePerSession(t *testing.T) {
 	expected := []string{
 		"kubectl --context preview create namespace " + ns + " --dry-run=client --output yaml",
 		"kubectl --context preview label namespace " + ns + " --overwrite app.kubernetes.io/managed-by=polo polo.dev/application=app polo.dev/commit=" + commit + " polo.dev/session=" + uuid + " team=web",
-		"helm --kube-context preview upgrade --install app ./chart --namespace " + ns + " --set host=" + dns + ".preview.test --set image.tag=" + commit,
+		"helm --kube-context preview upgrade --install app ./chart --namespace " + ns + " --values ",
+		" --set host=" + dns + ".preview.test --set image.tag=" + commit,
+		"game:\n  namespace: \"" + ns + "\"\n  ports: [",
 		"kubectl --context preview port-forward --namespace " + ns + " --address 127.0.0.1 service/web ",
 		"kubectl --context preview get deployments --namespace " + ns + " --output json",
 	}
 	assertInOrder(t, read(), expected)
+	// Each placeholder of the inline values got a port of its own
+	if ports := regexp.MustCompile(`ports: \[(\d+), (\d+)\]`).FindStringSubmatch(read()); ports == nil || ports[1] == ports[2] {
+		t.Fatalf("inline values without ports:\n%s", read())
+	}
 	// The other end of the pipe creating the namespace (the two run together)
 	if !strings.Contains(read(), "kubectl --context preview apply --filename -") {
 		t.Fatalf("the namespace was not applied:\n%s", read())
@@ -234,6 +253,8 @@ func TestKubernetesRuntimeOnARealCluster(t *testing.T) {
         chart: ./chart
         set:
           commit: "{{commit}}"
+        values_inline: |
+          branch: "{{dns_name}}"
       expose:
         service: web
         port: 80
@@ -257,7 +278,11 @@ func TestKubernetesRuntimeOnARealCluster(t *testing.T) {
 	if r := e.polo.Do(client, http.MethodGet, "/", nil); !strings.Contains(string(r.Body), e.repo.Head("main")) {
 		t.Fatalf("page: %d %s", r.StatusCode, r.Body)
 	}
-	ns := "polo-" + strings.ReplaceAll(e.sessionByCheckout("main")["alias"].(string), "_", "-")
+	dns := strings.ReplaceAll(e.sessionByCheckout("main")["alias"].(string), "_", "-")
+	if r := e.polo.Do(client, http.MethodGet, "/", nil); !strings.Contains(string(r.Body), "<b>"+dns+"</b>") {
+		t.Fatalf("inline values did not reach the chart: %s", r.Body)
+	}
+	ns := "polo-" + dns
 	if r := e.polo.Do(nil, http.MethodDelete, "/_polo_/api/session/"+uuid, nil); r.StatusCode != http.StatusOK {
 		t.Fatalf("DELETE: %d", r.StatusCode)
 	}

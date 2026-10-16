@@ -15,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
@@ -157,6 +158,13 @@ func (r *Runtime) Start(ctx context.Context, session *models.Session, hooks runt
 	for _, values := range k.Helm.Values {
 		install = append(install, "--values", session.ApplyVariables(values))
 	}
+	if k.Helm.ValuesInline != "" {
+		file, err := r.writeInlineValues(ctx, session, k.Helm.ValuesInline)
+		if err != nil {
+			return err
+		}
+		install = append(install, "--values", file)
+	}
 	for _, key := range sortedKeys(k.Helm.Set) {
 		install = append(install, "--set", key+"="+session.ApplyVariables(k.Helm.Set[key]))
 	}
@@ -173,6 +181,23 @@ func (r *Runtime) Start(ctx context.Context, session *models.Session, hooks runt
 	// Readiness is the healthcheck's job (Probe)
 	hooks.Healthcheck()
 	return nil
+}
+
+// inlineValuesDelimiter ends the here-document writing the inline values
+const inlineValuesDelimiter = "POLO_INLINE_VALUES"
+
+// writeInlineValues writes the inline values next to the session folder. It goes through a
+// command, so its placeholders get what commands get: {{portN}} allocates a free port.
+func (r *Runtime) writeInlineValues(ctx context.Context, session *models.Session, values string) (string, error) {
+	file := filepath.Join(filepath.Dir(session.Folder), fmt.Sprintf(".polo-values-%s.yaml", session.UUID))
+	if strings.Contains(values, inlineValuesDelimiter) {
+		return "", fmt.Errorf("kubernetes.helm.values_inline may not contain %s", inlineValuesDelimiter)
+	}
+	write := fmt.Sprintf("cat > %s <<'%s'\n%s\n%s", shellQuote(file), inlineValuesDelimiter, strings.TrimRight(values, "\n"), inlineValuesDelimiter)
+	if err := r.commands.ExecCommand(ctx, &models.Command{Command: write}, session); err != nil {
+		return "", err
+	}
+	return file, nil
 }
 
 // portForward keeps `kubectl port-forward` running in the background, from the port
@@ -268,6 +293,7 @@ func (r *Runtime) uninstall(ctx context.Context, session *models.Session) error 
 	// It fails when the release is not there (a failed start): the namespace goes anyway
 	uninstall := append(append([]string{r.helm}, clusterFlags(k, true)...), "uninstall", release, "--namespace", ns)
 	r.run(ctx, session, uninstall, true)
+	os.Remove(filepath.Join(filepath.Dir(session.Folder), fmt.Sprintf(".polo-values-%s.yaml", session.UUID)))
 	// Whatever the chart did not own goes with the namespace
 	remove := append(append([]string{r.kubectl}, clusterFlags(k, false)...), "delete", "namespace", ns, "--ignore-not-found", "--wait=false")
 	if err := r.run(ctx, session, remove, false); err != nil {
