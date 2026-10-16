@@ -74,6 +74,20 @@ jobs:
           POLO_BINARY: ${{ runner.temp }}/polo-v1
           POLO_BASELINE: "1"
 
+  kubernetes:
+    name: Kubernetes runtime (kind)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version: "1.27"
+      # kind, kubectl and helm come with the runner image
+      - run: kind create cluster --name polo --kubeconfig "$RUNNER_TEMP/kubeconfig" --wait 180s
+      - run: go test -count=1 -v -run 'Kubernetes' ./cmd/tests/blackbox/
+        env:
+          POLO_TEST_KUBECONFIG: ${{ runner.temp }}/kubeconfig
+
   docker:
     name: Docker image
     runs-on: ubuntu-latest

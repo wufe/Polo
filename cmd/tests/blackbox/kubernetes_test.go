@@ -7,6 +7,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -24,6 +25,8 @@ case "$*" in
   *"apply --filename -"*) cat > /dev/null; echo "namespace configured" ;;
   *"get deployments"*) cat "$FAKE_DEPLOYMENTS" ;;
   *"port-forward"*)
+    # The loop Polo keeps running stops with the test (Polo leaves it running when it exits)
+    kill -0 "$TEST_PID" 2>/dev/null || kill 0
     port=$(echo "$*" | sed -n 's/.* \([0-9][0-9]*\):[0-9][0-9]*$/\1/p')
     exec "$TESTAPP" -port "$port" -label forwarded -ppid "$TEST_PID" ;;
 esac
@@ -129,7 +132,7 @@ func TestKubernetesRuntimeInstallsAReleasePerSession(t *testing.T) {
 		return strings.Contains(read(), "kubectl --context preview delete namespace "+ns+" --ignore-not-found --wait=false")
 	})
 	assertInOrder(t, read(), []string{
-		"helm --kube-context preview uninstall app --namespace " + ns + " --ignore-not-found",
+		"helm --kube-context preview uninstall app --namespace " + ns,
 		"kubectl --context preview delete namespace " + ns + " --ignore-not-found --wait=false",
 	})
 	port := int(session["port"].(float64))
@@ -154,4 +157,112 @@ func assertInOrder(t *testing.T, log string, expected []string) {
 		}
 		rest = rest[i+len(line):]
 	}
+}
+
+// demoChart serves a page naming its commit, from nginx
+const demoChart = `apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: web-content
+data:
+  index.html: |
+    <!doctype html><html><head><title>Demo on Kubernetes</title></head>
+    <body style="font-family: sans-serif; padding: 2rem">
+    <h1>Demo app on Kubernetes</h1>
+    <p>Branch <b>{{ .Values.branch }}</b>, commit <code>{{ .Values.commit }}</code>,
+    namespace <code>{{ .Release.Namespace }}</code></p>
+    </body></html>
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: web
+spec:
+  replicas: 1
+  selector:
+    matchLabels: { app: web }
+  template:
+    metadata:
+      labels: { app: web }
+    spec:
+      containers:
+        - name: nginx
+          image: nginxinc/nginx-unprivileged:1.29-alpine
+          imagePullPolicy: IfNotPresent
+          ports: [{ containerPort: 8080 }]
+          readinessProbe:
+            httpGet: { path: /, port: 8080 }
+            periodSeconds: 2
+          volumeMounts:
+            - { name: content, mountPath: /usr/share/nginx/html }
+      volumes:
+        - name: content
+          configMap: { name: web-content }
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: web
+spec:
+  selector: { app: web }
+  ports: [{ port: 80, targetPort: 8080 }]
+`
+
+// POLO_TEST_KUBECONFIG=/path/to/kubeconfig (a disposable cluster: kind create cluster):
+// a session installed, served and removed on a real cluster
+func TestKubernetesRuntimeOnARealCluster(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "the kubernetes runtime is new in v2")
+	kubeconfig := os.Getenv("POLO_TEST_KUBECONFIG")
+	if kubeconfig == "" {
+		t.Skip("POLO_TEST_KUBECONFIG names no cluster")
+	}
+	repo := polotest.NewRepository(t, map[string]string{
+		"chart/Chart.yaml":         "apiVersion: v2\nname: demo\nversion: 0.1.0\n",
+		"chart/values.yaml":        "commit: unknown\nbranch: unknown\n",
+		"chart/templates/app.yaml": demoChart,
+	})
+	polo := polotest.Start(t, func(port int, home string) string {
+		return polotest.GlobalConfiguration(port, home) + fmt.Sprintf(`applications:
+  - name: app
+    remote: %s
+    is_default: true
+    runtime: kubernetes
+    kubernetes:
+      kubeconfig: %s
+      helm:
+        chart: ./chart
+        set:
+          commit: "{{commit}}"
+      expose:
+        service: web
+        port: 80
+        mode: port-forward
+    healthcheck:
+      url: /
+      retry_interval: 1
+      max_retries: 240
+    startup:
+      timeout: 300
+`, repo.Path, kubeconfig)
+	})
+	e := &env{t: t, polo: polo, repo: repo}
+	e.waitForApp("app")
+	uuid := e.createSession("main", "app")["uuid"].(string)
+	polotest.Eventually(t, 5*time.Minute, "the session to start", func() bool {
+		return e.sessionStatus(uuid)["status"] == "started"
+	})
+	client := e.polo.Client()
+	e.polo.Do(client, http.MethodPost, "/_polo_/api/session/"+uuid+"/track", nil)
+	if r := e.polo.Do(client, http.MethodGet, "/", nil); !strings.Contains(string(r.Body), e.repo.Head("main")) {
+		t.Fatalf("page: %d %s", r.StatusCode, r.Body)
+	}
+	ns := "polo-" + strings.ReplaceAll(e.sessionByCheckout("main")["alias"].(string), "_", "-")
+	if r := e.polo.Do(nil, http.MethodDelete, "/_polo_/api/session/"+uuid, nil); r.StatusCode != http.StatusOK {
+		t.Fatalf("DELETE: %d", r.StatusCode)
+	}
+	polotest.Eventually(t, 2*time.Minute, "the namespace to go", func() bool {
+		out, err := exec.Command("kubectl", "--kubeconfig", kubeconfig, "get", "namespace", ns, "--ignore-not-found", "--output", "name").Output()
+		return err == nil && strings.TrimSpace(string(out)) == ""
+	})
 }

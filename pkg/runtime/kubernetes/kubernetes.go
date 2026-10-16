@@ -17,6 +17,7 @@ import (
 	"os/exec"
 	"sort"
 	"strings"
+	"sync"
 
 	"github.com/wufe/polo/pkg/execution"
 	"github.com/wufe/polo/pkg/models"
@@ -38,6 +39,8 @@ type Runtime struct {
 	runner   execution.CommandRunner
 	kubectl  string
 	helm     string
+	// uninstalled are the sessions stopped already: cleaning them does not uninstall again
+	uninstalled sync.Map
 }
 
 // New returns the kubernetes runtime: shell runs the commands of the configuration
@@ -95,9 +98,15 @@ func namespace(session *models.Session) string {
 	return ns
 }
 
-// run runs a command line into the session logs, from the folder of the session
+// run runs a command line into the session logs, from the folder of the session;
+// with continueOnError a failure is logged only
 func (r *Runtime) run(ctx context.Context, session *models.Session, args []string, continueOnError bool) error {
-	return r.commands.ExecCommand(ctx, &models.Command{Command: shellJoin(args), ContinueOnError: continueOnError}, session)
+	err := r.commands.ExecCommand(ctx, &models.Command{Command: shellJoin(args)}, session)
+	if err != nil && continueOnError {
+		session.LogWarn([]byte(fmt.Sprintf("%s (going on)", err)))
+		return nil
+	}
+	return err
 }
 
 func (r *Runtime) Start(ctx context.Context, session *models.Session, hooks runtime.StartHooks) error {
@@ -112,6 +121,7 @@ func (r *Runtime) Start(ctx context.Context, session *models.Session, hooks runt
 	ns := namespace(session)
 	release := session.ApplyVariables(k.Helm.Release)
 	session.SetVariable("kubernetes_release", release)
+	r.uninstalled.Delete(session.UUID)
 	session.LogInfo([]byte(fmt.Sprintf("Installing release %s in namespace %s", release, ns)))
 
 	kubectl := append([]string{r.kubectl}, clusterFlags(k, false)...)
@@ -255,21 +265,26 @@ func (r *Runtime) uninstall(ctx context.Context, session *models.Session) error 
 	release := session.ApplyVariables(k.Helm.Release)
 	// The port-forward first: it would keep looking for the pods
 	r.commands.StopBackground(session)
-	uninstall := append(append([]string{r.helm}, clusterFlags(k, true)...), "uninstall", release, "--namespace", ns, "--ignore-not-found")
-	if err := r.run(ctx, session, uninstall, true); err != nil {
-		return err
-	}
+	// It fails when the release is not there (a failed start): the namespace goes anyway
+	uninstall := append(append([]string{r.helm}, clusterFlags(k, true)...), "uninstall", release, "--namespace", ns)
+	r.run(ctx, session, uninstall, true)
 	// Whatever the chart did not own goes with the namespace
 	remove := append(append([]string{r.kubectl}, clusterFlags(k, false)...), "delete", "namespace", ns, "--ignore-not-found", "--wait=false")
-	return r.run(ctx, session, remove, false)
+	if err := r.run(ctx, session, remove, false); err != nil {
+		return err
+	}
+	r.uninstalled.Store(session.UUID, struct{}{})
+	return nil
 }
 
 // Clean removes what a failed start left in the cluster, then runs the clean commands
 func (r *Runtime) Clean(ctx context.Context, session *models.Session) error {
-	if _, installed := session.GetVariable("kubernetes_namespace"); installed {
+	_, installed := session.GetVariable("kubernetes_namespace")
+	if _, stopped := r.uninstalled.LoadAndDelete(session.UUID); installed && !stopped {
 		if err := r.uninstall(ctx, session); err != nil {
 			return err
 		}
+		r.uninstalled.Delete(session.UUID)
 	}
 	return r.shell.Clean(ctx, session)
 }
