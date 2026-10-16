@@ -6,8 +6,8 @@ import (
 	"time"
 
 	"github.com/dgraph-io/badger/v3"
-	"github.com/sirupsen/logrus"
 	"github.com/wufe/polo/pkg/background/queues"
+	"github.com/wufe/polo/pkg/logging"
 	"github.com/wufe/polo/pkg/models"
 	"github.com/wufe/polo/pkg/storage"
 	"github.com/wufe/polo/pkg/utils"
@@ -45,7 +45,7 @@ func TestInactiveSessionsAreDestroyed(t *testing.T) {
 	}
 	defer db.Close()
 	mutexBuilder := func() utils.RWLocker { return &sync.RWMutex{} }
-	logger := logrus.New()
+	logger := logging.Discard()
 	clock := utils.NewFakeClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
 
 	conf := models.BuildApplicationConfiguration("app").

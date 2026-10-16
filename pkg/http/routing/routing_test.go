@@ -12,7 +12,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sirupsen/logrus"
+	"github.com/wufe/polo/pkg/logging"
 	"github.com/wufe/polo/pkg/models"
 	"github.com/wufe/polo/pkg/models/output"
 )
@@ -94,7 +94,7 @@ func TestDefaultForwardRules(t *testing.T) {
 		Del:     []string{"X-Deleted"},
 		Replace: []models.Header{"X-Replaced=3", "X-Absent=4"},
 	}
-	rules, err := BuildDefaultForwardRules(conf, models.Variables{"port": "4321"}, logrus.New())
+	rules, err := BuildDefaultForwardRules(conf, models.Variables{"port": "4321"}, logging.Discard())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -113,7 +113,7 @@ func TestDefaultForwardRules(t *testing.T) {
 		t.Fatalf("headers = %v", h)
 	}
 	conf.Target = "://broken"
-	if _, err := BuildDefaultForwardRules(conf, models.Variables{}, logrus.New()); err == nil {
+	if _, err := BuildDefaultForwardRules(conf, models.Variables{}, logging.Discard()); err == nil {
 		t.Fatal("an invalid target was accepted")
 	}
 }
@@ -126,7 +126,7 @@ func TestForwardRulesRewriteWithCaptures(t *testing.T) {
 		Forward: models.Forward{To: "/v2/$1?id=$2", Host: "api.local", Headers: models.Headers{Add: []models.Header{"X-Forward=yes"}}},
 	}
 	req := httptest.NewRequest("GET", "http://polo.local/api/users/42", nil)
-	rules, err := BuildForwardRules(req, pattern, conf, models.Variables{"port": "1111"}, logrus.New())
+	rules, err := BuildForwardRules(req, pattern, conf, models.Variables{"port": "1111"}, logging.Discard())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,7 +138,7 @@ func TestForwardRulesRewriteWithCaptures(t *testing.T) {
 	// An absolute destination replaces the target
 	pattern.Forward = models.Forward{To: "http://other.local:{{port}}/x/$1"}
 	req = httptest.NewRequest("GET", "http://polo.local/api/users/42", nil)
-	rules, _ = BuildForwardRules(req, pattern, conf, models.Variables{"port": "2222"}, logrus.New())
+	rules, _ = BuildForwardRules(req, pattern, conf, models.Variables{"port": "2222"}, logging.Discard())
 	_, req = rules(httptest.NewRecorder(), req)
 	if req.URL.String() != "http://other.local:2222/x/users" || req.Host != "other.local:2222" {
 		t.Fatalf("absolute forward to %s (host %q)", req.URL, req.Host)

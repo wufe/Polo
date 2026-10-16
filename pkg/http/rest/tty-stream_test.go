@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/gorilla/websocket"
-	"github.com/sirupsen/logrus"
+	"github.com/wufe/polo/pkg/logging"
 	"github.com/wufe/polo/pkg/utils"
 )
 
@@ -17,7 +17,7 @@ func ttyServer(t *testing.T, output utils.TTYOutput) (*httptest.Server, chan str
 	t.Helper()
 	finished := make(chan struct{}, 10)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		streamTTY(w, r, output.GetReadSeeker(), logrus.New())
+		streamTTY(w, r, output.GetReadSeeker(), logging.Discard())
 		finished <- struct{}{}
 	}))
 	t.Cleanup(server.Close)

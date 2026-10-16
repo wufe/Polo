@@ -6,7 +6,7 @@ import (
 
 	"github.com/dgraph-io/badger/v3"
 	"github.com/go-git/go-git/v5/plumbing/object"
-	"github.com/sirupsen/logrus"
+	"github.com/wufe/polo/pkg/logging"
 	"github.com/wufe/polo/pkg/models"
 	"github.com/wufe/polo/pkg/storage"
 	"github.com/wufe/polo/pkg/utils"
@@ -63,7 +63,7 @@ func (e *testEnvironment) GetExecutableFolder() string { return "" }
 func newQueryService(t *testing.T) (*QueryService, *models.Application) {
 	t.Helper()
 	mutexBuilder := func() utils.RWLocker { return &sync.RWMutex{} }
-	logger := logrus.New()
+	logger := logging.Discard()
 	conf := models.BuildApplicationConfiguration("app").
 		WithRemote("https://example.com/repo.git").
 		WithStartCommand("true").
