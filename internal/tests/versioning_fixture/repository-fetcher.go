@@ -40,7 +40,9 @@ func (f *FixtureRepositoryFetcher) Fetch(baseFolder string, disableTerminalPromp
 
 func (f *FixtureRepositoryFetcher) NewCommit(message string) *object.Commit {
 	commit := &object.Commit{
-		Hash:      plumbing.NewHash(uuid.NewString()),
+		// A real-looking hash: plumbing.NewHash expects hex, and a UUID with dashes
+		// decoded to colliding garbage
+		Hash:      plumbing.ComputeHash(plumbing.CommitObject, []byte(uuid.NewString())),
 		Author:    f.author,
 		Committer: f.author,
 		Message:   message,
@@ -89,5 +91,5 @@ func (f *FixtureRepositoryFetcher) AddCommitToBranch(commit *object.Commit, bran
 	if !foundBranch {
 		f.result.HashToObjectsMap[hash].Branches = append(f.result.HashToObjectsMap[hash].Branches, branch.Name)
 	}
-	f.result.BranchesMap[hash] = branch
+	f.result.BranchesMap[branch.Name] = branch
 }
