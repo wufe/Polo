@@ -13,6 +13,7 @@ import (
 	"github.com/wufe/polo/pkg/logging"
 	"github.com/wufe/polo/pkg/models"
 	"github.com/wufe/polo/pkg/runtime"
+	"github.com/wufe/polo/pkg/runtime/kubernetes"
 	"github.com/wufe/polo/pkg/services"
 	"github.com/wufe/polo/pkg/storage"
 	"github.com/wufe/polo/pkg/utils"
@@ -122,7 +123,9 @@ func NewApp(options AppOptions) *App {
 	}
 	sessionCommandExecution := background.NewSessionCommandExecution(portRetriever, commandRunner, configuration, logger)
 	// Where sessions run: the commands on this host by default
-	runtimes := runtime.NewRegistry(background.NewShellRuntime(sessionCommandExecution))
+	shellRuntime := background.NewShellRuntime(sessionCommandExecution)
+	runtimes := runtime.NewRegistry(shellRuntime)
+	runtimes.Register(runtime.Kubernetes, kubernetes.New(shellRuntime, sessionCommandExecution, commandRunner))
 
 	// Services
 	// Development only: the Vite server of the client

@@ -104,6 +104,7 @@ type Instance struct {
 	log      *bytes.Buffer
 	logMutex *sync.Mutex
 	stopped  bool
+	env      []string
 }
 
 // Options configure a Polo instance
@@ -139,8 +140,20 @@ func Start(t testing.TB, configure func(port int, home string) string) *Instance
 	return StartBinary(t, poloBinary, configure)
 }
 
+// StartWithEnv is Start with more environment variables (KEY=value) for Polo
+func StartWithEnv(t testing.TB, env []string, configure func(port int, home string) string) *Instance {
+	t.Helper()
+	poloBinary, _ := Binaries(t)
+	return startBinary(t, poloBinary, env, configure)
+}
+
 // StartBinary is Start with another Polo binary
 func StartBinary(t testing.TB, poloBinary string, configure func(port int, home string) string) *Instance {
+	t.Helper()
+	return startBinary(t, poloBinary, nil, configure)
+}
+
+func startBinary(t testing.TB, poloBinary string, env []string, configure func(port int, home string) string) *Instance {
 	t.Helper()
 	home := t.TempDir()
 	port := FreePort(t)
@@ -158,6 +171,7 @@ func StartBinary(t testing.TB, poloBinary string, configure func(port int, home 
 		binary:   poloBinary,
 		log:      &bytes.Buffer{},
 		logMutex: &sync.Mutex{},
+		env:      env,
 	}
 	t.Cleanup(instance.Stop)
 	instance.launch()
@@ -183,7 +197,7 @@ func (p *Instance) launch() {
 	home := p.Home
 	cmd := exec.Command(p.binary)
 	cmd.Dir = home
-	cmd.Env = append(os.Environ(), "POLO_CWD="+home, "GO_ENV=")
+	cmd.Env = append(append(os.Environ(), "POLO_CWD="+home, "GO_ENV="), p.env...)
 	if coverDir := os.Getenv("POLOTEST_COVERDIR"); coverDir != "" {
 		cmd.Env = append(cmd.Env, "GOCOVERDIR="+coverDir)
 	}
