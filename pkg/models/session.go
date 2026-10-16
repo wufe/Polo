@@ -603,6 +603,9 @@ func (session *Session) SetStatus(status SessionStatus) {
 	session.Lock()
 	session.log.Tracef("[%s]: Updated status from %s to %s", session.shortUUID, session.Status, status)
 	defer session.Unlock()
+	if !IsSessionTransitionAllowed(session.Status, status) {
+		session.log.Debugf("[%s]: Unexpected status transition from %s to %s", session.shortUUID, session.Status, status)
+	}
 	previousStatus := session.Status
 	session.Status = status
 	session.diagnostics = append(session.diagnostics, DiagnosticsData{

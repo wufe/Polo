@@ -208,7 +208,7 @@ func (p *Instance) Stop() {
 		p.cmd.Process.Kill()
 		<-done
 	}
-	if p.t.Failed() {
+	if p.t.Failed() || os.Getenv("POLOTEST_LOG") != "" {
 		p.t.Logf("polo log:\n%s", p.Log())
 	}
 }
