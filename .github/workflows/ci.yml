@@ -46,6 +46,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -56,7 +58,19 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version: "1.27"
+      # v1, to test the upgrade (its Badger database migrated to SQLite)
+      - name: Build v1.4.4-beta.7
+        run: |
+          git worktree add "$RUNNER_TEMP/v1" v1.4.4-beta.7
+          (cd "$RUNNER_TEMP/v1" && go build -o "$RUNNER_TEMP/polo-v1" ./cmd/server)
       - run: go test -count=1 -v ./cmd/tests/blackbox/
+        env:
+          POLO_UPGRADE_FROM: ${{ runner.temp }}/polo-v1
+      # The same suite against v1 itself: only the bugs fixed since may differ
+      - run: go test -count=1 ./cmd/tests/blackbox/
+        env:
+          POLO_BINARY: ${{ runner.temp }}/polo-v1
+          POLO_BASELINE: "1"
 
   docker:
     name: Docker image

@@ -318,7 +318,7 @@ func (s *Startup) Shutdown(ctx context.Context) {
 	}
 
 	if s.database != nil {
-		if err := s.database.GetDB().Close(); err != nil {
+		if err := s.database.Close(); err != nil {
 			s.log.Warnf("Error while closing the database: %s", err)
 		}
 	}

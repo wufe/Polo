@@ -4,7 +4,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dgraph-io/badger/v3"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/wufe/polo/pkg/logging"
 	"github.com/wufe/polo/pkg/models"
@@ -86,18 +85,11 @@ func newQueryService(t *testing.T) (*QueryService, *models.Application) {
 	})
 	appStorage := storage.NewApplication(&testEnvironment{})
 	appStorage.Add(application)
-	db, err := badger.Open(badger.DefaultOptions("").WithInMemory(true).WithLogger(nil))
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := storage.NewMemoryDB()
 	t.Cleanup(func() { db.Close() })
-	sessionStorage := storage.NewSession(&memoryDatabase{db}, mutexBuilder, logger)
+	sessionStorage := storage.NewSession(db, mutexBuilder, logger)
 	return NewQueryService(&testEnvironment{}, sessionStorage, appStorage, logger), application
 }
-
-type memoryDatabase struct{ db *badger.DB }
-
-func (d *memoryDatabase) GetDB() *badger.DB { return d.db }
 
 func TestSmartURLResolution(t *testing.T) {
 	query, _ := newQueryService(t)

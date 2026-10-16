@@ -2,9 +2,7 @@ package storage
 
 import (
 	"encoding/json"
-	"fmt"
 
-	"github.com/dgraph-io/badger/v3"
 	"github.com/wufe/polo/pkg/logging"
 	"github.com/wufe/polo/pkg/models"
 	"github.com/wufe/polo/pkg/utils"
@@ -109,45 +107,23 @@ func (s *Session) release(sessions []*models.Session) {
 // retrieving them from the database
 func (s *Session) LoadSessions(application *Application, sessionBuilder *models.SessionBuilder) {
 	sessions := []*models.Session{}
-	deadKeys := [][]byte{}
-	err := s.database.GetDB().View(func(txn *badger.Txn) error {
-		it := txn.NewIterator(badger.DefaultIteratorOptions)
-		defer it.Close()
-		prefix := []byte("session/")
-		for it.Seek(prefix); it.ValidForPrefix(prefix); it.Next() {
-			item := it.Item()
-			err := item.Value(func(v []byte) error {
-				var session models.Session
-				err := json.Unmarshal(v, &session)
-				if err != nil {
-					return err
-				}
-				if session.Status.IsAlive() {
-					sessions = append(sessions, sessionBuilder.Build(&session))
-				} else {
-					deadKeys = append(deadKeys, item.KeyCopy(nil))
-				}
-				return nil
-			})
-			if err != nil {
-				return err
-			}
+	deadUUIDs := []string{}
+	stored, err := s.database.LoadSessions()
+	for id, data := range stored {
+		var session models.Session
+		if unmarshalErr := json.Unmarshal(data, &session); unmarshalErr != nil {
+			s.log.Errorf("Could not read the stored session %s: %s", id, unmarshalErr.Error())
+			continue
 		}
-		return nil
-	})
+		if session.Status.IsAlive() {
+			sessions = append(sessions, sessionBuilder.Build(&session))
+		} else {
+			deadUUIDs = append(deadUUIDs, id)
+		}
+	}
 	// Dead sessions are never loaded: older versions left the failed ones in the database
-	if len(deadKeys) > 0 {
-		deleteErr := s.database.GetDB().Update(func(txn *badger.Txn) error {
-			for _, key := range deadKeys {
-				if err := txn.Delete(key); err != nil {
-					return err
-				}
-			}
-			return nil
-		})
-		if deleteErr != nil {
-			s.log.Errorf("Error while deleting dead sessions: %s", deleteErr.Error())
-		}
+	if deleteErr := s.database.DeleteSessions(deadUUIDs...); deleteErr != nil {
+		s.log.Errorf("Error while deleting dead sessions: %s", deleteErr.Error())
 	}
 	for _, session := range sessions {
 		app := application.Get(session.ApplicationName)
@@ -195,19 +171,12 @@ func (s *Session) Update(session *models.Session) {
 }
 
 func (s *Session) internalUpdate(session *models.Session) {
-	err := s.database.GetDB().Update(func(txn *badger.Txn) error {
-		session.RLock()
-		result, err := json.Marshal(session)
-		defer session.RUnlock()
-		if err != nil {
-			return err
-		}
-		err = txn.Set([]byte(fmt.Sprintf("session/%s", session.UUID)), result)
-		if err != nil {
-			return err
-		}
-		return nil
-	})
+	session.RLock()
+	result, err := json.Marshal(session)
+	session.RUnlock()
+	if err == nil {
+		err = s.database.SaveSession(session.UUID, result)
+	}
 	if err != nil {
 		s.log.Errorf("Error while persisting session %s: %s", session.UUID, err.Error())
 	}
@@ -217,10 +186,7 @@ func (s *Session) internalUpdate(session *models.Session) {
 // In memory it stays among the most recent dead sessions for a while.
 func (s *Session) Delete(session *models.Session) {
 	s.log.Tracef("Deleting session %s", session.UUID)
-	err := s.database.GetDB().Update(func(txn *badger.Txn) error {
-		return txn.Delete([]byte(fmt.Sprintf("session/%s", session.UUID)))
-	})
-	if err != nil {
+	if err := s.database.DeleteSessions(session.UUID); err != nil {
 		s.log.Errorf("Error while deleting session %s: %s", session.UUID, err.Error())
 	}
 	s.Lock()

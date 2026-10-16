@@ -5,17 +5,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/dgraph-io/badger/v3"
 	"github.com/wufe/polo/pkg/background/queues"
 	"github.com/wufe/polo/pkg/logging"
 	"github.com/wufe/polo/pkg/models"
 	"github.com/wufe/polo/pkg/storage"
 	"github.com/wufe/polo/pkg/utils"
 )
-
-type memoryDatabase struct{ db *badger.DB }
-
-func (d *memoryDatabase) GetDB() *badger.DB { return d.db }
 
 func waitForWaiter(t *testing.T, clock *utils.FakeClock) {
 	t.Helper()
@@ -39,10 +34,7 @@ func advance(t *testing.T, clock *utils.FakeClock, seconds int) {
 }
 
 func TestInactiveSessionsAreDestroyed(t *testing.T) {
-	db, err := badger.Open(badger.DefaultOptions("").WithInMemory(true).WithLogger(nil))
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := storage.NewMemoryDB()
 	defer db.Close()
 	mutexBuilder := func() utils.RWLocker { return &sync.RWMutex{} }
 	logger := logging.Discard()
@@ -63,7 +55,7 @@ func TestInactiveSessionsAreDestroyed(t *testing.T) {
 	mediator := NewMediator(queues.NewSessionBuild(), queues.NewSessionDestroy(), queues.NewSessionFilesystem(),
 		queues.NewSessionCleanup(), queues.NewSessionStart(), queues.NewSessionHealthCheck(),
 		queues.NewApplicationInit(), queues.NewApplicationFetch())
-	sessionStorage := storage.NewSession(&memoryDatabase{db}, mutexBuilder, logger)
+	sessionStorage := storage.NewSession(db, mutexBuilder, logger)
 	worker := NewSessionStartWorker(sessionStorage, mediator, logger).WithClock(clock)
 
 	destroyed := make(chan *models.Session, 1)

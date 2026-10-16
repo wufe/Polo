@@ -5,22 +5,14 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/dgraph-io/badger/v3"
 	"github.com/wufe/polo/pkg/logging"
 	"github.com/wufe/polo/pkg/models"
 	"github.com/wufe/polo/pkg/utils"
 )
 
-type memoryDatabase struct{ db *badger.DB }
-
-func (d *memoryDatabase) GetDB() *badger.DB { return d.db }
-
 func newTestStorage(t *testing.T) (*Session, *models.Application, *models.SessionBuilder) {
 	t.Helper()
-	db, err := badger.Open(badger.DefaultOptions("").WithInMemory(true).WithLogger(nil))
-	if err != nil {
-		t.Fatal(err)
-	}
+	db := NewMemoryDB()
 	t.Cleanup(func() { db.Close() })
 	mutexBuilder := func() utils.RWLocker { return &sync.RWMutex{} }
 	logger := logging.Discard()
@@ -33,7 +25,7 @@ func newTestStorage(t *testing.T) (*Session, *models.Application, *models.Sessio
 		t.Fatal(err)
 	}
 	builder := models.NewSessionBuilder(mutexBuilder, logger, &models.RootConfiguration{})
-	return NewSession(&memoryDatabase{db}, mutexBuilder, logger), application, builder
+	return NewSession(db, mutexBuilder, logger), application, builder
 }
 
 func newTestSession(builder *models.SessionBuilder, application *models.Application, i int, checkout string) *models.Session {
@@ -145,12 +137,12 @@ func TestLoadSessionsDeletesDeadOnes(t *testing.T) {
 	if n := len(reloaded.GetAll()); n != 1 {
 		t.Fatalf("loaded %d sessions", n)
 	}
-	err := storage.database.GetDB().View(func(txn *badger.Txn) error {
-		_, err := txn.Get([]byte("session/" + dead.UUID))
-		return err
-	})
-	if err != badger.ErrKeyNotFound {
-		t.Fatalf("the dead session is still in the database: %v", err)
+	stored, err := storage.database.LoadSessions()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, found := stored[dead.UUID]; found || len(stored) != 1 {
+		t.Fatalf("stored sessions after loading: %d (dead one present: %v)", len(stored), found)
 	}
 }
 

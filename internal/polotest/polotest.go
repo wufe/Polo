@@ -100,6 +100,7 @@ type Instance struct {
 	Port     int
 	Home     string // POLO_CWD: configuration files, database, sessions
 	cmd      *exec.Cmd
+	binary   string
 	log      *bytes.Buffer
 	logMutex *sync.Mutex
 	stopped  bool
@@ -135,6 +136,12 @@ func GlobalConfiguration(port int, home string, extra ...string) string {
 func Start(t testing.TB, configure func(port int, home string) string) *Instance {
 	t.Helper()
 	poloBinary, _ := Binaries(t)
+	return StartBinary(t, poloBinary, configure)
+}
+
+// StartBinary is Start with another Polo binary
+func StartBinary(t testing.TB, poloBinary string, configure func(port int, home string) string) *Instance {
+	t.Helper()
 	home := t.TempDir()
 	port := FreePort(t)
 
@@ -148,10 +155,33 @@ func Start(t testing.TB, configure func(port int, home string) string) *Instance
 		URL:      fmt.Sprintf("http://127.0.0.1:%d", port),
 		Port:     port,
 		Home:     home,
+		binary:   poloBinary,
 		log:      &bytes.Buffer{},
 		logMutex: &sync.Mutex{},
 	}
-	cmd := exec.Command(poloBinary)
+	t.Cleanup(instance.Stop)
+	instance.launch()
+	return instance
+}
+
+// Restart stops Polo and starts it again, with the same home and configuration.
+// With binary, it starts that one instead (an upgrade).
+func (p *Instance) Restart(binary ...string) {
+	p.t.Helper()
+	p.Stop()
+	if len(binary) > 0 {
+		p.binary = binary[0]
+	}
+	p.stopped = false
+	p.launch()
+}
+
+func (p *Instance) launch() {
+	t := p.t
+	t.Helper()
+	instance := p
+	home := p.Home
+	cmd := exec.Command(p.binary)
 	cmd.Dir = home
 	cmd.Env = append(os.Environ(), "POLO_CWD="+home, "GO_ENV=")
 	if coverDir := os.Getenv("POLOTEST_COVERDIR"); coverDir != "" {
@@ -164,7 +194,6 @@ func Start(t testing.TB, configure func(port int, home string) string) *Instance
 		t.Fatal(err)
 	}
 	instance.cmd = cmd
-	t.Cleanup(instance.Stop)
 
 	deadline := time.Now().Add(20 * time.Second)
 	for time.Now().Before(deadline) {
@@ -172,13 +201,12 @@ func Start(t testing.TB, configure func(port int, home string) string) *Instance
 		if err == nil {
 			resp.Body.Close()
 			if resp.StatusCode == 200 {
-				return instance
+				return
 			}
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
 	t.Fatalf("polo did not start:\n%s", instance.Log())
-	return nil
 }
 
 type lockedWriter struct {
