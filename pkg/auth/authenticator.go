@@ -112,8 +112,12 @@ var everybody = &Identity{Role: Builder}
 func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 	if !a.enabled {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/_polo_/auth/me" {
+				// Nobody signs in: the manager shows no account
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
 			if strings.HasPrefix(r.URL.Path, "/_polo_/auth/") {
-				// Nobody signs in (the manager asks /_polo_/auth/me)
 				http.NotFound(w, r)
 				return
 			}
