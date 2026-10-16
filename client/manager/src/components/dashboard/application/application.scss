@@ -1,4 +1,4 @@
-@import "@polo/common/styles/index.scss";
+@use "@polo/common/styles/index" as *;
 
 .application {
     .__input-container {

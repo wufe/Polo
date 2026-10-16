@@ -1,57 +1,42 @@
-import { ISession, ISessionLog } from '../state/models/session-model';
-import { SessionStatus, SessionKillReason } from '../state/models/session-model-enums';
-import Axios from 'axios';
-import { buildRequest } from './common';
+import { ISession, ISessionIntegrations, ISessionLog, ISessionStatus, SessionStatus } from '../state/types';
+import { request } from './common';
 
-export interface IAPISession extends ISession {}
+export type IAPISession = ISession;
 
 export interface IAPISessionLogsAndStatus {
     logs: ISessionLog[];
     status: SessionStatus;
 }
 
-export interface IApiSessionStatus {
-    status: SessionStatus;
-    age: number;
-    killReason: SessionKillReason;
-    replacedBy: string;
-}
-
-export interface IAPISessionIntegrations {
-    tilt: {
-        dashboards: Array<{
-            id: string;
-            url: string;
-        }>;
-    }
-}
+export type IApiSessionStatus = ISessionStatus;
+export type IAPISessionIntegrations = ISessionIntegrations;
 
 export function killSessionAPI(uuid: string) {
-    return buildRequest<void>(() => Axios.delete(`/_polo_/api/session/${uuid}`));
+    return request<void>('DELETE', `/_polo_/api/session/${uuid}`);
 }
 
 export function retrieveSessionAPI(uuid: string) {
-    return buildRequest<IAPISession>(() => Axios.get(`/_polo_/api/session/${uuid}`));
+    return request<IAPISession>('GET', `/_polo_/api/session/${uuid}`);
 }
 
 export function trackSessionAPI(uuid: string) {
-    return buildRequest<void>(() => Axios.post(`/_polo_/api/session/${uuid}/track`));
+    return request<void>('POST', `/_polo_/api/session/${uuid}/track`);
 }
 
 export function untrackSessionAPI() {
-    return buildRequest<void>(() => Axios.delete(`/_polo_/api/session/<none>/track`))
+    return request<void>('DELETE', `/_polo_/api/session/<none>/track`);
 }
 
 export function retrieveSessionStatusAPI(uuid: string) {
-    return buildRequest<IApiSessionStatus>(() => Axios.get(`/_polo_/api/session/${uuid}/status`));
+    return request<IApiSessionStatus>('GET', `/_polo_/api/session/${uuid}/status`);
 }
 
 export function retrieveSessionIntegrationsStatusAPI(uuid: string) {
-    return buildRequest<IAPISessionIntegrations>(() => Axios.get(`/_polo_/api/session/${uuid}/status/integrations`));
+    return request<IAPISessionIntegrations>('GET', `/_polo_/api/session/${uuid}/status/integrations`);
 }
 
 export function retrieveLogsAndStatusAPI(uuid: string, lastUUID: string = "<none>") {
-    return buildRequest<IAPISessionLogsAndStatus>(() => Axios.get(`/_polo_/api/session/${uuid}/logs/${lastUUID}`));
+    return request<IAPISessionLogsAndStatus>('GET', `/_polo_/api/session/${uuid}/logs/${lastUUID}`);
 }
 
 export function getLogsWSURL(uuid: string) {

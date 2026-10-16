@@ -1,4 +1,4 @@
-@import "@polo/common/styles/index";
+@use "@polo/common/styles/index" as *;
 
 .frameless-modal {
     @apply bg-nord6 shadow-lg h-full;

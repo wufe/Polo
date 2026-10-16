@@ -8,7 +8,7 @@ export const useScroll = (onLogsProportionChanged: (proportions: number) => void
     const [contentHeight, setContentHeight] = useState(100);
     const [scrolling, setScrolling] = useState(false);
     const [scrollTop, setScrollTop] = useState(0);
-    const timeoutIdRef = useRef<NodeJS.Timeout>();
+    const timeoutIdRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     const [scrollProportions, setScrollProportions] = useState(0);
     const [windowHeight, setWindowHeight] = useState(window.innerHeight);
     const [downArrowVisible, setDownArrowVisible] = useState(false);

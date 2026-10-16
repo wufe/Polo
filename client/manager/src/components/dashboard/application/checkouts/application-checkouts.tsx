@@ -1,5 +1,4 @@
-import { IApplication, IApplicationBranchModel } from '@polo/common/state/models';
-import { observer } from 'mobx-react-lite';
+import { IApplication, ICheckoutObject } from '@polo/common/state/types';
 import React, { useState } from 'react';
 import { ApplicationCheckout } from '../checkout/application-checkout';
 
@@ -9,12 +8,12 @@ type TProps = {
     onSessionCreationSubmission: (checkout: string) => void;
 }
 
-export const ApplicationCheckouts = observer((props: TProps) => {
+export const ApplicationCheckouts = (props: TProps) => {
     const [selectBranches, setSelectBranches] = useState(true);
 
     const checkoutsToShow = selectBranches ?
-        sortBranches(Array.from(props.branches.values())) :
-        Array.from(props.tags.values());
+        sortBranches(Object.values(props.branches ?? {})) :
+        Object.values(props.tags ?? {});
 
     return <>
         <h4 className="my-1 lg:text-lg pl-2 lg:pl-0">New session</h4>
@@ -55,9 +54,9 @@ export const ApplicationCheckouts = observer((props: TProps) => {
         </div>
 
         <div className="divide-y divide-gray-200 dark:divide-gray-700">
-            {checkoutsToShow.map((checkout, key) =>
+            {checkoutsToShow.map(checkout =>
                 <ApplicationCheckout
-                    key={key}
+                    key={checkout.name}
                     type={selectBranches ? 'branch' : 'tag'}
                     onSessionCreationSubmission={props.onSessionCreationSubmission}
                     {...checkout} />
@@ -65,9 +64,9 @@ export const ApplicationCheckouts = observer((props: TProps) => {
         </div>
         
     </>;
-});
+};
 
-function sortBranches(branches: IApplicationBranchModel[]): IApplicationBranchModel[] {
+function sortBranches(branches: ICheckoutObject[]): ICheckoutObject[] {
     const preferred = [
         'master',
         'main',
@@ -77,7 +76,7 @@ function sortBranches(branches: IApplicationBranchModel[]): IApplicationBranchMo
         'feature'
     ];
 
-    let result: IApplicationBranchModel[] = [];
+    let result: ICheckoutObject[] = [];
     let length = branches.length;
 
     for (const pref of preferred) {

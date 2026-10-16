@@ -1,15 +1,12 @@
 import { useModal } from '@/components/modal/modal-hooks';
-import { IApplication, ISession } from '@polo/common/state/models';
-import { observer } from 'mobx-react-lite';
-import { values } from 'mobx';
+import { ISession } from '@polo/common/state/types';
+import { TFailuresByApplication } from '@polo/common/state/queries';
 import React from 'react';
 import { ApplicationOptionsModal } from '../options/application-options-modal';
 import './application-header.scss';
-import { useHistory } from 'react-router';
-import dayjs from 'dayjs';
+import { useNavigate } from 'react-router-dom';
 import { Button } from '@polo/common/components/elements/button/button';
 import { MenuIcon } from '@polo/common/components/elements/icons/menu/menu-icon';
-import { FailureStatus, TFailuresDictionary } from '@polo/common/state/models/failures-model';
 
 type TProps = {
     name: string;
@@ -18,11 +15,11 @@ type TProps = {
     showApplicationSelector?: boolean;
     onApplicationsSelectorClick?: () => void;
 
-    failures: TFailuresDictionary | null;
+    failures: TFailuresByApplication[string] | undefined;
 }
 export const ApplicationHeader = (props: TProps) => {
     const { show, hide } = useModal();
-    const history = useHistory();
+    const navigate = useNavigate();
 
     const anyUnacknowledged = props.failures && props.failures.unacknowledged.length > 0;
 
@@ -30,7 +27,7 @@ export const ApplicationHeader = (props: TProps) => {
 
     const goTo = (session: ISession) => {
         hide();
-        history.push(`/_polo_/session/failing/${session.uuid}`);
+        navigate(`/_polo_/session/failing/${session.uuid}`);
     }
 
     const onApplicationHeaderClick = () => {

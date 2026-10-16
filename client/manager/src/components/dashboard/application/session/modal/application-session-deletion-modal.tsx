@@ -1,6 +1,6 @@
 import React from 'react';
 import { DefaultModal } from '@/components/modal/default-modal';
-import { ISession } from '@polo/common/state/models/session-model';
+import { ISession } from '@polo/common/state/types';
 import './application-session-deletion-modal.scss';
 import { Button } from '@polo/common/components/elements/button/button';
 import { TrashIcon } from '@polo/common/components/elements/icons/trash/trash-icon';

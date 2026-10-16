@@ -1,7 +1,6 @@
 import React from 'react';
 import { DefaultModal } from '@/components/modal/default-modal';
-import { observer } from 'mobx-react-lite';
-import { IApplication } from '@polo/common/state/models';
+import { IApplication } from '@polo/common/state/types';
 import {
     DefaultModalDivider,
     DefaultModalHeader,
@@ -17,7 +16,7 @@ type TProps = {
 
     onApplicationClick: (name: string, index: number) => void;
 };
-export const ApplicationSelectorModal = observer((props: TProps) => {
+export const ApplicationSelectorModal = (props: TProps) => {
 
     return <DefaultModal name={props.modalName}>
         <DefaultModalLayout>
@@ -39,4 +38,4 @@ export const ApplicationSelectorModal = observer((props: TProps) => {
 
         </DefaultModalLayout>
     </DefaultModal>
-})
+}

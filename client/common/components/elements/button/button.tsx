@@ -16,7 +16,7 @@ type TProps = {
     absolute?    : boolean;
     onClick?     : (event: React.MouseEvent) => void;
     className?   : string;
-    icon?        : JSX.Element | null
+    icon?        : React.JSX.Element | null
 }
 export const Button = ({
     ghost     = false,

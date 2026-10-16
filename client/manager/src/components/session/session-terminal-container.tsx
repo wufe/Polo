@@ -1,18 +1,32 @@
-import { useSessionTerminalRetrieval } from '@/components/session/session-retrieval-hook';
-import { IApp, ISession } from '@polo/common/state/models';
-import { observer } from 'mobx-react-lite';
-import React from 'react';
-import 'xterm/css/xterm.css';
+import { useSessionLost } from '@/components/session/session-retrieval-hook';
+import { useSessionTerminal } from '@/components/session/session-terminal-hook';
+import { useSessionStatus } from '@polo/common/state/queries';
+import { ISession, SessionStatus } from '@polo/common/state/types';
+import React, { useEffect } from 'react';
+import '@xterm/xterm/css/xterm.css';
 
 type TProps = {
-	app: IApp;
 	session: ISession;
+	onStatus?: (status: SessionStatus) => void;
 	onSessionFail?: () => void;
+	/** The session already failed: show its output, do not follow its status */
+	failed?: boolean;
 };
 
-export const SessionTerminalContainer = observer((props: TProps) => {
-	const containerRef = React.useRef<HTMLDivElement>();
-	useSessionTerminalRetrieval(props.session, containerRef, props.app.failures.retrieveFailedSession, props.onSessionFail);
+export const SessionTerminalContainer = (props: TProps) => {
+	const containerRef = React.useRef<HTMLDivElement>(null);
+	useSessionTerminal(props.session.uuid, containerRef);
+
+	const { data, isError } = useSessionStatus(props.session.uuid, 1000, !props.failed);
+	const onSessionLost = useSessionLost(props.session.uuid, props.onSessionFail);
+
+	useEffect(() => {
+		if (data?.status) props.onStatus?.(data.status);
+	}, [data?.status]);
+
+	useEffect(() => {
+		if (isError) onSessionLost();
+	}, [isError]);
 
 	return <div
 		ref={containerRef}
@@ -20,4 +34,4 @@ export const SessionTerminalContainer = observer((props: TProps) => {
 		id={`terminal`}>
 
 	</div>;
-});
+};

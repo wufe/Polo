@@ -1,8 +1,8 @@
 import { IAPISession } from '@polo/common/api/session';
-import React, {  } from 'react';
+import React from 'react';
+import { createRoot, Root } from 'react-dom/client';
 import './app.scss';
 import { HelperSession } from './session/helper-session';
-import { render, unmountComponentAtNode } from 'react-dom';
 import { HelperStatusContext } from './contexts';
 import { HelperOverlay } from './overlay/helper-overlay';
 import { HelperStatusProvider } from './status/helper-status-provider';
@@ -34,32 +34,37 @@ export const App = (props: TProps) => {
     </HelperStatusProvider>
 };
 
+const mount = (element: HTMLElement) => {
+    const root = createRoot(element);
+    root.render(<App session={window.currentSession} />);
+    return root;
+};
+
 let mountedOn = document.getElementById('polo-session-helper');
-render(<App session={window.currentSession} />, mountedOn);
+let root: Root | null = mountedOn ? mount(mountedOn) : null;
 
 // Pages that rebuild their body remove the helper: put it back
 setInterval(() =>
 {
     if (!document.getElementById('polo-session-helper'))
     {
-        // The previous instance, detached from the page, kept polling the session status
-        if (mountedOn)
-            unmountComponentAtNode(mountedOn);
+        // The previous instance, detached from the page, would keep polling the session status
+        root?.unmount();
 
         const helper = document.createElement('div');
         helper.id = 'polo-session-helper';
-        helper.setAttribute('data-pos-x', 'left');
-        helper.setAttribute('data-pos-y', 'bottom');
+        helper.setAttribute('data-pos-x', mountedOn?.getAttribute('data-pos-x') ?? 'left');
+        helper.setAttribute('data-pos-y', mountedOn?.getAttribute('data-pos-y') ?? 'bottom');
         document.body.prepend(helper);
 
         mountedOn = helper;
-        render(<App session={window.currentSession} />, helper);
+        root = mount(helper);
     }
 }, 1000);
 
 
 declare global {
     interface Window {
-        currentSession: any;
+        currentSession: IAPISession;
     }
 }

@@ -1,6 +1,6 @@
 import { APIRequestResult } from '@polo/common/api/common';
-import { ISession } from '@polo/common/state/models';
-import { SessionStatus } from '@polo/common/state/models/session-model-enums';
+import { ISession, SessionStatus } from '@polo/common/state/types';
+import { useSessionActions } from '@polo/common/state/queries';
 import React from 'react';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
@@ -8,13 +8,12 @@ import duration from 'dayjs/plugin/duration';
 dayjs.extend(relativeTime);
 dayjs.extend(duration);
 import './application-session.scss';
-import { observer } from 'mobx-react-lite';
 import { useModal } from '@/components/modal/modal-hooks';
 import { CommitModal } from '../../../shared/commit-modal';
 import { ApplicationSessionModal } from './modal/application-session-modal';
 import { ApplicationSessionDeletionModal } from './modal/application-session-deletion-modal';
 import { useClipboard } from '@polo/common/components/hooks/use-clipboard';
-import { useHistory } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import loading from '@/assets/loading.svg';
 import { Button } from '@polo/common/components/elements/button/button';
 import { LoginIcon } from '@polo/common/components/elements/icons/login/login-icon';
@@ -22,25 +21,26 @@ import { HorizontalDotsIcon } from '@polo/common/components/elements/icons/horiz
 
 export const validAgeValue = 1;
 
-export const ApplicationSession = observer((props: { session: ISession }) => {
+export const ApplicationSession = (props: { session: ISession }) => {
 
     const { show, hide } = useModal();
     const copy = useClipboard();
-    const history = useHistory();
+    const navigate = useNavigate();
+    const { track, kill } = useSessionActions();
 
     const getOptionsModalName = (uuid = props.session.uuid) => `session-${uuid}`;
     const deleteSessionModalName = `${getOptionsModalName()}-session-deletion`;
     const getCommitMessageModalName = (uuid = props.session.uuid) => `${getOptionsModalName(uuid)}-commit`;
 
     const attachToSession = async () => {
-        const track = await props.session.track();
-        if (track.result === APIRequestResult.SUCCEEDED) {
+        const request = await track(props.session.uuid);
+        if (request.result === APIRequestResult.SUCCEEDED) {
             location.href = '/';
         }
     }
     const killSession = async (session: ISession) => {
         hide();
-        await session.kill();
+        await kill(session.uuid);
     }
 
     const copySmartURL = () => {
@@ -56,7 +56,7 @@ export const ApplicationSession = observer((props: { session: ISession }) => {
     const showLogs = (session?: ISession) => {
         if (!session) return;
         hide();
-        history.push(`/_polo_/session/${session.uuid}/logs`);
+        navigate(`/_polo_/session/${session.uuid}/logs`);
     }
 
     const openAPIDocument = (session?: ISession) => {
@@ -71,7 +71,7 @@ export const ApplicationSession = observer((props: { session: ISession }) => {
     }
 
     const showLoadingIcon = props.session.status === SessionStatus.STARTING ||
-        props.session.beingReplacedBySession;
+        props.session.beingReplacedBy;
 
     const showStartedIcon = props.session.status === SessionStatus.STARTED && !showLoadingIcon;
 
@@ -149,19 +149,19 @@ export const ApplicationSession = observer((props: { session: ISession }) => {
             commitAuthorName={props.session.commitAuthorName}
             commitDate={props.session.commitDate}
             commitMessage={props.session.commitMessage} />
-        {props.session.beingReplacedBySession && <CommitModal
-            name={getCommitMessageModalName(props.session.beingReplacedBySession.uuid)}
-            title={props.session.beingReplacedBySession.displayName}
-            commitAuthorEmail={props.session.beingReplacedBySession.commitAuthorEmail}
-            commitAuthorName={props.session.beingReplacedBySession.commitAuthorName}
-            commitDate={props.session.beingReplacedBySession.commitDate}
-            commitMessage={props.session.beingReplacedBySession.commitMessage} />}
+        {props.session.beingReplacedBy && <CommitModal
+            name={getCommitMessageModalName(props.session.beingReplacedBy.uuid)}
+            title={props.session.beingReplacedBy.displayName}
+            commitAuthorEmail={props.session.beingReplacedBy.commitAuthorEmail}
+            commitAuthorName={props.session.beingReplacedBy.commitAuthorName}
+            commitDate={props.session.beingReplacedBy.commitDate}
+            commitMessage={props.session.beingReplacedBy.commitMessage} />}
         <ApplicationSessionDeletionModal
             name={deleteSessionModalName}
             session={props.session}
             onApplicationDeletionSelected={() => killSession(props.session)} />
     </div>
-});
+};
 
 function formatAge(seconds: number): { hours: number; minutes: number; seconds: number } {
     const secondsInHour = 60 * 60;
@@ -172,7 +172,7 @@ function formatAge(seconds: number): { hours: number; minutes: number; seconds: 
     return { hours, minutes, seconds };
 }
 
-function colorByStatus(status: SessionStatus): string {
+function colorByStatus(status: SessionStatus): string | undefined {
     switch (status) {
         case SessionStatus.STARTED:
             return '#a3be8c';

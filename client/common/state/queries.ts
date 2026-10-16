@@ -1,0 +1,195 @@
+import { QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+    createNewSessionAPI, markFailedSessionAsAcknowledgedAPI, retrieveFailedSessionAPI,
+    retrieveFailedSessionLogsAPI, retrieveStatusDataAPI,
+} from '../api/applications';
+import { APIPayload, APIRequestResult, unwrap } from '../api/common';
+import {
+    killSessionAPI, retrieveLogsAndStatusAPI, retrieveSessionAPI, retrieveSessionIntegrationsStatusAPI,
+    retrieveSessionStatusAPI, trackSessionAPI, untrackSessionAPI,
+} from '../api/session';
+import { IApplication, ISession, ISessionLog, IStatusData, SessionStatus } from './types';
+
+export const queryClient = new QueryClient({
+    defaultOptions: {
+        queries: {
+            retry: false,
+            refetchOnWindowFocus: true,
+        },
+    },
+});
+
+export const keys = {
+    status        : ['status'] as const,
+    session       : (uuid: string) => ['session', uuid] as const,
+    sessionStatus : (uuid: string) => ['session', uuid, 'status'] as const,
+    integrations  : (uuid: string) => ['session', uuid, 'integrations'] as const,
+    failed        : (uuid: string) => ['failed', uuid] as const,
+    failedLogs    : (uuid: string) => ['failed', uuid, 'logs'] as const,
+};
+
+// The event stream drives refreshes; polling is only the fallback when it is down
+const fallbackInterval = 10_000;
+
+export type TFailuresByApplication = {
+    [applicationName: string]: { acknowledged: ISession[]; unacknowledged: ISession[] };
+};
+
+export interface IStatusView extends IStatusData {
+    applicationsByName      : Record<string, IApplication>;
+    sessionsByApplicationName: Record<string, ISession[]>;
+    failuresByApplicationName: TFailuresByApplication;
+}
+
+function toView(data: IStatusData): IStatusView {
+    const sessions = data.sessions.map(session => ({
+        ...session,
+        beingReplacedBy: data.sessions.find(s => s.replacesSessions?.includes(session.uuid)),
+    }));
+    const applicationsByName: Record<string, IApplication> = {};
+    for (const application of data.applications) {
+        applicationsByName[application.configuration.name] = application;
+    }
+    const sessionsByApplicationName: Record<string, ISession[]> = {};
+    for (const session of sessions) {
+        (sessionsByApplicationName[session.applicationName] ??= []).push(session);
+    }
+    const failuresByApplicationName: TFailuresByApplication = {};
+    const failuresOf = (name: string) =>
+        (failuresByApplicationName[name] ??= { acknowledged: [], unacknowledged: [] });
+    for (const session of data.failures.acknowledged) failuresOf(session.applicationName).acknowledged.push(session);
+    for (const session of data.failures.unacknowledged) failuresOf(session.applicationName).unacknowledged.push(session);
+    return { ...data, sessions, applicationsByName, sessionsByApplicationName, failuresByApplicationName };
+}
+
+/** The status of Polo: applications, alive sessions and failures */
+export function useStatus() {
+    return useQuery({
+        queryKey: keys.status,
+        queryFn: () => unwrap(retrieveStatusDataAPI()),
+        select: toView,
+        refetchInterval: fallbackInterval,
+    });
+}
+
+/** useSession loads a session once; the event stream refreshes it when it changes */
+export function useSession(uuid: string) {
+    return useQuery({
+        queryKey: keys.session(uuid),
+        queryFn: () => unwrap(retrieveSessionAPI(uuid)),
+        enabled: !!uuid,
+        refetchOnWindowFocus: false,
+    });
+}
+
+/** useSessionStatus polls the status of an alive session, and stops once it is gone */
+export function useSessionStatus(uuid: string, interval = 1000, enabled = true) {
+    return useQuery({
+        queryKey: keys.sessionStatus(uuid),
+        queryFn: () => unwrap(retrieveSessionStatusAPI(uuid)),
+        refetchInterval: query => query.state.status === 'error' ? false : interval,
+        enabled,
+    });
+}
+
+export function useSessionIntegrations(uuid: string, enabled = true) {
+    return useQuery({
+        queryKey: keys.integrations(uuid),
+        queryFn: () => unwrap(retrieveSessionIntegrationsStatusAPI(uuid)),
+        refetchInterval: query => query.state.status === 'error' ? false : 2000,
+        enabled,
+    });
+}
+
+export function useFailedSession(uuid: string, enabled = true) {
+    return useQuery({
+        queryKey: keys.failed(uuid),
+        queryFn: () => unwrap(retrieveFailedSessionAPI(uuid)),
+        enabled,
+    });
+}
+
+export function useFailedSessionLogs(uuid: string, enabled = true) {
+    return useQuery({
+        queryKey: keys.failedLogs(uuid),
+        queryFn: () => unwrap(retrieveFailedSessionLogsAPI(uuid)),
+        enabled,
+    });
+}
+
+/**
+ * useSessionLogs polls the logs of an alive session every second, asking only for the
+ * ones after the last it got (the server sends them all again when that one is gone),
+ * and keeps them in order by UUID. failed is set once the session is not alive anymore.
+ */
+export function useSessionLogs(uuid: string) {
+    const [logs, setLogs] = useState<ISessionLog[]>([]);
+    const [status, setStatus] = useState<SessionStatus | null>(null);
+    const [failed, setFailed] = useState(false);
+    const known = useRef(new Map<string, ISessionLog>());
+
+    useEffect(() => {
+        let cancelled = false;
+        let timeout: ReturnType<typeof setTimeout> | undefined;
+        known.current = new Map();
+        setLogs([]);
+        setFailed(false);
+
+        const poll = async () => {
+            const last = Array.from(known.current.keys()).pop();
+            const response = await retrieveLogsAndStatusAPI(uuid, last);
+            if (cancelled) return;
+            if (response.result !== APIRequestResult.SUCCEEDED) {
+                setFailed(true);
+                return;
+            }
+            let changed = false;
+            for (const log of response.payload.logs) {
+                if (!known.current.has(log.uuid)) {
+                    known.current.set(log.uuid, log);
+                    changed = true;
+                }
+            }
+            if (changed) setLogs(Array.from(known.current.values()));
+            setStatus(response.payload.status);
+            timeout = setTimeout(poll, 1000);
+        };
+        poll();
+        return () => {
+            cancelled = true;
+            clearTimeout(timeout);
+        };
+    }, [uuid]);
+
+    return { logs, status, failed };
+}
+
+function invalidating<T>(client: QueryClient, run: () => Promise<APIPayload<T>>) {
+    return async () => {
+        const result = await run();
+        client.invalidateQueries({ queryKey: keys.status });
+        return result;
+    };
+}
+
+export function useSessionActions() {
+    const client = useQueryClient();
+    return useMemo(() => ({
+        create: (applicationName: string, checkout: string) =>
+            invalidating(client, () => createNewSessionAPI(applicationName, checkout))(),
+        kill: (uuid: string) => invalidating(client, () => killSessionAPI(uuid))(),
+        track: (uuid: string) => trackSessionAPI(uuid),
+        untrack: () => untrackSessionAPI(),
+        acknowledgeFailure: (uuid: string) =>
+            invalidating(client, () => markFailedSessionAsAcknowledgedAPI(uuid))(),
+    }), [client]);
+}
+
+export function useAcknowledgeFailure() {
+    const client = useQueryClient();
+    return useMutation({
+        mutationFn: (uuid: string) => unwrap(markFailedSessionAsAcknowledgedAPI(uuid)),
+        onSettled: () => client.invalidateQueries({ queryKey: keys.status }),
+    });
+}

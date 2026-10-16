@@ -1,46 +1,42 @@
 import { SessionLogsContainer } from '@/components/session/session-logs-container';
-import { SessionTerminalContainer } from '@/components/session/session-terminal-container';
-import { IApp } from '@polo/common/state/models/app-model';
-import { useNotification } from '@polo/common/state/models/notification-hook';
-import { ISession } from '@polo/common/state/models/session-model';
+import { useNotification } from '@polo/common/state/notifications/notification-hook';
+import { ISession, SessionStatus } from '@polo/common/state/types';
+import { useSessionIntegrations } from '@polo/common/state/queries';
 import { buildFailedNotification } from '@polo/common/state/notifications/build-failed-notification';
-import { observer } from 'mobx-react-lite';
-import React, { useEffect, useState } from 'react';
-import { useHistory } from 'react-router-dom';
+import { managerConfiguration } from '@polo/common/utils/configuration';
+import React, { useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { CommitMessage } from '../shared/commit-message';
 import '@polo/manager/src/components/session/session.scss';
 import { SessionIntegrationsStatus } from './integrations-status/session-integrations-status';
 
-declare global {
-    interface Window {
-        configuration: {
-            advancedTerminalOutput: boolean;
-            integrationsPublicURL: string;
-        };
-    }
-}
+// xterm is only loaded with advanced_terminal_output
+const SessionTerminalContainer = React.lazy(() =>
+    import('./session-terminal-container').then(m => ({ default: m.SessionTerminalContainer })));
 
-const useAdvancedTerminal = window.configuration.advancedTerminalOutput;
+const useAdvancedTerminal = !!managerConfiguration().advancedTerminalOutput;
 
 type TProps = {
-    app: IApp;
     session: ISession;
+    onStatus: (status: SessionStatus) => void;
 };
 
-export const Session = observer((props: TProps) => {
-    const history = useHistory();
-    const { notify } = useNotification();
+export const Session = (props: TProps) => {
+    const navigate = useNavigate();
+    const { notify, dismiss } = useNotification();
     const [overlayBottom, setOverlayBottom] = useState(100);
+    // The terminal view polls the integrations; the logs view shows the ones loaded with the session
+    const { data: integrations } = useSessionIntegrations(props.session.uuid, useAdvancedTerminal);
 
     const onSessionFail = () => {
         notify(
             buildFailedNotification(
                 props.session,
                 notification =>
-                    notification.remove()
+                    dismiss(notification.uuid)
             )
         );
-        history.replace(`/_polo_/session/failing/${props.session.uuid}`);
+        navigate(`/_polo_/session/failing/${props.session.uuid}`, { replace: true });
     };
 
     return <div className="
@@ -54,14 +50,14 @@ export const Session = observer((props: TProps) => {
             <div>
                 <SessionIntegrationsStatus
                     session={props.session}
-                    integrationsStatus={props.session.integrations} />
+                    integrationsStatus={integrations ?? props.session.integrations} />
             </div>
         </div>
         <CommitMessage {...props.session} maxHeight />
-        {useAdvancedTerminal && <SessionTerminalContainer app={props.app} session={props.session} onSessionFail={onSessionFail} />}
-        {!useAdvancedTerminal && <SessionLogsContainer app={props.app} session={props.session} setOverlayBottom={setOverlayBottom} onSessionFail={onSessionFail} />}
+        {useAdvancedTerminal && <React.Suspense fallback=""><SessionTerminalContainer session={props.session} onStatus={props.onStatus} onSessionFail={onSessionFail} /></React.Suspense>}
+        {!useAdvancedTerminal && <SessionLogsContainer session={props.session} onStatus={props.onStatus} setOverlayBottom={setOverlayBottom} onSessionFail={onSessionFail} />}
 
     </div>
-});
+};
 
 export default Session;

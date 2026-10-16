@@ -1,7 +1,6 @@
 import { APIRequestResult } from '@polo/common/api/common';
 import { IAPISession, retrieveSessionStatusAPI, untrackSessionAPI } from '@polo/common/api/session';
 import React, { memo, useEffect, useRef, useState } from 'react';
-import { useHistory } from 'react-router-dom';
 import { HelperStatus, HelperStatusContext } from '../contexts';
 import { expiredAgeValue, noExpirationAgeValue } from '../status/helper-status-provider';
 import { SessionAge } from './helper-session-age';

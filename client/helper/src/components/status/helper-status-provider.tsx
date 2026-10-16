@@ -1,6 +1,6 @@
 import { APIRequestResult } from '@polo/common/api/common';
 import { IAPISession, retrieveSessionStatusAPI } from '@polo/common/api/session';
-import { SessionStatus, SessionKillReason } from '@polo/common/state/models/session-model-enums';
+import { SessionStatus, SessionKillReason } from '@polo/common/state/session-enums';
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { HelperStatus, HelperStatusContext } from '../contexts';
 
@@ -16,8 +16,8 @@ type TInitialSessionStatus = {
 
 const useStatusRetrieval = (uuid: string, initial: TInitialSessionStatus) => {
     const [status, setStatus] = useState(initial);
-    const ageDecrementTimeout = useRef<NodeJS.Timeout | null>();
-    const realAgeRetrievalTimeout = useRef<NodeJS.Timeout | null>();
+    const ageDecrementTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+    const realAgeRetrievalTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
     useEffect(() => {
         // Set on unmount: a request still in flight must not schedule the next one

@@ -1,42 +1,35 @@
-import React, { useEffect, useState } from 'react';
+import React, { useState } from 'react';
 import './application.scss';
-import { observer } from 'mobx-react-lite';
-import { useHistory } from 'react-router-dom';
+import { useNavigate } from 'react-router-dom';
 import { APIRequestResult } from '@polo/common/api/common';
-import { SessionSubscriptionEventType } from '@polo/common/state/models';
-import { IApplication } from '@polo/common/state/models/application-model';
-import { ISession } from '@polo/common/state/models/session-model';
+import { IApplication, ISession } from '@polo/common/state/types';
+import { TFailuresByApplication, useSessionActions } from '@polo/common/state/queries';
+import { onSessionFailure } from '@polo/common/state/failures';
+import { NotificationType } from '@polo/common/state/ui-store';
+import { useNotification } from '@polo/common/state/notifications/notification-hook';
+import { buildFailedNotification } from '@polo/common/state/notifications/build-failed-notification';
 import { ApplicationCheckouts } from './checkouts/application-checkouts';
 import { ApplicationSessions } from './sessions/application-sessions';
 import { ApplicationHeader } from './header/application-header';
 import { Button } from '@polo/common/components/elements/button/button';
 import { CubeIcon } from '@polo/common/components/elements/icons/cube/cube-icon';
-import { useSubscription } from '@polo/common/state/models/subscription-hook';
-import { NotificationType } from '@polo/common/state/models/notification-model';
-import { useNotification } from '@polo/common/state/models/notification-hook';
-import { TFailuresDictionary } from '@polo/common/state/models/failures-model';
-import { buildFailedNotification } from '@polo/common/state/notifications/build-failed-notification';
-import { useApplicationNotifications } from './notifications/application-notification-hook';
-import { observe, values } from 'mobx';
-import { IApplicationNotification } from '@polo/common/state/models/application-notification-model';
 import { ApplicationNotifications } from './notifications/application-notifications';
-import { onPatch } from 'mobx-state-tree';
 
 type TProps = {
-    sessions   : ISession[] | null;
-    failures   : TFailuresDictionary | null;
+    sessions   : ISession[] | undefined;
+    failures   : TFailuresByApplication[string] | undefined;
     application: IApplication;
 
     moreThanOneApplication?: boolean;
     onApplicationsSelectorClick: () => void;
 }
 
-export const Application = observer((props: TProps) => {
+export const Application = (props: TProps) => {
 
     const [newSessionCheckout, setNewSessionCheckout] = useState<string>("")
-    const { subscribe } = useSubscription();
-    const { notify } = useNotification();
-    const history = useHistory();
+    const { notify, dismiss } = useNotification();
+    const { create } = useSessionActions();
+    const navigate = useNavigate();
 
     const onCheckoutChange = (value: string) => setNewSessionCheckout(value);
 
@@ -44,16 +37,16 @@ export const Application = observer((props: TProps) => {
         if (!checkout) return;
         checkout = checkout.trim();
         if (checkout) {
-            const newSession = await props.application.newSession(checkout);
+            const newSession = await create(props.application.configuration.name, checkout);
             if (newSession.result === APIRequestResult.SUCCEEDED) {
-                subscribe(newSession.payload.uuid, SessionSubscriptionEventType.FAIL, session => {
+                onSessionFailure(newSession.payload.uuid, session => {
                     notify(buildFailedNotification(session, notification => {
-                        notification.remove();
-                        history.push(`/_polo_/session/failing/${session.uuid}`);
+                        dismiss(notification.uuid);
+                        navigate(`/_polo_/session/failing/${session.uuid}`);
                     }));
                 });
-                
-                history.push(`/_polo_/session/${newSession.payload.uuid}/`);
+
+                navigate(`/_polo_/session/${newSession.payload.uuid}/`);
             } else {
                 notify({
                     text: 'Could not create new session.\n' + newSession.reason,
@@ -85,18 +78,18 @@ export const Application = observer((props: TProps) => {
                 onApplicationsSelectorClick={props.onApplicationsSelectorClick} />
         </div>
 
-        
+
         {props.sessions && props.sessions.length > 0 && <div className="py-4">
             <ApplicationSessions sessions={props.sessions} />
         </div>}
 
-        {props.application.branchesMap.size > 0 && <div className="py-4">
+        {Object.keys(props.application.branchesMap ?? {}).length > 0 && <div className="py-4">
             <ApplicationCheckouts
                 branches={props.application.branchesMap}
                 tags={props.application.tagsMap}
                 onSessionCreationSubmission={submitSessionCreation} />
         </div>}
-        
+
         <div className="mt-7 mb-0 flex justify-center">
             <div className="min-w-9/12 h-1 border-b border-gray-300 dark:border-gray-500"></div>
         </div>
@@ -122,4 +115,4 @@ export const Application = observer((props: TProps) => {
             </div>
         </div>
     </div>;
-})
+}

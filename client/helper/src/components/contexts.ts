@@ -1,4 +1,4 @@
-import { SessionStatus, SessionKillReason } from '@polo/common/state/models/session-model-enums';
+import { SessionStatus, SessionKillReason } from '@polo/common/state/session-enums';
 import { createContext } from 'react';
 
 export enum HelperStatus {

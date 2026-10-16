@@ -1,75 +1,60 @@
-import { useEffect, useRef, useState } from "react";
-import { has, observe, values } from "mobx";
-import { IApplication, TNotificationResult } from "@polo/common/state/models";
-import { ApplicationNotificationLevel, IApplicationNotification } from "@polo/common/state/models/application-notification-model";
-import { useNotification } from "@polo/common/state/models/notification-hook";
-import { NotificationType } from "@polo/common/state/models/notification-model";
-import { TDictionary } from "@polo/common/utils/types";
+import { useEffect, useRef } from "react";
+import { IApplication, IApplicationNotification } from "@polo/common/state/types";
+import { useNotification } from "@polo/common/state/notifications/notification-hook";
+import { NotificationType } from "@polo/common/state/ui-store";
 
-export type TApplicationNotification = TNotificationResult & {
-    appNotification: IApplicationNotification;
+export enum ApplicationNotificationLevel {
+    CRITICAL = 'critical'
 }
 
+type TShownNotification = {
+    appNotification: IApplicationNotification;
+    remove: () => void;
+};
+
+/**
+ * useApplicationNotifications shows the notifications of the application (git errors, for example):
+ * one per type, removed once the server drops them
+ */
 export const useApplicationNotifications = (application: IApplication) => {
 
-    type TApplicationNotificationsMap = TDictionary<IApplicationNotification>;
-    const [notifications, setNotifications] = useState<IApplicationNotification[]>(() => Array.from(application.notifications.values()));
     const { notify } = useNotification();
-    const showedNotifications = useRef<TDictionary<TApplicationNotification>>({});
+    const shown = useRef<Record<string, TShownNotification>>({});
+    const notifications = application.notifications ?? [];
+    // The notifications only change when their UUIDs do
+    const signature = notifications.map(n => n.uuid).join(',');
 
     useEffect(() => {
-        setNotifications(Array.from(application.notifications.values()));
-        const disposer = observe(application.notifications, ({ object }) => {
-            setNotifications(values(object) as IApplicationNotification[]);
-        });
-        return disposer;
-    }, [application]);
+        const byType: Record<string, IApplicationNotification> = {};
+        const byUUID: Record<string, IApplicationNotification> = {};
+        for (const notification of notifications) {
+            byType[notification.type] ??= notification;
+            byUUID[notification.uuid] ??= notification;
+        }
 
-    useEffect(() => {
-        const uniqueNotificationsByType = (notifications as IApplicationNotification[])
-            .reduce<TApplicationNotificationsMap>((acc, notification) => {
-                if (!acc[notification.type]) {
-                    acc[notification.type] = notification;
-                }
-                return acc;
-            }, {});
-        const uniqueNotificationByID = (notifications as IApplicationNotification[])
-            .reduce<TApplicationNotificationsMap>((acc, notification) => {
-                if (!acc[notification.uuid]) {
-                    acc[notification.uuid] = notification;
-                }
-                return acc;
-            }, {});
-        const uniqueNotifications = Object.values(uniqueNotificationsByType);
+        for (const [uuid, { remove }] of Object.entries(shown.current)) {
+            if (!byUUID[uuid]) {
+                remove();
+                delete shown.current[uuid];
+            }
+        }
+        for (const notification of Object.values(byType)) {
+            if (shown.current[notification.uuid]) continue;
+            const type = notification.level === ApplicationNotificationLevel.CRITICAL ?
+                NotificationType.ERROR :
+                NotificationType.INFO;
+            const { remove } = notify({
+                text: notification.description,
+                type,
+                expiration: notification.permanent ? 0 : 10,
+            });
+            shown.current[notification.uuid] = { appNotification: notification, remove };
+        }
+    }, [signature]);
 
-        Object.entries(showedNotifications.current)
-            .forEach(([_, v]) => {
-                const { appNotification, remove } = v;
-                if (!uniqueNotificationByID[appNotification.uuid]) {
-                    remove();
-                    delete showedNotifications.current[appNotification.uuid];
-                }
-            });
-        uniqueNotifications
-            .forEach(notification => {
-                if (!showedNotifications.current[notification.uuid]) {
-                    let type: NotificationType = NotificationType.INFO;
-                    switch (notification.level) {
-                        case ApplicationNotificationLevel.CRITICAL:
-                            type = NotificationType.ERROR;
-                            break;
-                    }
-                    let expiration = notification.permanent ? 0 : 10;
-                    const appNotification: TApplicationNotification = {
-                        ...notify({
-                            text: notification.description,
-                            type,
-                            expiration
-                        }),
-                        appNotification: notification
-                    };
-                    showedNotifications.current[notification.uuid] = appNotification;
-                }
-            });
-    }, [notifications]);
+    // Leaving the application removes what it showed
+    useEffect(() => () => {
+        for (const { remove } of Object.values(shown.current)) remove();
+        shown.current = {};
+    }, [application.configuration.name]);
 }

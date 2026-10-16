@@ -1,18 +1,22 @@
-import { store } from '@polo/common/state/models';
 import React from 'react';
-import { BrowserRouter, Switch, Route, useRouteMatch } from 'react-router-dom';
+import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import '@/tailwind.css';
 import './app.scss';
-import 'tailwindcss/tailwind.css';
 import whiteLogo from '@/assets/white-logo.png';
 import blackLogo from '@/assets/black-logo.png';
-import { observer } from 'mobx-react-lite';
-import FailingSessionPage from './session/failing-session-page';
+import { useEventStream } from '@polo/common/state/events';
+import { useUIStore } from '@polo/common/state/ui-store';
 import { Notifications } from './notifications/notifications';
 
 const Dashboard = React.lazy(() => import('@/components/dashboard/dashboard-page'));
 const Session = React.lazy(() => import('@/components/session/session-page'));
+const FailingSessionPage = React.lazy(() => import('@/components/session/failing-session-page'));
 
-export const App = observer(() => {
+export const App = () => {
+    // Server-Sent Events refresh the status and the sessions as they change
+    useEventStream();
+    const modalVisible = useUIStore(state => state.modal.visible);
+
     return <>
             <div className={`
             flex-1
@@ -32,7 +36,7 @@ export const App = observer(() => {
             dark:bg-gray-800
             dark:text-gray-300
             manager-app
-            ${store.app.modal.visible ? '--blurred' : ''}
+            ${modalVisible ? '--blurred' : ''}
             `}>
             <div className="flex pt-10 pb-8 z-10">
                 <div className="w-full mx-auto lg:max-w-1500 lg:px-20 text-center lg:text-left">
@@ -46,17 +50,11 @@ export const App = observer(() => {
             </div>
             <BrowserRouter>
                 <React.Suspense fallback="">
-                    <Switch>
-                        <Route path="/_polo_/" exact>
-                            <Dashboard app={store.app} />
-                        </Route>
-                        <Route path="/_polo_/session/failing/:uuid">
-                            <FailingSessionPage app={store.app} />
-                        </Route>
-                        <Route path="/_polo_/session/:uuid">
-                            <SessionRoute />
-                        </Route>
-                    </Switch>
+                    <Routes>
+                        <Route path="/_polo_/" element={<Dashboard />} />
+                        <Route path="/_polo_/session/failing/:uuid" element={<FailingSessionPage />} />
+                        <Route path="/_polo_/session/:uuid/*" element={<Session />} />
+                    </Routes>
                 </React.Suspense>
             </BrowserRouter>
             <div className="absolute right-5 bottom-5 z-10 uppercase text-xs tracking-widest flex items-center">
@@ -67,16 +65,4 @@ export const App = observer(() => {
         </div>
         <Notifications />
     </>;
-});
-
-function SessionRoute() {
-
-    const { path } = useRouteMatch();
-
-    return <Switch>
-        <Route path={`${path}/*`}>
-            <Session app={store.app} />
-        </Route>
-    </Switch>
-}
-
+};

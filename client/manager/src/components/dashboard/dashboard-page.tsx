@@ -1,27 +1,21 @@
 import React, { useEffect, useState } from 'react';
-import { observer } from 'mobx-react-lite';
-import { IApp, IApplication } from '@polo/common/state/models';
+import { IApplication } from '@polo/common/state/types';
+import { useStatus } from '@polo/common/state/queries';
 import { Application } from './application/application';
-import { values } from 'mobx';
-import { useHistory } from 'react-router';
 import {ApplicationSelectorModal} from "@/components/dashboard/application/selector/application-selector-modal";
 import {useModal} from "@/components/modal/modal-hooks";
 
-type TProps = {
-    app: IApp;
-}
-export const Dashboard = observer((props: TProps) => {
+export const Dashboard = () => {
 
     const [selectedAppIndex, setSelectedAppIndex] = useState(-1);
     const {show, hide} = useModal();
 
     const selectedApplicationLocalStorageKey = 'selected-application-name';
 
-    const requestData = async () => {
-        await props.app.retrieveStatusData();
-    }
+    // Refreshed by the event stream (useEventStream in App), and polled as a fallback
+    const { data: status } = useStatus();
 
-    const applications = Array.from(props.app.applications.values());
+    const applications = status?.applications ?? [];
 
     const applicationSelectorModalName = 'applications-selector';
 
@@ -37,12 +31,6 @@ export const Dashboard = observer((props: TProps) => {
             setSelectedAppIndex(0);
         }
     }, [applications.length, selectedAppIndex]);
-
-    useEffect(() => {
-        requestData();
-        const interval = setInterval(() => requestData(), 2000);
-        return () => clearInterval(interval);
-    }, []);
 
     const openApplication = (name: string, index: number) => () => {
         setSelectedAppIndex(index);
@@ -70,8 +58,8 @@ export const Dashboard = observer((props: TProps) => {
                 </div>
                 {!!selected && <div className="flex-grow min-w-0">
                     <Application
-                        sessions={props.app.sessionsByApplicationName[selected.configuration.name]}
-                        failures={props.app.failures.byApplicationName[selected.configuration.name]}
+                        sessions={status?.sessionsByApplicationName[selected.configuration.name]}
+                        failures={status?.failuresByApplicationName[selected.configuration.name]}
                         application={selected}
                         moreThanOneApplication={applications.length > 1}
                         onApplicationsSelectorClick={openApplicationSelectorModal} />
@@ -84,6 +72,6 @@ export const Dashboard = observer((props: TProps) => {
             applications={applications}
             onApplicationClick={(name, index) => openApplication(name, index)()}/>
     </div>;
-})
+}
 
 export default Dashboard;

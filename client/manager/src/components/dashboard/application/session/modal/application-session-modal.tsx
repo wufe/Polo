@@ -9,7 +9,7 @@ import { CubeIcon } from '@polo/common/components/elements/icons/cube/cube-icon'
 import { LoginIcon } from '@polo/common/components/elements/icons/login/login-icon';
 import { TextDocumentIcon } from '@polo/common/components/elements/icons/text-document/text-document-icon';
 import { TrashIcon } from '@polo/common/components/elements/icons/trash/trash-icon';
-import { ISession } from '@polo/common/state/models';
+import { ISession } from '@polo/common/state/types';
 import { LinkIcon } from '@heroicons/react/outline';
 
 type TProps = {
@@ -66,24 +66,24 @@ export const ApplicationSessionModal = (props: TProps) => {
                     <span>JSON API</span>
                 </DefaultModalItem>
 
-                {props.session.beingReplacedBySession && <>
+                {props.session.beingReplacedBy && <>
                     <DefaultModalDivider />
 
                     <DefaultModalItem categoryHeader>
                         Replacement build
                     </DefaultModalItem>
 
-                    <DefaultModalItem indented onClick={() => props.onCommitMessageSelect(props.session.beingReplacedBySession)}>
+                    <DefaultModalItem indented onClick={() => props.onCommitMessageSelect(props.session.beingReplacedBy!)}>
                         <AnnotationIcon />
                         <span>View commit message</span>
                     </DefaultModalItem>
 
-                    <DefaultModalItem indented onClick={() => props.onShowLogsSelect(props.session.beingReplacedBySession)}>
+                    <DefaultModalItem indented onClick={() => props.onShowLogsSelect(props.session.beingReplacedBy!)}>
                         <TextDocumentIcon />
                         <span>View build logs</span>
                     </DefaultModalItem>
 
-                    <DefaultModalItem indented onClick={() => props.onAPISelect(props.session.beingReplacedBySession)}>
+                    <DefaultModalItem indented onClick={() => props.onAPISelect(props.session.beingReplacedBy!)}>
                         <CodeIcon />
                         <span>JSON API</span>
                     </DefaultModalItem>

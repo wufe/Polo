@@ -1,14 +1,13 @@
 import React from 'react';
-import { ISessionLog, SessionLogType } from '@polo/common/state/models';
+import { ISessionLog, SessionLogType } from '@polo/common/state/types';
 import dayjs from 'dayjs';
 import './session-logs.scss';
-import { observer } from 'mobx-react-lite';
 import { useScroll } from './scroll-hook';
 import { FixedSizeList as List } from 'react-window';
 import { Button } from '@polo/common/components/elements/button/button';
 import { DownArrowIcon } from '@polo/common/components/elements/icons/down-arrow/down-arrow-icon';
 import classnames from 'classnames';
-const { parse } = require('ansicolor');
+import { parse } from 'ansicolor';
 
 const colorsByLogType: {
     [key in SessionLogType]: string;
@@ -34,7 +33,7 @@ const SessionLogsRow =  ({ index, style, data }: { index: number; style: React.C
     </p>
 }
 
-export const SessionLogs = observer((props: {
+export const SessionLogs = (props: {
     logs: ISessionLog[];
     onLogsProportionChanged: (proportions: number) => void;
     failed?: boolean;
@@ -79,7 +78,7 @@ export const SessionLogs = observer((props: {
             {SessionLogsRow}
         </List>
     </div>
-})
+}
 
 
 function parseMessage(message: string) {
@@ -102,7 +101,7 @@ function parseMessage(message: string) {
 }
 
 function parseSpaces(message: string) {
-    const acc: JSX.Element[] = [];
+    const acc: React.JSX.Element[] = [];
     let spaces = 0;
     let chars = '';
     for (let i = 0; i < message.length; i++) {

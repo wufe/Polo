@@ -1,12 +1,10 @@
-import { store } from '@polo/common/state/models';
-import { IModal } from '@polo/common/state/models/modal-model';
-import { observer } from 'mobx-react-lite';
+import { useUIStore } from '@polo/common/state/ui-store';
 import React, { useEffect, useLayoutEffect } from 'react';
 import { createPortal } from 'react-dom';
 import { useModal } from './modal-hooks';
 import './modal.scss';
 
-export const ModalContainer = observer((props: React.PropsWithChildren<{}>) => {
+export const ModalContainer = (props: React.PropsWithChildren<{}>) => {
 
     const { hide } = useModal();
 
@@ -16,32 +14,30 @@ export const ModalContainer = observer((props: React.PropsWithChildren<{}>) => {
         };
         document.addEventListener('keydown', listener);
         return () => document.removeEventListener('keydown', listener);
-    }, []);
+    }, [hide]);
 
-    const disposeModal = () =>
-        store.app.modal.setVisible(false);
-
-    return <div className="modal" onClick={() => disposeModal()}>
+    return <div className="modal" onClick={hide}>
         <div className="__content" onClick={e => e.stopPropagation()}>
             {props.children}
         </div>
     </div>;
-})
+}
 
-export const ModalPortal = observer((props: React.PropsWithChildren<{ modal: IModal, name: string }>) => {
-
-    return (props.modal.visible &&
-        props.modal.name === props.name &&
-        createPortal(<ModalContainer>
-            {props.children}
-        </ModalContainer>, document.getElementById('modal'))) || null;
-});
+export const ModalPortal = (props: React.PropsWithChildren<{ name: string }>) => {
+    const visible = useUIStore(state => state.modal.visible && state.modal.name === props.name);
+    const target = document.getElementById('modal');
+    if (!visible || !target) return null;
+    return createPortal(<ModalContainer>{props.children}</ModalContainer>, target);
+}
 
 export const Modal = (props: React.PropsWithChildren<{ name: string }>) => {
-
     const { hide } = useModal();
+    const visible = useUIStore(state => state.modal.visible && state.modal.name === props.name);
 
-    useEffect(() => hide, []);
+    // Closing the page closes its modal (and only its own)
+    useEffect(() => () => {
+        if (useUIStore.getState().modal.name === props.name) hide();
+    }, [props.name, hide]);
 
-    return <ModalPortal modal={store.app.modal} name={props.name}>{props.children}</ModalPortal>
+    return visible ? <ModalPortal name={props.name}>{props.children}</ModalPortal> : null;
 }

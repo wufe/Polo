@@ -1,56 +1,54 @@
-import { APIRequestResult } from '@polo/common/api/common';
-import { IApp } from '@polo/common/state/models';
-import { SessionStatus } from '@polo/common/state/models/session-model-enums';
-import { observer } from 'mobx-react-lite';
+import { APIError } from '@polo/common/api/common';
+import { SessionStatus } from '@polo/common/state/types';
+import { useSession, useSessionActions } from '@polo/common/state/queries';
 import React, { useEffect, useState } from 'react';
-import { useHistory, useParams } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { Session } from './session';
 
-type TProps = {
-    app: IApp;
-}
-export const SessionPage = observer((props: TProps) => {
+export const SessionPage = () => {
 
-    const params = useParams<{ uuid: string; 0: string }>();
+    const params = useParams();
+    const uuid = params.uuid ?? '';
+    const catchall = params['*'] ?? '';
     const [loading, setLoading] = useState(false);
-    const catchall = params[0];
-    const uuid = params.uuid;
-    
-    const history = useHistory();
-    const { session } = props.app;
+    // The live status, from the logs or the terminal of the session
+    const [liveStatus, setLiveStatus] = useState<SessionStatus | null>(null);
+
+    const navigate = useNavigate();
+    const { track } = useSessionActions();
+    const { data: session, error } = useSession(uuid);
 
     useEffect(() => {
-        if (!session || session.uuid !== uuid) {
-            props.app.retrieveSession(uuid)
+        setLiveStatus(null);
+        setLoading(false);
+    }, [uuid]);
+
+    useEffect(() => {
+        // Only when it could not be loaded at all: once dead, the logs take it to the failure page
+        if (error && !session) {
+            alert(error instanceof APIError ? error.reason : String(error));
+            navigate(`/_polo_/`);
+        }
+    }, [error, session]);
+
+    const status = liveStatus ?? session?.status;
+
+    useEffect(() => {
+        const onLogsPage = catchall.startsWith('logs');
+        if (session && !onLogsPage && status === SessionStatus.STARTED) {
+            setLoading(true);
+            track(session.uuid)
                 .then(request => {
-                    if (request.result === APIRequestResult.FAILED) {
-                        alert(request.reason);
-                        history.push(`/_polo_/`);
+                    if (request.result === 'succeeded') {
+                        location.href = `/${catchall}${location.search}`;
                     }
                 });
         }
-        
-    }, [uuid])
-
-    useEffect(() => {
-        const onLogsPage = catchall?.startsWith('logs');
-        if (session && !onLogsPage) {
-            if (session.status === SessionStatus.STARTED) {
-                setLoading(true);
-                session.track()
-                    .then(request => {
-                        if (request.result === APIRequestResult.SUCCEEDED) {
-                            location.href = `/${catchall}${location.search}`;
-                        }
-                    });
-            }
-        }
-
-    }, [session && session.status]);
+    }, [session?.uuid, status]);
 
     if (!session || session.uuid !== uuid || loading) return null;
 
-    return <Session app={props.app} session={session} />
-});
+    return <Session session={session} onStatus={setLiveStatus} />
+};
 
 export default SessionPage;

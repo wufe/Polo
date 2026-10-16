@@ -1,0 +1,8 @@
+# pnpm settings (the client is a single project: there are no workspace packages)
+
+# Only packages published at least two weeks ago get installed (minutes)
+minimumReleaseAge: 20160
+
+# No dependency runs its install scripts; install with `pnpm install --ignore-scripts` anyway
+ignoreScripts: true
+allowBuilds: {}

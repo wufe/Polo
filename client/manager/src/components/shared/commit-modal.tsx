@@ -1,4 +1,3 @@
-import { ISession } from '@polo/common/state/models';
 import React from 'react';
 import { DefaultModal } from '../modal/default-modal';
 import { DefaultModalHeader, DefaultModalLayout } from '../modal/default-modal-layout/default-modal-layout';

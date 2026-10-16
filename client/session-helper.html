@@ -1,4 +1,3 @@
 <div data-pos-x="SESSION_HELPER_X" data-pos-y="SESSION_HELPER_Y" id="polo-session-helper"></div>
 <script>window.currentSession = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(`%%currentSession%%`), function (c) { return c.charCodeAt(0); })));</script>
-{{{ htmlWebpackPlugin.tags.headTags }}}
-{{{ htmlWebpackPlugin.tags.bodyTags }}}
+<script type="module" src="/helper/src/index.tsx"></script>

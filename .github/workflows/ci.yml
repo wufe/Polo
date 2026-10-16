@@ -28,17 +28,19 @@ jobs:
           POLO_CWD: ${{ runner.temp }}
 
   client:
-    name: Client (webpack)
+    name: Client (Vite)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: yarn
+      # pnpm, at the version of "packageManager" in package.json
+      - run: corepack enable
       # Lifecycle scripts stay disabled: see CLAUDE.md
-      - run: yarn install --frozen-lockfile --ignore-scripts
-      - run: yarn build:client:prod
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm typecheck
+      - run: pnpm build:client:prod
 
   blackbox:
     name: Black-box tests (binary, git, HTTP)
@@ -51,10 +53,10 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 24
-          cache: yarn
-      - run: yarn install --frozen-lockfile --ignore-scripts
+      - run: corepack enable
+      - run: pnpm install --frozen-lockfile --ignore-scripts
       # The manager and helper assertions need the client embedded in the binary
-      - run: yarn build:client:prod
+      - run: pnpm build:client:prod
       - uses: actions/setup-go@v7
         with:
           go-version: "1.27"

@@ -1,14 +1,7 @@
-import { store } from "@polo/common/state/models";
+import { useUIStore } from "@polo/common/state/ui-store";
 
 export const useModal = () => {
-
-    const show = (name: string) => {
-        store.app.modal.setVisible(true, name);
-    };
-
-    const hide = () => {
-        store.app.modal.setVisible(false);
-    };
-
+    const show = useUIStore(state => state.showModal);
+    const hide = useUIStore(state => state.hideModal);
     return { show, hide };
 }

@@ -1,5 +1,3 @@
-import { AxiosError, AxiosResponse } from "axios";
-
 export enum APIRequestResult {
     FAILED    = "failed",
     SUCCEEDED = "succeeded",
@@ -23,43 +21,46 @@ export type APISucceedingPayload<T = any> = {
     payload: T;
 }
 
-export type APIResponseObject<T = unknown> = 
-    APIResponseObejctSucceeded<T> | APIReponseObjectFailed;
-
-export type APIResponseObejctSucceeded<T = unknown> = {
-    message: string;
-    result: T;
-};
-export type APIReponseObjectFailed = {
-    message: string;
-    reason: string;
-};
-
-export function isAxiosError<T = any>(e: Error): e is AxiosError<T> {
-    return 'isAxiosError' in e;
+/** Thrown by unwrap: TanStack Query treats it as a failed query */
+export class APIError extends Error {
+    constructor(public reason: APIRequestFailReason | string = APIRequestFailReason.UNKNOWN) {
+        super(String(reason));
+    }
+    get notFound() {
+        return this.reason === APIRequestFailReason.NOT_FOUND;
+    }
 }
 
-export async function buildRequest<T>(
-    request: () => Promise<AxiosResponse<APIResponseObject<T>>>
-): Promise<APIPayload<T>> {
+/**
+ * request calls the Polo API: every answer is {"message", "result"} or {"message", "reason"}.
+ * It never throws: failures come back as an APIFailingPayload (404 as NOT_FOUND).
+ */
+export async function request<T>(method: string, url: string, body?: unknown): Promise<APIPayload<T>> {
     try {
-        const response = await request();
-        return {
-            result: APIRequestResult.SUCCEEDED,
-            payload: (response.data as APIResponseObejctSucceeded<T>).result
-        };
-    } catch (e) {
-        let reason: APIRequestFailReason | string = APIRequestFailReason.UNKNOWN;
-        if (isAxiosError<APIFailingPayload>(e)) {
-            if (e.response?.status == 404) {
-                reason = APIRequestFailReason.NOT_FOUND;
-            } else {
-                reason = e.response?.data.reason;
-            }
+        const response = await fetch(url, {
+            method,
+            headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+            body: body === undefined ? undefined : JSON.stringify(body),
+            credentials: 'same-origin',
+        });
+        const data = await response.json().catch(() => ({}));
+        if (response.ok) {
+            return { result: APIRequestResult.SUCCEEDED, payload: data.result as T };
         }
         return {
             result: APIRequestResult.FAILED,
-            reason
-        } as APIPayload<T>;
+            reason: response.status === 404 ? APIRequestFailReason.NOT_FOUND : (data.reason ?? APIRequestFailReason.SERVER_ERROR),
+        };
+    } catch (e) {
+        return { result: APIRequestResult.FAILED, reason: APIRequestFailReason.UNKNOWN };
     }
+}
+
+/** unwrap returns the payload of a successful request, and throws APIError otherwise */
+export async function unwrap<T>(payload: Promise<APIPayload<T>>): Promise<T> {
+    const result = await payload;
+    if (result.result === APIRequestResult.SUCCEEDED) {
+        return result.payload;
+    }
+    throw new APIError(result.reason);
 }

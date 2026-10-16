@@ -1,4 +1,4 @@
-@import "@polo/common/styles/index";
+@use "@polo/common/styles/index" as *;
 
 .checkout-build-confirmation-modal {
     .__actions-container {

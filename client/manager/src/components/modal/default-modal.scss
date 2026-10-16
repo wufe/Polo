@@ -1,4 +1,4 @@
-@import "@polo/common/styles/index";
+@use "@polo/common/styles/index" as *;
 
 .default-modal {
     @apply text-nord1 dark:text-nord5;

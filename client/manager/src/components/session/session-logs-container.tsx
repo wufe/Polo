@@ -1,18 +1,27 @@
 import { SessionLogs } from '@/components/session/session-logs';
-import { useSessionRetrieval } from '@/components/session/session-retrieval-hook';
-import { IApp, ISession } from '@polo/common/state/models';
-import { observer } from 'mobx-react-lite';
-import React from 'react';
+import { useSessionLost } from '@/components/session/session-retrieval-hook';
+import { useSessionLogs } from '@polo/common/state/queries';
+import { ISession, SessionStatus } from '@polo/common/state/types';
+import React, { useEffect } from 'react';
 
 type TProps = {
-	app: IApp;
 	session: ISession;
+	onStatus: (status: SessionStatus) => void;
 	setOverlayBottom: (val: number) => void;
 	onSessionFail: () => void;
 }
 
-export const SessionLogsContainer = observer((props: TProps) => {
-	useSessionRetrieval(props.app.failures.retrieveFailedSession, props.onSessionFail, props.session);
+export const SessionLogsContainer = (props: TProps) => {
+	const { logs, status, failed } = useSessionLogs(props.session.uuid);
+	const onSessionLost = useSessionLost(props.session.uuid, props.onSessionFail);
+
+	useEffect(() => {
+		if (status) props.onStatus(status);
+	}, [status]);
+
+	useEffect(() => {
+		if (failed) onSessionLost();
+	}, [failed]);
 
 	const setOverlayProportions = (proportions: number) => {
 		const percentage = parseInt(`${proportions * 100}`);
@@ -21,6 +30,6 @@ export const SessionLogsContainer = observer((props: TProps) => {
 	};
 
 	return <SessionLogs
-		logs={Array.from(props.session.logs.values())}
+		logs={logs}
 		onLogsProportionChanged={setOverlayProportions} />;
-});
+};

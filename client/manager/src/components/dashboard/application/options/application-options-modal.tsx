@@ -1,25 +1,28 @@
 import React, { useState } from 'react';
 import { DefaultModal } from '@/components/modal/default-modal';
-import { observer } from 'mobx-react-lite';
-import { IApplication, ISession } from '@polo/common/state/models';
+import { ISession } from '@polo/common/state/types';
+import { TFailuresByApplication } from '@polo/common/state/queries';
 import dayjs from 'dayjs';
 import relativeTime from 'dayjs/plugin/relativeTime';
-import { useHistory } from 'react-router';
 import { DefaultModalHeader, DefaultModalItem, DefaultModalLayout, DefaultModalList, DefaultModalRow } from '@/components/modal/default-modal-layout/default-modal-layout';
 import { ExclamationCircleIcon } from '@polo/common/components/elements/icons/exclamation-circle/exclamation-circle-icon';
 import { LeftArrowIcon } from '@polo/common/components/elements/icons/left-arrow/left-arrow-icon';
 import { TextDocumentIcon } from '@polo/common/components/elements/icons/text-document/text-document-icon';
 import { ClockIcon } from '@polo/common/components/elements/icons/clock/clock-icon';
-import { FailureStatus, TFailuresDictionary } from '@polo/common/state/models/failures-model';
+enum FailureStatus {
+    ACK   = 'acknowledged',
+    UNACK = 'unacknowledged',
+}
+type TFailuresDictionary = TFailuresByApplication[string] | undefined;
 dayjs.extend(relativeTime);
 
 type TProps = {
     modalName: string;
     applicationName: string;
-    failures: TFailuresDictionary | null;
+    failures: TFailuresDictionary;
     onSessionClick: (session: ISession) => void;
 };
-export const ApplicationOptionsModal = observer((props: TProps) => {
+export const ApplicationOptionsModal = (props: TProps) => {
 
     const [viewFailingSessions, setViewFailingSession] = useState(false);
     const anyFailures = props.failures && (
@@ -28,7 +31,6 @@ export const ApplicationOptionsModal = observer((props: TProps) => {
     );
     const anyUnacknowledgedFailures = props.failures &&
         props.failures[FailureStatus.UNACK].length > 0;
-    const history = useHistory();
 
     const failures = sortSessionsByCreationTimeDesc(props.failures);
 
@@ -72,7 +74,7 @@ export const ApplicationOptionsModal = observer((props: TProps) => {
 
         </DefaultModalLayout>
     </DefaultModal>
-})
+}
 
 type FailureWithStatus = {
     session: ISession;

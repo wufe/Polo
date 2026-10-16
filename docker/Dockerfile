@@ -15,15 +15,14 @@
 
 FROM node:24.22.0-bookworm-slim AS client
 WORKDIR /src
-COPY package.json yarn.lock ./
-COPY client/common/package.json client/common/
-COPY client/manager/package.json client/manager/
-COPY client/helper/package.json client/helper/
+# pnpm, at the version of "packageManager" in package.json
+RUN corepack enable
+COPY package.json pnpm-lock.yaml pnpm-workspace.yaml ./
 # Lifecycle scripts stay disabled: none is needed to build the client
-RUN yarn install --frozen-lockfile --ignore-scripts --network-timeout 600000
-COPY webpack.config.js ./
+RUN pnpm install --frozen-lockfile --ignore-scripts
+COPY vite.config.ts ./
 COPY client ./client
-RUN mkdir -p pkg/services/static && yarn build:client:prod
+RUN pnpm build:client:prod
 
 FROM golang:1.27.2-bookworm AS server
 WORKDIR /src
