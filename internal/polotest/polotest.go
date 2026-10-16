@@ -71,7 +71,13 @@ func Binaries(t testing.TB) (polo string, testapp string) {
 }
 
 func goBuild(output string, pkg string) ([]byte, error) {
-	cmd := exec.Command("go", "build", "-o", output, pkg)
+	args := []string{"build", "-o", output}
+	if os.Getenv("POLOTEST_COVERDIR") != "" && pkg == "./cmd/server" {
+		// Coverage of the black box: go tool covdata percent -i=$POLOTEST_COVERDIR
+		// The main package must be instrumented too, or nothing gets written
+		args = append(args, "-cover", "-coverpkg=./pkg/...,./cmd/server")
+	}
+	cmd := exec.Command("go", append(args, pkg)...)
 	cmd.Dir = moduleRoot()
 	return cmd.CombinedOutput()
 }
@@ -148,6 +154,9 @@ func Start(t testing.TB, configure func(port int, home string) string) *Instance
 	cmd := exec.Command(poloBinary)
 	cmd.Dir = home
 	cmd.Env = append(os.Environ(), "POLO_CWD="+home, "GO_ENV=")
+	if coverDir := os.Getenv("POLOTEST_COVERDIR"); coverDir != "" {
+		cmd.Env = append(cmd.Env, "GOCOVERDIR="+coverDir)
+	}
 	writer := &lockedWriter{buffer: instance.log, mutex: instance.logMutex}
 	cmd.Stdout = writer
 	cmd.Stderr = writer
