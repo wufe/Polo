@@ -1,0 +1,162 @@
+package pkg
+
+import (
+	"github.com/wufe/polo/pkg/background"
+	"github.com/wufe/polo/pkg/background/queues"
+	"github.com/wufe/polo/pkg/execution"
+	"github.com/wufe/polo/pkg/http/net"
+	"github.com/wufe/polo/pkg/http/proxy"
+	"github.com/wufe/polo/pkg/http/rest"
+	"github.com/wufe/polo/pkg/http/routing"
+	"github.com/wufe/polo/pkg/integrations"
+	"github.com/wufe/polo/pkg/logging"
+	"github.com/wufe/polo/pkg/models"
+	"github.com/wufe/polo/pkg/services"
+	"github.com/wufe/polo/pkg/storage"
+	"github.com/wufe/polo/pkg/utils"
+	"github.com/wufe/polo/pkg/versioning"
+)
+
+// ConfigurationLoader returns the root configuration and the applications it defines
+type ConfigurationLoader func(environment utils.Environment, applicationBuilder *models.ApplicationBuilder, logger logging.Logger) (*models.RootConfiguration, []*models.Application)
+
+// AppOptions replace parts of Polo. Every field left empty gets the production one:
+// the server uses AppOptions{}, the tests swap in what they need.
+type AppOptions struct {
+	Environment       utils.Environment
+	Logger            logging.Logger
+	Configuration     ConfigurationLoader
+	Database          storage.Database
+	CommandRunner     execution.CommandRunner
+	GitClient         versioning.GitClient
+	RepositoryFetcher versioning.RepositoryFetcher
+	PortRetriever     net.PortRetriever
+}
+
+// App is Polo, wired together. NewApp is the one place where its parts are built,
+// for the server and for the tests alike.
+type App struct {
+	Environment        utils.Environment
+	Logger             logging.Logger
+	Configuration      *models.RootConfiguration
+	Applications       []*models.Application
+	Database           storage.Database
+	ApplicationStorage *storage.Application
+	SessionStorage     *storage.Session
+	Mediator           *background.Mediator
+	QueryService       *services.QueryService
+	RequestService     *services.RequestService
+	Startup            *Startup
+}
+
+// NewApp builds Polo. Nothing runs until App.Startup.Start is called.
+func NewApp(options AppOptions) *App {
+	environment := options.Environment
+	if environment == nil {
+		environment = utils.DetectEnvironment()
+	}
+	logger := options.Logger
+	if logger == nil {
+		logger = logging.NewLogger(environment)
+	}
+	mutexBuilder := utils.MutexBuilder(func() utils.RWLocker {
+		return utils.GetMutex(environment)
+	})
+
+	// Git
+	commandRunner := options.CommandRunner
+	if commandRunner == nil {
+		commandRunner = execution.NewCommandRunner()
+	}
+	gitClient := options.GitClient
+	if gitClient == nil {
+		gitClient = versioning.GetGitClient(commandRunner)
+	}
+	repositoryFetcher := options.RepositoryFetcher
+	if repositoryFetcher == nil {
+		repositoryFetcher = versioning.NewRepositoryFetcher(gitClient)
+	}
+
+	// Configuration (.yml)
+	applicationBuilder := models.NewApplicationBuilder(mutexBuilder, logger)
+	loadConfiguration := options.Configuration
+	if loadConfiguration == nil {
+		loadConfiguration = storage.LoadConfigurations
+	}
+	configuration, applications := loadConfiguration(environment, applicationBuilder, logger)
+	sessionBuilder := models.NewSessionBuilder(mutexBuilder, logger, configuration)
+
+	// Storage
+	database := options.Database
+	if database == nil {
+		database = storage.NewDB(environment.GetExecutableFolder(), logger)
+	}
+	applicationStorage := storage.NewApplication(environment)
+	sessionStorage := storage.NewSession(database, mutexBuilder, logger)
+
+	// Queues and workers
+	mediator := background.NewMediator(
+		queues.NewSessionBuild(),
+		queues.NewSessionDestroy(),
+		queues.NewSessionFilesystem(),
+		queues.NewSessionCleanup(),
+		queues.NewSessionStart(),
+		queues.NewSessionHealthCheck(),
+		queues.NewApplicationInit(),
+		queues.NewApplicationFetch(),
+	)
+	portRetriever := options.PortRetriever
+	if portRetriever == nil {
+		portRetriever = net.NewPortRetriever(logger)
+	}
+	sessionCommandExecution := background.NewSessionCommandExecution(portRetriever, commandRunner, configuration, logger)
+
+	// Services
+	staticService := services.NewStaticService(environment, logger, configuration)
+	queryService := services.NewQueryService(environment, sessionStorage, applicationStorage, logger)
+	requestService := services.NewRequestService(environment, sessionStorage, applicationStorage, mediator)
+
+	// HTTP
+	proxyHandler := proxy.NewHandler(environment, logger, configuration)
+	routingHandler := routing.NewHandler(environment, proxyHandler, sessionStorage, applicationStorage, queryService, requestService, staticService, logger)
+	restHandler := rest.NewHandler(environment, staticService, routingHandler, proxyHandler, queryService, requestService, logger)
+	integrationsHandler := integrations.NewHandler(configuration, queryService, environment, logger)
+
+	startup := NewStartup(StartupParams{
+		Configuration:       configuration,
+		Applications:        applications,
+		Handler:             restHandler,
+		IntegrationsHandler: integrationsHandler,
+		Static:              staticService,
+		AppStorage:          applicationStorage,
+		SesStorage:          sessionStorage,
+		Mediator:            mediator,
+		ApplicationBuilder:  applicationBuilder,
+		SessionBuilder:      sessionBuilder,
+		Database:            database,
+		Logger:              logger,
+
+		SessionBuildWorker:       background.NewSessionBuildWorker(&configuration.Global, applicationStorage, sessionStorage, mediator, sessionBuilder, logger, sessionCommandExecution, portRetriever),
+		SessionStartWorker:       background.NewSessionStartWorker(sessionStorage, mediator, logger),
+		SessionCleanWorker:       background.NewSessionCleanWorker(sessionStorage, mediator, sessionCommandExecution),
+		SessionFilesystemWorker:  background.NewSessionFilesystemWorker(gitClient, mediator),
+		SessionDestroyWorker:     background.NewSessionDestroyWorker(mediator, sessionCommandExecution),
+		SessionHealthcheckWorker: background.NewSessionHealthcheckWorker(mediator, logger),
+		ApplicationInitWorker:    background.NewApplicationInitWorker(&configuration.Global, gitClient, mediator, logger),
+		ApplicationFetchWorker:   background.NewApplicationFetchWorker(sessionStorage, repositoryFetcher, mediator, logger),
+	})
+
+	return &App{
+		Environment:        environment,
+		Logger:             logger,
+		Configuration:      configuration,
+		Applications:       applications,
+		Database:           database,
+		ApplicationStorage: applicationStorage,
+		SessionStorage:     sessionStorage,
+		Mediator:           mediator,
+		QueryService:       queryService,
+		RequestService:     requestService,
+		Startup:            startup,
+	}
+}

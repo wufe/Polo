@@ -18,7 +18,6 @@ require (
 	github.com/phayes/freeport v0.0.0-20180830031419-95f893ade6f2
 	github.com/sasha-s/go-deadlock v0.2.0
 	github.com/sirupsen/logrus v1.7.0
-	go.uber.org/dig v1.10.0
 	gopkg.in/yaml.v2 v2.4.0
 )
 

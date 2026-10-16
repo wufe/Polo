@@ -50,18 +50,10 @@ All test commands set `POLO_CWD=$INIT_CWD` and `GO_ENV=development`.
 
 ## Codebase Architecture
 
-### Dependency Injection Container
-The application uses `go.uber.org/dig` for dependency injection. The DI container is initialized in `cmd/server/main.go` and all component registration happens in `pkg/dependency-injection.go`. Components are added in this order:
-1. Environment & Logs
-2. Factories (Mutex, Session, Application builders)
-3. Git (Client, Repository Fetcher)
-4. Configuration (YAML parsing)
-5. Storage (Database, Application/Session storage)
-6. Queues & Workers (Session/Application lifecycle management)
-7. HTTP layer (Proxy, Router, REST handlers)
-8. Services (Query, Request, Aliasing, Static file serving)
+### Composition root
+`pkg.NewApp(pkg.AppOptions{})` (`pkg/app.go`) builds every component with plain constructors: environment and logs, git client and repository fetcher, configuration (YAML), storage, queues and workers, services, HTTP handlers, and the `Startup`. The server calls it with empty options; the test fixture (`internal/tests/fixture.go`) passes a test environment, an in-memory database, its applications and test doubles (git client, fetcher, command runner, port retriever). There is no separate test wiring to keep in sync.
 
-Key insight: the container only constructs the workers. `Startup.Start()` (`pkg/startup-service.go`) calls each worker's `Start()`, which launches a single goroutine reading from its queue. Queues are unbuffered request/response channels, so every worker handles one job at a time (long jobs are spawned in their own goroutine, e.g. `buildSession`).
+Key insight: building the app runs nothing. `Startup.Start()` (`pkg/startup-service.go`) calls each worker's `Start()`, which launches a single goroutine reading from its queue. Queues are unbuffered request/response channels, so every worker handles one job at a time (long jobs are spawned in their own goroutine, e.g. `buildSession`). `Startup.Shutdown()` stops the servers, kills running commands (they live in their own process groups) and closes the database.
 
 ### Session and Application Lifecycle
 
@@ -109,7 +101,7 @@ Tests use:
 
 Environment variable `POLO_CWD` must point to a writable folder for tests to work: the fixture creates `$POLO_CWD/.sessions` there (the yarn scripts set it to the project root).
 
-`internal/tests/di_fixture.go` is a hand-maintained copy of `pkg/dependency-injection.go` with test doubles swapped in: when you add or change a provider in one, mirror it in the other.
+Black-box tests (`cmd/tests/blackbox`, harness in `internal/polotest`) run the compiled binary with real git repositories and a test application, through HTTP only, and compare JSON responses with golden shapes (`testdata/*.shape`, rewritten with `-update-shapes`). They define the interface v2 keeps: run them against another build with `POLO_BINARY=/path/to/polo POLO_BASELINE=1`.
 
 ### HTTP Handling
 
@@ -143,4 +135,4 @@ Note: There is a go.mod tidiness issue - `github.com/fatih/color` should be mark
 
 ## Commit Hooks
 
-Husky runs two hooks: `commit-msg` enforces Conventional Commits via commitlint, and `pre-commit` (`scripts/check-settings.mjs`) refuses to commit while `.vscode/settings.json` has local changes (the `pro:link` / `pro:unlink` scripts rewrite it).
+Husky runs the `commit-msg` hook: commitlint enforces Conventional Commits.

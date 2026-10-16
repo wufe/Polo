@@ -87,6 +87,20 @@ func TestSessionLifecycleThroughTheAPI(t *testing.T) {
 		t.Fatalf("logs after the first one: %d, want %d", len(after), len(entries)-1)
 	}
 
+	// Build metrics, in milliseconds (the "pro" build had this route alone)
+	if !isBaseline() {
+		r = e.polo.Get("/_polo_/api/session/" + uuid + "/metrics")
+		if r.StatusCode != 200 {
+			t.Fatalf("GET metrics = %d", r.StatusCode)
+		}
+		e.assertShape("session-metrics", r)
+		var names []string
+		for _, m := range asArray(t, result(t, r)) {
+			names = append(names, asObject(t, m)["object"].(string))
+		}
+		mustContain(t, "the metrics", strings.Join(names, ","), "Prepare folder", "Startup commands", "Build (total)")
+	}
+
 	r = e.polo.Get("/_polo_/api/session/" + uuid + "/status/integrations")
 	if r.StatusCode != 200 {
 		t.Fatalf("GET integrations = %d", r.StatusCode)

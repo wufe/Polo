@@ -17,7 +17,6 @@ import (
 	"github.com/wufe/polo/pkg/models"
 	"github.com/wufe/polo/pkg/services"
 	"github.com/wufe/polo/pkg/storage"
-	"go.uber.org/dig"
 
 	_ "net/http/pprof"
 )
@@ -50,7 +49,6 @@ type Startup struct {
 }
 
 type StartupParams struct {
-	dig.In
 	Configuration *models.RootConfiguration
 	// Applications is initially loaded from DI's AddConfiguration method
 	Applications        []*models.Application

@@ -1,0 +1,7 @@
+{
+  "message": string
+  "result": [{
+    "duration": number
+    "object": string
+  }]
+}

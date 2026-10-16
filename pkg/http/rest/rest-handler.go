@@ -20,8 +20,6 @@ import (
 	"github.com/wufe/polo/pkg/models/output"
 	"github.com/wufe/polo/pkg/services"
 	"github.com/wufe/polo/pkg/utils"
-
-	rest_adapter "github.com/wufe/polo/pkg/adapters/rest-adapter"
 )
 
 type Handler struct {
@@ -64,12 +62,11 @@ func NewHandler(
 	router.DELETE("/_polo_/api/session/:uuid/track", h.untrackSession())
 	router.GET("/_polo_/api/session/:uuid/logs/:last_log", h.getSessionLogsAndStatus(query))
 	router.GET("/_polo_/api/session/:uuid/logs", h.getSessionPTY(query, logger))
+	router.GET("/_polo_/api/session/:uuid/metrics", h.getSessionMetrics(query))
 	router.GET("/_polo_/api/ping", h.ping())
 	if !environment.IsDev() {
 		router.GET("/_polo_/public/*filepath", h.serveStatic(static))
 	}
-
-	rest_adapter.Register(router, query, logger)
 
 	router.NotFound = routing.RouteReverseProxyRequests()
 
@@ -466,6 +463,31 @@ func (h *Handler) markFailedSessionAsAcknowledged(query *services.QueryService) 
 		query.MarkFailedSessionAsSeen(uuid)
 
 		write(h.r.Ok(nil))
+	}
+}
+
+// getSessionMetrics returns how long each step of the build of an alive session took,
+// in milliseconds. It was part of the "pro" build, served as it was there.
+func (h *Handler) getSessionMetrics(query *services.QueryService) httprouter.Handle {
+	type metric struct {
+		Object   string `json:"object"`
+		Duration int    `json:"duration"`
+	}
+	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
+		write := h.r.Write(w)
+		metrics, err := query.GetSessionMetrics(p.ByName("uuid"))
+		if err != nil {
+			write(h.r.NotFound())
+			return
+		}
+		ret := []metric{}
+		for _, m := range metrics {
+			ret = append(ret, metric{
+				Object:   m.Object,
+				Duration: int(m.Duration / time.Millisecond),
+			})
+		}
+		write(h.r.Ok(ret))
 	}
 }
 
