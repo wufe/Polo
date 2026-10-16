@@ -1,6 +1,7 @@
 package background
 
 import (
+	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/wufe/polo/pkg/logging"
 	"github.com/wufe/polo/pkg/models"
 	"github.com/wufe/polo/pkg/storage"
@@ -91,6 +92,9 @@ func (w *ApplicationFetchWorker) FetchApplicationRemote(application *models.Appl
 		a.TagsMap = fetchResult.TagsMap
 		a.Commits = fetchResult.AppCommits
 		a.CommitMap = fetchResult.CommitMap
+		a.CommitResolver = func(id string) (*object.Commit, error) {
+			return w.repositoryFetcher.Commit(baseFolder, id)
+		}
 	})
 
 	if newCommitsCount > lastCommitsCount {

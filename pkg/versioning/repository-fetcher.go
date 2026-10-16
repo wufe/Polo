@@ -3,7 +3,6 @@ package versioning
 import (
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
@@ -18,6 +17,8 @@ type FetcherError struct {
 
 type RepositoryFetcher interface {
 	Fetch(baseFolder string, disableTerminalPrompt bool) (*FetchResult, []*FetcherError)
+	// Commit finds a commit by its ID (or a prefix of it) in the repository
+	Commit(baseFolder string, id string) (*object.Commit, error)
 }
 type RepositoryFetcherImpl struct {
 	gitClient GitClient
@@ -37,6 +38,22 @@ type FetchResult struct {
 	TagsMap          map[string]*models.Tag
 	Commits          []string
 	CommitMap        map[string]*object.Commit
+}
+
+func (fetcher *RepositoryFetcherImpl) Commit(baseFolder string, id string) (*object.Commit, error) {
+	repo, err := git.PlainOpen(baseFolder)
+	if err != nil {
+		return nil, err
+	}
+	if len(id) == 40 {
+		return repo.CommitObject(plumbing.NewHash(id))
+	}
+	// An abbreviated ID: ResolveRevision finds it, when unique
+	hash, err := repo.ResolveRevision(plumbing.Revision(id))
+	if err != nil {
+		return nil, err
+	}
+	return repo.CommitObject(*hash)
 }
 
 func (fetcher *RepositoryFetcherImpl) Fetch(baseFolder string, disableTerminalPrompt bool) (*FetchResult, []*FetcherError) {
@@ -106,6 +123,9 @@ func (fetcher *RepositoryFetcherImpl) Fetch(baseFolder string, disableTerminalPr
 		if err != nil {
 			return err
 		}
+		// The commit of the branch, by its ID too
+		registerHash(refHash, refHash)
+		appCommitMap[refHash] = commit
 
 		appBranches[branchName] = &models.Branch{
 			CheckoutObject: models.CheckoutObject{
@@ -205,29 +225,18 @@ func (fetcher *RepositoryFetcherImpl) Fetch(baseFolder string, disableTerminalPr
 
 		hashToObjectsMap[refHash].Tags = appendWithoutDup(hashToObjectsMap[refHash].Tags, tagName)
 
+		registerHash(refHash, refHash)
 		appCommitMap[refHash] = commit
 
 		return nil
 	})
 
-	// Log
-	// TODO: Configure "since"
-	since := time.Date(2018, 1, 1, 0, 0, 0, 0, time.UTC)
-	until := time.Now().UTC()
-	logs, err := repo.Log(&git.LogOptions{All: true, Since: &since, Until: &until, Order: git.LogOrderCommitterTime})
-	if err != nil {
-		errors = append(errors, &FetcherError{err, false})
-		return nil, errors
+	// Only the commits the refs point to: walking the whole history on every fetch (P1)
+	// kept every commit in memory, and took seconds on big repositories. Other commits
+	// are looked up when asked for (Commit).
+	for hash := range hashToObjectsMap {
+		appCommits = append(appCommits, hash)
 	}
-	defer logs.Close()
-
-	err = logs.ForEach(func(commit *object.Commit) error {
-		commitHash := commit.Hash.String()
-		registerHash(commitHash, commitHash)
-		appCommits = append(appCommits, commitHash)
-		appCommitMap[commitHash] = commit
-		return nil
-	})
 
 	return &FetchResult{
 		AppCommits:       appCommits,

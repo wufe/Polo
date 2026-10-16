@@ -4,7 +4,6 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/go-git/go-git/v5/plumbing/object"
 	integrations_output_models "github.com/wufe/polo/pkg/integrations/models/output"
 	"github.com/wufe/polo/pkg/logging"
 	"github.com/wufe/polo/pkg/models"
@@ -156,6 +155,12 @@ func (s *QueryService) GetMatchingCheckoutBySmartUrl(rawInput string) (checkout 
 	if checkout, path, found := longestCheckoutMatch(rawInput, mapKeys(objectsToHashMap), true); found {
 		return checkout, defaultApp.GetConfiguration().Name, path, true, nil
 	}
+	// A commit no branch or tag points to
+	if id, path, _ := strings.Cut(rawInput, "/"); id != "" {
+		if _, _, found := defaultApp.LookupCommit(id); found {
+			return id, defaultApp.GetConfiguration().Name, path, true, nil
+		}
+	}
 	return "", "", "", false, nil
 }
 
@@ -219,11 +224,7 @@ func (s *QueryService) GetMatchingCheckoutByPermalink(rawInput string) (checkout
 	// e.g. <commit-id>/1/2/3 -> [<commit-id>, "1/2/3"]
 	chunks := strings.SplitN(rawInput, "/", 2)
 	commitID := chunks[0]
-	var commitMap map[string]*object.Commit
-	foundApp.WithRLock(func(a *models.Application) {
-		commitMap = a.CommitMap
-	})
-	_, found = commitMap[commitID]
+	_, _, found = foundApp.LookupCommit(commitID)
 	if !found {
 		// Does not exist a commit with that ID
 		return "", "", "", false
@@ -284,6 +285,15 @@ func (s *QueryService) GetMatchingCheckoutByForwardLink(rawInput string) (checko
 	// "feature-2/page" used to match "feature", leaving "-2/page" as the path
 	if commitOrName, rest, found := longestCheckoutMatch(rawInput, mapKeys(objectsToHashMap), false); found {
 		return commitOrName, foundAppName, rest, true
+	}
+	// A commit no branch or tag points to
+	if id, rest, hasRest := strings.Cut(rawInput, "/"); id != "" {
+		if _, _, found := foundApp.LookupCommit(id); found {
+			if hasRest {
+				rest = "/" + rest
+			}
+			return id, foundAppName, rest, true
+		}
 	}
 
 	// Format: /<path>?

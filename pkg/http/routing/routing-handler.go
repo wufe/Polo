@@ -392,11 +392,9 @@ func (h *Handler) aliveSession(checkout string, applicationName string) *models.
 		return session
 	}
 	commitID := checkout
-	application.WithRLock(func(a *models.Application) {
-		if hash, ok := a.ObjectsToHashMap[checkout]; ok {
-			commitID = hash
-		}
-	})
+	if hash, _, found := application.LookupCheckout(checkout); found {
+		commitID = hash
+	}
 	return h.sessionStorage.GetAliveApplicationSessionByCommitID(commitID, application)
 }
 

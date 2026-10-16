@@ -20,21 +20,23 @@ var (
 )
 
 type Application struct {
-	utils.RWLocker                  `json:"-"`
-	Filename                        string `json:"filename"`
-	configuration                   ApplicationConfiguration
-	Status                          ApplicationStatus         `json:"status"`
-	Folder                          string                    `json:"folder"`
-	BaseFolder                      string                    `json:"baseFolder"`
-	ObjectsToHashMap                map[string]string         `json:"-"`
-	HashToObjectsMap                map[string]*RemoteObject  `json:"-"`
-	BranchesMap                     map[string]*Branch        `json:"branchesMap"`
-	TagsMap                         map[string]*Tag           `json:"tagsMap"`
-	Commits                         []string                  `json:"-"`
-	CommitMap                       map[string]*object.Commit `json:"-"`
-	CompiledForwardPatterns         []CompiledForwardPattern  `json:"-"`
-	CompiledHelperInjectionPatterns []*regexp.Regexp          `json:"-"`
-	L4Forwards                      []applicationL4Forward    `json:"-"`
+	utils.RWLocker   `json:"-"`
+	Filename         string `json:"filename"`
+	configuration    ApplicationConfiguration
+	Status           ApplicationStatus         `json:"status"`
+	Folder           string                    `json:"folder"`
+	BaseFolder       string                    `json:"baseFolder"`
+	ObjectsToHashMap map[string]string         `json:"-"`
+	HashToObjectsMap map[string]*RemoteObject  `json:"-"`
+	BranchesMap      map[string]*Branch        `json:"branchesMap"`
+	TagsMap          map[string]*Tag           `json:"tagsMap"`
+	Commits          []string                  `json:"-"`
+	CommitMap        map[string]*object.Commit `json:"-"`
+	// CommitResolver finds the commits no branch or tag points to (set by the fetch)
+	CommitResolver                  func(id string) (*object.Commit, error) `json:"-"`
+	CompiledForwardPatterns         []CompiledForwardPattern                `json:"-"`
+	CompiledHelperInjectionPatterns []*regexp.Regexp                        `json:"-"`
+	L4Forwards                      []applicationL4Forward                  `json:"-"`
 	notifications                   []ApplicationNotification
 	bus                             *ApplicationEventBus
 	log                             logging.Logger
@@ -267,4 +269,59 @@ func (a *Application) RemoveNotificationByType(notificationType ApplicationNotif
 		}
 	}
 	a.notifications = notifications
+}
+
+// commitID matches what may be a commit ID, whole or abbreviated
+var commitID = regexp.MustCompile(`^[0-9a-f]{7,40}$`)
+
+// LookupCheckout returns the commit a checkout (a branch, a tag or a commit ID) points to.
+// Commits that no branch or tag points to are looked up in the repository the first time
+// they are asked for, and remembered until the next fetch.
+func (application *Application) LookupCheckout(checkout string) (hash string, commit *object.Commit, found bool) {
+	application.RLock()
+	hash, found = application.ObjectsToHashMap[checkout]
+	if found {
+		commit = application.CommitMap[hash]
+	}
+	resolver := application.CommitResolver
+	application.RUnlock()
+	if found && commit != nil {
+		return hash, commit, true
+	}
+	if found {
+		// A ref whose commit is not in memory
+		return application.lookupCommit(hash, resolver)
+	}
+	return application.lookupCommit(checkout, resolver)
+}
+
+// LookupCommit is LookupCheckout for commit IDs only
+func (application *Application) LookupCommit(id string) (hash string, commit *object.Commit, found bool) {
+	application.RLock()
+	commit, found = application.CommitMap[id]
+	application.RUnlock()
+	if found && commit != nil {
+		return id, commit, true
+	}
+	if !commitID.MatchString(id) {
+		return "", nil, false
+	}
+	return application.LookupCheckout(id)
+}
+
+func (application *Application) lookupCommit(id string, resolver func(string) (*object.Commit, error)) (string, *object.Commit, bool) {
+	if resolver == nil || !commitID.MatchString(id) {
+		return "", nil, false
+	}
+	commit, err := resolver(id)
+	if err != nil || commit == nil {
+		return "", nil, false
+	}
+	hash := commit.Hash.String()
+	application.Lock()
+	defer application.Unlock()
+	application.ObjectsToHashMap[id] = hash
+	application.ObjectsToHashMap[hash] = hash
+	application.CommitMap[hash] = commit
+	return hash, commit, true
 }

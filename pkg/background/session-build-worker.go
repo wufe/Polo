@@ -106,11 +106,8 @@ func (w *SessionBuildWorker) acceptSessionBuild(input *queues.SessionBuildInput)
 		}
 	}
 
-	var commitID string
-	var commitFound bool
-	input.Application.WithRLock(func(a *models.Application) {
-		commitID, commitFound = a.ObjectsToHashMap[input.Checkout]
-	})
+	// A branch, a tag, or a commit ID (looked up in the repository when no ref points to it)
+	commitID, foundCommit, commitFound := input.Application.LookupCheckout(input.Checkout)
 
 	if !basedOnPreviousSession && commitFound {
 		// Check if someone else just requested the same type of session
@@ -203,9 +200,9 @@ func (w *SessionBuildWorker) acceptSessionBuild(input *queues.SessionBuildInput)
 
 	session.CommitID = commitID
 
-	commit, ok := input.Application.CommitMap[commitID]
+	commit := foundCommit
 
-	if !ok || commit == nil {
+	if commit == nil {
 		return &queues.SessionBuildResult{
 			Result:        queues.SessionBuildResultFailed,
 			FailingReason: "Commit not available",

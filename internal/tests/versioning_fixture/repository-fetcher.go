@@ -1,6 +1,7 @@
 package versioning_fixture
 
 import (
+	"strings"
 	"time"
 
 	"github.com/go-git/go-git/v5/plumbing"
@@ -36,6 +37,15 @@ func NewRepositoryFetcher() *FixtureRepositoryFetcher {
 
 func (f *FixtureRepositoryFetcher) Fetch(baseFolder string, disableTerminalPrompt bool) (*versioning.FetchResult, []*versioning.FetcherError) {
 	return f.result, []*versioning.FetcherError{}
+}
+
+func (f *FixtureRepositoryFetcher) Commit(baseFolder string, id string) (*object.Commit, error) {
+	for hash, commit := range f.result.CommitMap {
+		if strings.HasPrefix(hash, id) {
+			return commit, nil
+		}
+	}
+	return nil, plumbing.ErrObjectNotFound
 }
 
 func (f *FixtureRepositoryFetcher) NewCommit(message string) *object.Commit {
