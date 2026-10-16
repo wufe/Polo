@@ -1,0 +1,11 @@
+{
+  "message": string
+  "result": {
+    "tilt": {
+      "dashboards": [{
+        "id": string
+        "url": string
+      }]
+    }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "message": string
+  "result": [{
+    "message": string
+    "type": string
+    "uuid": string
+    "when": string
+  }]
+}

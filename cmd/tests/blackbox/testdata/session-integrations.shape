@@ -1,0 +1,8 @@
+{
+  "message": string
+  "result": {
+    "tilt": {
+      "dashboards": []
+    }
+  }
+}

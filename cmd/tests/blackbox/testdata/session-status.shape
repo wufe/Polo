@@ -1,0 +1,9 @@
+{
+  "message": string
+  "result": {
+    "age": number
+    "killReason": string
+    "replacedBy": string
+    "status": string
+  }
+}

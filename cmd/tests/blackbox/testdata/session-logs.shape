@@ -1,0 +1,12 @@
+{
+  "message": string
+  "result": {
+    "logs": [{
+      "message": string
+      "type": string
+      "uuid": string
+      "when": string
+    }]
+    "status": string
+  }
+}

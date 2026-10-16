@@ -1,0 +1,47 @@
+{
+  "message": string
+  "result": {
+    "age": number
+    "alias": string
+    "applicationName": string
+    "checkout": string
+    "commitAuthorEmail": string
+    "commitAuthorName": string
+    "commitDate": string
+    "commitID": string
+    "commitMessage": string
+    "configuration": {
+      "isDefault": bool
+      "watch": bool
+    }
+    "createdAt": string
+    "displayName": string
+    "folder": string
+    "forwardLink": string
+    "integrations": {
+      "tilt": {
+        "dashboards": []
+      }
+    }
+    "killReason": string
+    "metrics": [{
+      "duration": number
+      "object": string
+    }]
+    "permalink": string
+    "port": number
+    "replacedBy": string
+    "smartURL": string
+    "status": string
+    "target": string
+    "uuid": string
+    "variables": {
+      "commit": string
+      "last_output": string
+      "name": string
+      "port": string
+      "testapp_pid": string
+      "uuid": string
+    }
+  }
+}

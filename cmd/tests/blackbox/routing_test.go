@@ -1,0 +1,342 @@
+//go:build !windows
+
+package blackbox
+
+import (
+	"compress/gzip"
+	"encoding/base64"
+	"encoding/json"
+	"io"
+	"net/http"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/wufe/polo/internal/polotest"
+)
+
+// echo is what the test application answers on /echo
+type echo struct {
+	Label   string            `json:"label"`
+	Method  string            `json:"method"`
+	Path    string            `json:"path"`
+	Query   string            `json:"query"`
+	Host    string            `json:"host"`
+	Headers map[string]string `json:"headers"`
+}
+
+func decodeEcho(t *testing.T, r *polotest.Response) echo {
+	t.Helper()
+	if r.StatusCode != 200 {
+		t.Fatalf("%s %s = %d: %s", r.Request.Method, r.Request.URL, r.StatusCode, r.Body)
+	}
+	var e echo
+	r.JSON(t, &e)
+	return e
+}
+
+func sessionUUIDFromLocation(t *testing.T, location string) string {
+	t.Helper()
+	match := regexp.MustCompile(`^/_polo_/session/([0-9a-f-]{36})/`).FindStringSubmatch(location)
+	if match == nil {
+		t.Fatalf("Location %q is not a session page", location)
+	}
+	return match[1]
+}
+
+func TestSmartURLBuildsTracksAndProxies(t *testing.T) {
+	t.Parallel()
+	e := startEnv(t, envOptions{prepare: func(repo *polotest.Repository) {
+		repo.Commit("feature/x", "Feature x", map[string]string{"x.txt": "x"})
+	}})
+	client := e.polo.Client()
+
+	// While the session builds, the smart URL leads to its page in the manager
+	r := e.polo.Do(client, http.MethodGet, "/s/feature/x/some/page?q=1", nil)
+	if r.StatusCode != 307 {
+		t.Fatalf("smart URL = %d", r.StatusCode)
+	}
+	location := r.Header.Get("Location")
+	uuid := sessionUUIDFromLocation(t, location)
+	if location != "/_polo_/session/"+uuid+"/some/page?q=1" {
+		t.Fatalf("Location = %q", location)
+	}
+	e.waitForStatus(uuid, "started")
+
+	// Once started, it tracks the session and redirects to the path
+	r = e.polo.Do(client, http.MethodGet, "/s/feature/x/echo", nil)
+	if r.StatusCode != 307 || r.Header.Get("Location") != "/echo" {
+		t.Fatalf("smart URL of a started session = %d, Location %q", r.StatusCode, r.Header.Get("Location"))
+	}
+	if value, ok := cookieValue(r, "PoloSession"); !ok || value != uuid {
+		t.Fatalf("PoloSession cookie = %q", value)
+	}
+
+	// The tracked session gets the requests
+	got := decodeEcho(t, e.polo.Do(client, http.MethodGet, "/echo?a=b", nil))
+	session := e.sessionByCheckout("feature/x")
+	if got.Label != session["alias"] || got.Path != "/echo" || got.Query != "a=b" || got.Method != "GET" {
+		t.Fatalf("proxied request = %+v", got)
+	}
+	got = decodeEcho(t, e.polo.Do(client, http.MethodPost, "/echo", "body"))
+	if got.Method != "POST" {
+		t.Fatalf("proxied POST = %+v", got)
+	}
+
+	// A smart URL naming a checkout that does not exist goes to the manager
+	r = e.polo.Do(e.polo.Client(), http.MethodGet, "/s/no-such-branch", nil)
+	if r.StatusCode != 307 || r.Header.Get("Location") != "/_polo_/" {
+		t.Fatalf("unknown smart URL = %d, Location %q", r.StatusCode, r.Header.Get("Location"))
+	}
+}
+
+func TestLongestCheckoutWinsInSmartURLs(t *testing.T) {
+	t.Parallel()
+	// A branch and a tag whose name starts with the branch name
+	e := startEnv(t, envOptions{prepare: func(repo *polotest.Repository) {
+		repo.Commit("release", "Release branch", map[string]string{"r.txt": "r"})
+		repo.Commit("release-v1", "Tagged", map[string]string{"v1.txt": "v1"})
+		repo.Tag("release/v1", "release-v1")
+	}})
+	fixedSince(t, "K8: the checkout was chosen at random among the prefixes of the URL")
+	for i := 0; i < 3; i++ {
+		r := e.polo.Do(nil, http.MethodGet, "/s/release/v1/page", nil)
+		uuid := sessionUUIDFromLocation(t, r.Header.Get("Location"))
+		r = e.polo.Get("/_polo_/api/session/" + uuid)
+		if checkout := asObject(t, result(t, r))["checkout"]; checkout != "release/v1" {
+			t.Fatalf("/s/release/v1/page built %v", checkout)
+		}
+	}
+}
+
+func TestPermalinkBuildsTheCommit(t *testing.T) {
+	t.Parallel()
+	var commit string
+	e := startEnv(t, envOptions{prepare: func(repo *polotest.Repository) {
+		commit = repo.Commit("feature/p", "Permalinked", map[string]string{"p.txt": "p"})
+	}})
+	client := e.polo.Client()
+	r := e.polo.Do(client, http.MethodGet, "/p/"+e.appHash()+"/"+commit+"/page?x=1", nil)
+	if r.StatusCode != 307 {
+		t.Fatalf("permalink = %d", r.StatusCode)
+	}
+	uuid := sessionUUIDFromLocation(t, r.Header.Get("Location"))
+	if r.Header.Get("Location") != "/_polo_/session/"+uuid+"/page?x=1" {
+		t.Fatalf("Location = %q", r.Header.Get("Location"))
+	}
+	e.waitForStatus(uuid, "started")
+	r = e.polo.Get("/_polo_/api/session/" + uuid)
+	session := asObject(t, result(t, r))
+	// The commit belongs to a branch: the session is named after it
+	if session["checkout"] != commit || session["commitID"] != commit || session["displayName"] != "feature/p" {
+		t.Fatalf("permalink session = %v / %v / %v", session["checkout"], session["commitID"], session["displayName"])
+	}
+	r = e.polo.Do(client, http.MethodGet, "/p/"+e.appHash()+"/"+commit+"/echo", nil)
+	if r.StatusCode != 307 || r.Header.Get("Location") != "/echo" {
+		t.Fatalf("permalink of a started session = %d, Location %q", r.StatusCode, r.Header.Get("Location"))
+	}
+	if got := decodeEcho(t, e.polo.Do(client, http.MethodGet, "/echo", nil)); got.Label != session["alias"] {
+		t.Fatalf("proxied to %q, want %q", got.Label, session["alias"])
+	}
+	if r := e.polo.Do(e.polo.Client(), http.MethodGet, "/p/"+e.appHash()+"/0000000000000000000000000000000000000000/x", nil); r.StatusCode != 307 || r.Header.Get("Location") != "/_polo_/" {
+		t.Fatalf("permalink to an unknown commit = %d, Location %q", r.StatusCode, r.Header.Get("Location"))
+	}
+}
+
+func TestForwardLinkProxiesWithoutRedirecting(t *testing.T) {
+	t.Parallel()
+	e := startEnv(t, envOptions{prepare: func(repo *polotest.Repository) {
+		repo.Commit("feature/f", "Forwarded", map[string]string{"f.txt": "f"})
+	}})
+	client := e.polo.Client()
+	r := e.polo.Do(client, http.MethodGet, "/f/feature/f/echo", nil)
+	if r.StatusCode != 307 {
+		t.Fatalf("forward link while building = %d", r.StatusCode)
+	}
+	uuid := sessionUUIDFromLocation(t, r.Header.Get("Location"))
+	if r.Header.Get("Location") != "/_polo_/session/"+uuid+"/f/feature/f/echo" {
+		t.Fatalf("Location = %q", r.Header.Get("Location"))
+	}
+	e.waitForStatus(uuid, "started")
+
+	got := decodeEcho(t, e.polo.Do(client, http.MethodGet, "/f/feature/f/echo?q=2", nil))
+	session := e.sessionByCheckout("feature/f")
+	if got.Label != session["alias"] || got.Path != "/echo" || got.Query != "q=2" {
+		t.Fatalf("forward link proxied = %+v", got)
+	}
+	// No cookie: the next request is not tied to the session
+	if _, ok := cookieValue(r, "PoloSession"); ok {
+		t.Fatal("a forward link set the session cookie")
+	}
+	// With the application hash in front
+	got = decodeEcho(t, e.polo.Do(client, http.MethodGet, "/f/"+e.appHash()+"/feature/f/echo", nil))
+	if got.Label != session["alias"] || got.Path != "/echo" {
+		t.Fatalf("forward link with the app hash = %+v", got)
+	}
+}
+
+func TestMainBranchIsServedWithoutACookie(t *testing.T) {
+	t.Parallel()
+	e := startEnv(t, envOptions{})
+	// No main branch configured: the manager
+	r := e.polo.Get("/anything")
+	if r.StatusCode != 307 || r.Header.Get("Location") != "/_polo_/" {
+		t.Fatalf("no main branch: %d, Location %q", r.StatusCode, r.Header.Get("Location"))
+	}
+
+	e = startEnv(t, envOptions{apps: func(remote string) []polotest.App {
+		return []polotest.App{{Name: "app", Remote: remote, IsDefault: true,
+			Extra: "fetch:\n  interval: 1\nbranches:\n  - test: ^main$\n    main: true\n    watch: true"}}
+	}})
+	// The watched main branch gets built on its own
+	var main object
+	polotest.Eventually(t, 60*time.Second, "the main branch to start", func() bool {
+		main = e.sessionByCheckout("main")
+		return main != nil && main["status"] == "started"
+	})
+	got := decodeEcho(t, e.polo.Get("/echo"))
+	if got.Label != main["alias"] {
+		t.Fatalf("/echo served by %q, want the main session %q", got.Label, main["alias"])
+	}
+	// A cookie naming a session that does not exist falls back to the main branch
+	got = decodeEcho(t, e.polo.Get("/echo", "Cookie", "PoloSession=00000000-0000-0000-0000-000000000000"))
+	if got.Label != main["alias"] {
+		t.Fatalf("/echo with an unknown cookie served by %q", got.Label)
+	}
+	// Watched sessions never expire
+	if age := e.sessionStatus(main["uuid"].(string))["age"]; age != float64(-1) {
+		t.Fatalf("age of a watched session = %v", age)
+	}
+	if main["forwardLink"] != "/f/" {
+		t.Fatalf("forward link of the main branch = %v", main["forwardLink"])
+	}
+}
+
+// helperSession decodes the session embedded by the helper into a page
+func helperSession(t *testing.T, html string) object {
+	t.Helper()
+	match := regexp.MustCompile("atob\\(`([^`]*)`\\)").FindStringSubmatch(html)
+	if match == nil {
+		t.Fatalf("no session in the helper:\n%s", html)
+	}
+	decoded, err := base64.StdEncoding.DecodeString(match[1])
+	if err != nil {
+		t.Fatalf("helper session is not base64: %v", err)
+	}
+	var session object
+	if err := json.Unmarshal(decoded, &session); err != nil {
+		t.Fatalf("helper session is not JSON: %v: %s", err, decoded)
+	}
+	return session
+}
+
+func TestHelperIsInjectedIntoHTMLPages(t *testing.T) {
+	t.Parallel()
+	e := startEnv(t, envOptions{})
+	if page := e.polo.Get("/_polo_/"); len(page.Body) == 0 {
+		t.Skip("the client is not built into this binary")
+	}
+	session := e.createSession("main", "app")
+	uuid := session["uuid"].(string)
+	e.waitForStatus(uuid, "started")
+	client := e.polo.Client()
+	e.polo.Do(client, http.MethodPost, "/_polo_/api/session/"+uuid+"/track", nil)
+
+	r := e.polo.Do(client, http.MethodGet, "/page", nil)
+	html := string(r.Body)
+	mustContain(t, "the proxied page", html, `<body class="app"><div`, `id="polo-session-helper"`, `/_polo_/public/`, "<h1>")
+	if !strings.Contains(html, `data-pos-x="left"`) || !strings.Contains(html, `data-pos-y="bottom"`) {
+		t.Fatalf("helper position missing:\n%s", html)
+	}
+	if embedded := helperSession(t, html); embedded["uuid"] != uuid {
+		t.Fatalf("helper session = %v", embedded["uuid"])
+	}
+	if r.Header.Get("Content-Length") != "" && r.Header.Get("Content-Length") != itoa(len(r.Body)) {
+		t.Fatalf("Content-Length %s for %d bytes", r.Header.Get("Content-Length"), len(r.Body))
+	}
+
+	// Gzip-encoded pages are decoded, injected and encoded again
+	req, _ := http.NewRequest(http.MethodGet, e.polo.URL+"/gzip.html", nil)
+	req.Header.Set("Accept-Encoding", "gzip")
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.Header.Get("Content-Encoding") != "gzip" {
+		t.Fatalf("Content-Encoding = %q", resp.Header.Get("Content-Encoding"))
+	}
+	gz, err := gzip.NewReader(resp.Body)
+	if err != nil {
+		t.Fatalf("not gzip: %v", err)
+	}
+	body, _ := io.ReadAll(gz)
+	mustContain(t, "the gzip page", string(body), `id="polo-session-helper"`, "<h1>")
+
+	// Other content types are left alone
+	if r := e.polo.Do(client, http.MethodGet, "/plain.txt", nil); strings.Contains(string(r.Body), "polo-session-helper") {
+		t.Fatalf("helper injected into text/plain: %s", r.Body)
+	}
+}
+
+func itoa(n int) string {
+	b, _ := json.Marshal(n)
+	return string(b)
+}
+
+func TestHeadersHostAndForwardRules(t *testing.T) {
+	t.Parallel()
+	e := startEnv(t, envOptions{apps: func(remote string) []polotest.App {
+		return []polotest.App{{Name: "app", Remote: remote, IsDefault: true, Extra: `host: app.example.test
+headers:
+  add:
+    - X-Added=added
+    - X-Base64=dXNlcjpwYXNz==
+  set:
+    - X-Set=set
+  del:
+    - X-Deleted
+  replace:
+    - X-Replaced=replaced
+    - X-Absent=never
+forwards:
+  - pattern: ^/api/(.*)$
+    to: /echo?api=$1
+    host: api.example.test
+    headers:
+      add:
+        - X-Forward=yes`}}
+	}})
+	session := e.createSession("main", "app")
+	uuid := session["uuid"].(string)
+	e.waitForStatus(uuid, "started")
+	client := e.polo.Client()
+	e.polo.Do(client, http.MethodPost, "/_polo_/api/session/"+uuid+"/track", nil)
+
+	got := decodeEcho(t, e.polo.Do(client, http.MethodGet, "/echo", nil,
+		"X-Deleted", "gone", "X-Replaced", "original", "X-Set", "original"))
+	if got.Host != "app.example.test" {
+		t.Fatalf("Host = %q", got.Host)
+	}
+	if got.Headers["X-Added"] != "added" || got.Headers["X-Set"] != "set" || got.Headers["X-Replaced"] != "replaced" {
+		t.Fatalf("headers = %v", got.Headers)
+	}
+	if _, present := got.Headers["X-Deleted"]; present {
+		t.Fatalf("X-Deleted was not removed: %v", got.Headers)
+	}
+	if _, present := got.Headers["X-Absent"]; present {
+		t.Fatalf("replace added a header that was not there: %v", got.Headers)
+	}
+
+	got = decodeEcho(t, e.polo.Do(client, http.MethodGet, "/api/users", nil))
+	if got.Path != "/echo" || got.Query != "api=users" || got.Host != "api.example.test" || got.Headers["X-Forward"] != "yes" {
+		t.Fatalf("forwarded request = %+v", got)
+	}
+
+	fixedSince(t, "K11: header values containing \"=\" were dropped")
+	got = decodeEcho(t, e.polo.Do(client, http.MethodGet, "/echo", nil))
+	if got.Headers["X-Base64"] != "dXNlcjpwYXNz==" {
+		t.Fatalf("X-Base64 = %q", got.Headers["X-Base64"])
+	}
+}

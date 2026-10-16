@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os/exec"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/creack/pty"
@@ -68,6 +69,9 @@ func (r *commandRunnerImpl) ExecCmds(ctx context.Context, callback func(*StdLine
 	writers = append(writers, stdout)
 	cmds[len(cmds)-1].Stdout = stdout
 
+	if shuttingDown.Load() {
+		return ErrShuttingDown
+	}
 	for i, cmd := range cmds {
 		if err := cmd.Start(); err != nil {
 			for _, started := range cmds[:i] {
@@ -108,6 +112,9 @@ func (r *commandRunnerImpl) ExecPTY(ctx context.Context, cmd *exec.Cmd, onOutput
 			killProcessGroup(cmd)
 			return nil
 		}
+	}
+	if shuttingDown.Load() {
+		return ErrShuttingDown
 	}
 	tty, err := pty.Start(cmd)
 	if err != nil {
@@ -199,10 +206,19 @@ var running = struct {
 	cmds map[*exec.Cmd]struct{}
 }{cmds: map[*exec.Cmd]struct{}{}}
 
+// ErrShuttingDown is returned for commands asked to run once Polo is shutting down
+var ErrShuttingDown = errors.New("not running the command: Polo is shutting down")
+
+var shuttingDown atomic.Bool
+
 func track(cmd *exec.Cmd) {
 	running.Lock()
 	defer running.Unlock()
 	running.cmds[cmd] = struct{}{}
+	if shuttingDown.Load() {
+		// Started while KillRunning was running: it must not outlive Polo either
+		killProcessGroup(cmd)
+	}
 }
 
 func untrack(cmd *exec.Cmd) {
@@ -211,12 +227,13 @@ func untrack(cmd *exec.Cmd) {
 	delete(running.cmds, cmd)
 }
 
-// KillRunning kills every command being executed by a runner, and what they started.
-// Commands run in process groups of their own, so they don't receive the
-// signals sent to Polo: call this when shutting down.
+// KillRunning kills every command being executed by a runner, and what they started,
+// and refuses to start new ones from then on. Commands run in process groups of
+// their own, so they don't receive the signals sent to Polo: call this when shutting down.
 func KillRunning() int {
 	running.Lock()
 	defer running.Unlock()
+	shuttingDown.Store(true)
 	for cmd := range running.cmds {
 		killProcessGroup(cmd)
 	}

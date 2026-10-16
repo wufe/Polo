@@ -1,0 +1,195 @@
+{
+  "message": string
+  "result": {
+    "applications": [{
+      "baseFolder": string
+      "branchesMap": {
+        "<key>": {
+          "author": string
+          "authorEmail": string
+          "date": string
+          "hash": string
+          "message": string
+          "name": string
+        }
+      }
+      "configuration": {
+        "cleanOnExit": bool
+        "commands": {
+          "clean": []
+          "start": [{
+            "command": string
+            "continueOnError": bool
+            "environment": null
+            "outputVariable": string
+            "startHealthchecking": bool
+            "timeout": number
+            "workingDir": string
+          }]
+          "stop": [{
+            "command": string
+            "continueOnError": bool
+            "environment": null
+            "outputVariable": string
+            "startHealthchecking": bool
+            "timeout": number
+            "workingDir": string
+          }]
+        }
+        "fetch": {
+          "interval": number
+        }
+        "forwards": [{
+          "headers": {
+            "add": [string]
+            "del": []
+            "replace": []
+            "set": []
+          }
+          "host": string
+          "pattern": string
+          "to": string
+        }]
+        "hash": string
+        "headers": {
+          "add": [string]
+          "del": [string]
+          "replace": [string]
+          "set": [string]
+        }
+        "healthCheck": {
+          "maxRetries": number
+          "method": string
+          "retryInterval": number
+          "status": number
+          "timeout": number
+          "url": string
+        }
+        "helper": {
+          "injection": {
+            "always": bool
+            "only": [string]
+          }
+          "position": string
+        }
+        "host": string
+        "id": string
+        "isDefault": bool
+        "maxConcurrentSessions": number
+        "name": string
+        "port": {
+          "except": [number]
+        }
+        "recycle": {
+          "inactivityTimeout": number
+        }
+        "remote": string
+        "startup": {
+          "retries": number
+          "timeout": number
+        }
+        "target": string
+        "useFolderCopy": bool
+        "warmups": {
+          "maxRetries": number
+          "retryInterval": number
+          "warmup": [{
+            "method": string
+            "status": number
+            "timeout": number
+            "url": string
+          }]
+        }
+        "watch": null
+      }
+      "filename": string
+      "folder": string
+      "notifications": []
+      "status": string
+      "tagsMap": {
+        "<key>": null
+      }
+    }]
+    "failures": {
+      "acknowledged": []
+      "unacknowledged": [{
+        "age": number
+        "alias": string
+        "applicationName": string
+        "checkout": string
+        "commitAuthorEmail": string
+        "commitAuthorName": string
+        "commitDate": string
+        "commitID": string
+        "commitMessage": string
+        "configuration": {
+          "isDefault": bool
+          "watch": bool
+        }
+        "createdAt": string
+        "displayName": string
+        "folder": string
+        "forwardLink": string
+        "integrations": {
+          "tilt": {
+            "dashboards": []
+          }
+        }
+        "killReason": string
+        "metrics": [{
+          "duration": number
+          "object": string
+        }]
+        "permalink": string
+        "port": number
+        "replacedBy": string
+        "smartURL": string
+        "status": string
+        "target": string
+        "uuid": string
+        "variables": {
+          "<key>": string
+        }
+      }]
+    }
+    "sessions": [{
+      "age": number
+      "alias": string
+      "applicationName": string
+      "checkout": string
+      "commitAuthorEmail": string
+      "commitAuthorName": string
+      "commitDate": string
+      "commitID": string
+      "commitMessage": string
+      "configuration": {
+        "isDefault": bool
+        "watch": bool
+      }
+      "createdAt": string
+      "displayName": string
+      "folder": string
+      "forwardLink": string
+      "integrations": {
+        "tilt": {
+          "dashboards": []
+        }
+      }
+      "killReason": string
+      "metrics": [{
+        "duration": number
+        "object": string
+      }]
+      "permalink": string
+      "port": number
+      "replacedBy": string
+      "smartURL": string
+      "status": string
+      "target": string
+      "uuid": string
+      "variables": {
+        "<key>": string
+      }
+    }]
+  }
+}
