@@ -2,17 +2,20 @@ package background
 
 import (
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/wufe/polo/pkg/logging"
 	"github.com/wufe/polo/pkg/models"
 	"github.com/wufe/polo/pkg/storage"
+	"github.com/wufe/polo/pkg/utils"
 )
 
 type SessionStartWorker struct {
 	sessionStorage *storage.Session
 	mediator       *Mediator
 	logger         logging.Logger
+	clock          utils.Clock
 }
 
 func NewSessionStartWorker(
@@ -24,8 +27,15 @@ func NewSessionStartWorker(
 		sessionStorage: sessionStorage,
 		mediator:       mediator,
 		logger:         logger,
+		clock:          utils.RealClock{},
 	}
 	return worker
+}
+
+// WithClock makes the worker tell time (and wait) with clock
+func (w *SessionStartWorker) WithClock(clock utils.Clock) *SessionStartWorker {
+	w.clock = clock
+	return w
 }
 
 func (w *SessionStartWorker) Start() {
@@ -95,9 +105,12 @@ func (w *SessionStartWorker) MarkSessionAsStarted(session *models.Session) {
 	session.GetEventBus().PublishEvent(models.SessionEventTypeSessionStarted, session)
 }
 
+// startSessionInactivityTimer destroys the session once nobody has used it for
+// recycle.inactivity_timeout seconds (requests push the deadline, see MarkAsBeingRequested).
+// Every second, the age of the session becomes the seconds left.
 func (w *SessionStartWorker) startSessionInactivityTimer(session *models.Session) {
 	conf := session.GetConfiguration()
-	session.SetInactiveAt(time.Now().Add(time.Second * time.Duration(conf.Recycle.InactivityTimeout)))
+	session.SetInactiveAt(w.clock.Now().Add(time.Second * time.Duration(conf.Recycle.InactivityTimeout)))
 	go func() {
 		for {
 			status := session.GetStatus()
@@ -105,12 +118,13 @@ func (w *SessionStartWorker) startSessionInactivityTimer(session *models.Session
 				return
 			}
 
-			if time.Now().After(session.GetInactiveAt()) {
+			left := session.GetInactiveAt().Sub(w.clock.Now())
+			if left < 0 {
 				w.mediator.DestroySession.Enqueue(session, nil)
 				return
 			}
-			session.DecreaseMaxAge()
-			time.Sleep(1 * time.Second)
+			session.SetMaxAge(int(math.Ceil(left.Seconds())))
+			<-w.clock.After(time.Second)
 		}
 	}()
 }

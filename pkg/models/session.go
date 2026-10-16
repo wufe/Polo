@@ -130,6 +130,7 @@ type Session struct {
 	log                    logging.Logger
 	tty                    utils.TTYOutput
 	advancedTerminalOutput bool
+	clock                  utils.Clock
 }
 
 // L4Forward is a struct which represents a Level 4 forwarding
@@ -259,7 +260,10 @@ func newSession(
 
 	session.Integrations = integrations_models.NewSession(session.Integrations)
 
-	session.createdAt = time.Now()
+	if session.clock == nil {
+		session.clock = utils.RealClock{}
+	}
+	session.createdAt = session.clock.Now()
 	session.killReason = KillReasonNone
 	session.Context = NewContextStore(mutexBuilder)
 	if session.Application != nil {
@@ -593,7 +597,7 @@ func (session *Session) MarkAsBeingRequested() {
 	conf := session.GetConfiguration()
 	if session.GetMaxAge() > -1 {
 		// Refreshes the inactiveAt field every time someone makes a request to this session
-		session.SetInactiveAt(time.Now().Add(time.Second * time.Duration(conf.Recycle.InactivityTimeout)))
+		session.SetInactiveAt(session.clock.Now().Add(time.Second * time.Duration(conf.Recycle.InactivityTimeout)))
 		session.SetMaxAge(conf.Recycle.InactivityTimeout)
 	}
 }
@@ -624,13 +628,6 @@ func (session *Session) GetStatus() SessionStatus {
 	session.RLock()
 	defer session.RUnlock()
 	return session.Status
-}
-
-// DecreaseMaxAge decreases the max-age parameter of the session thread-safely
-func (session *Session) DecreaseMaxAge() {
-	session.Lock()
-	defer session.Unlock()
-	session.maxAge--
 }
 
 // GetMaxAge allows to retrieve the session max-age thread-safely

@@ -31,6 +31,7 @@ type AppOptions struct {
 	GitClient         versioning.GitClient
 	RepositoryFetcher versioning.RepositoryFetcher
 	PortRetriever     net.PortRetriever
+	Clock             utils.Clock
 }
 
 // App is Polo, wired together. NewApp is the one place where its parts are built,
@@ -62,6 +63,10 @@ func NewApp(options AppOptions) *App {
 	mutexBuilder := utils.MutexBuilder(func() utils.RWLocker {
 		return utils.GetMutex(environment)
 	})
+	clock := options.Clock
+	if clock == nil {
+		clock = utils.RealClock{}
+	}
 
 	// Git
 	commandRunner := options.CommandRunner
@@ -84,7 +89,7 @@ func NewApp(options AppOptions) *App {
 		loadConfiguration = storage.LoadConfigurations
 	}
 	configuration, applications := loadConfiguration(environment, applicationBuilder, logger)
-	sessionBuilder := models.NewSessionBuilder(mutexBuilder, logger, configuration)
+	sessionBuilder := models.NewSessionBuilder(mutexBuilder, logger, configuration).WithClock(clock)
 
 	// Storage
 	database := options.Database
@@ -138,7 +143,7 @@ func NewApp(options AppOptions) *App {
 		Logger:              logger,
 
 		SessionBuildWorker:       background.NewSessionBuildWorker(&configuration.Global, applicationStorage, sessionStorage, mediator, sessionBuilder, logger, sessionCommandExecution, portRetriever),
-		SessionStartWorker:       background.NewSessionStartWorker(sessionStorage, mediator, logger),
+		SessionStartWorker:       background.NewSessionStartWorker(sessionStorage, mediator, logger).WithClock(clock),
 		SessionCleanWorker:       background.NewSessionCleanWorker(sessionStorage, mediator, sessionCommandExecution),
 		SessionFilesystemWorker:  background.NewSessionFilesystemWorker(gitClient, mediator),
 		SessionDestroyWorker:     background.NewSessionDestroyWorker(mediator, sessionCommandExecution),

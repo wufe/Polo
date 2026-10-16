@@ -9,6 +9,7 @@ type SessionBuilder struct {
 	mutexBuilder  utils.MutexBuilder
 	logger        logging.Logger
 	configuration *RootConfiguration
+	clock         utils.Clock
 }
 
 func NewSessionBuilder(mutexBuilder utils.MutexBuilder, logger logging.Logger, configuration *RootConfiguration) *SessionBuilder {
@@ -16,10 +17,18 @@ func NewSessionBuilder(mutexBuilder utils.MutexBuilder, logger logging.Logger, c
 		mutexBuilder:  mutexBuilder,
 		logger:        logger,
 		configuration: configuration,
+		clock:         utils.RealClock{},
 	}
+}
+
+// WithClock makes the sessions built from now on tell time with clock
+func (b *SessionBuilder) WithClock(clock utils.Clock) *SessionBuilder {
+	b.clock = clock
+	return b
 }
 
 func (b *SessionBuilder) Build(session *Session) *Session {
 	b.logger.Trace("Building new session")
+	session.clock = b.clock
 	return newSession(session, b.mutexBuilder, b.logger, b.configuration.Global.FeaturesPreview.AdvancedTerminalOutput)
 }
