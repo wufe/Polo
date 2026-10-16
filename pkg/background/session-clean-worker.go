@@ -4,24 +4,24 @@ import (
 	"context"
 	"fmt"
 	"os"
-	"sync"
 	"time"
 
 	"github.com/wufe/polo/pkg/models"
+	"github.com/wufe/polo/pkg/runtime"
 	"github.com/wufe/polo/pkg/storage"
 )
 
 type SessionCleanWorker struct {
-	sessionStorage          *storage.Session
-	mediator                *Mediator
-	sessionCommandExecution SessionCommandExecution
+	sessionStorage *storage.Session
+	mediator       *Mediator
+	runtimes       *runtime.Registry
 }
 
-func NewSessionCleanWorker(sessionStorage *storage.Session, mediator *Mediator, sessionCommandExecution SessionCommandExecution) *SessionCleanWorker {
+func NewSessionCleanWorker(sessionStorage *storage.Session, mediator *Mediator, runtimes *runtime.Registry) *SessionCleanWorker {
 	worker := &SessionCleanWorker{
-		sessionStorage:          sessionStorage,
-		mediator:                mediator,
-		sessionCommandExecution: sessionCommandExecution,
+		sessionStorage: sessionStorage,
+		mediator:       mediator,
+		runtimes:       runtimes,
 	}
 	return worker
 }
@@ -49,49 +49,17 @@ func (w *SessionCleanWorker) startAcceptingSessionCleanRequests() {
 				cancel()
 			}
 
-			// A failed build may have left background processes running
-			w.sessionCommandExecution.StopBackground(session)
-
-			appCleanCommands := conf.Commands.Clean
-			var wg sync.WaitGroup
-			wg.Add(1)
-
-			go func() {
-				sessionCleanContext, cancelSessionClean := context.WithTimeout(context.Background(), time.Second*300)
-
-				aborted := false
-				abort := func() {
-					aborted = true
-					cancelSessionClean()
-				}
-
-				for _, command := range appCleanCommands {
-					select {
-					case <-sessionCleanContext.Done():
-						abort()
-					default:
-						bus.PublishEvent(models.SessionEventTypeCleanCommandExecution, session)
-
-						err := w.sessionCommandExecution.ExecCommand(sessionCleanContext, &command, session)
-						if err != nil {
-							session.LogError([]byte(err.Error()))
-							if !command.ContinueOnError {
-								session.LogError([]byte("Halting"))
-								abort()
-							}
-						}
-					}
-				}
-
-				if aborted {
-					session.LogWarn([]byte("Clean aborted"))
-				}
-
-				cancelSessionClean()
-
-				wg.Done()
-			}()
-			wg.Wait()
+			sessionCleanContext, cancelSessionClean := context.WithTimeout(context.Background(), time.Second*300)
+			sessionRuntime, err := w.runtimes.For(session)
+			if err == nil {
+				err = sessionRuntime.Clean(sessionCleanContext, session)
+			} else {
+				session.LogError([]byte(err.Error()))
+			}
+			if err != nil {
+				session.LogWarn([]byte("Clean aborted"))
+			}
+			cancelSessionClean()
 
 			session.LogInfo([]byte("Session cleaned up"))
 			appStartupRetries := conf.Startup.Retries

@@ -11,23 +11,24 @@ import (
 	"github.com/wufe/polo/pkg/http/net"
 	"github.com/wufe/polo/pkg/logging"
 	"github.com/wufe/polo/pkg/models"
+	"github.com/wufe/polo/pkg/runtime"
 	"github.com/wufe/polo/pkg/storage"
 )
 
 var (
-	ErrWrongSessionState error = errors.New("Wrong session state")
+	ErrWrongSessionState error = runtime.ErrWrongSessionState
 	ErrCommandFailed     error = errors.New("Command failed")
 )
 
 type SessionBuildWorker struct {
-	global                  *models.GlobalConfiguration
-	applicationStorage      *storage.Application
-	sessionStorage          *storage.Session
-	mediator                *Mediator
-	sessionBuilder          *models.SessionBuilder
-	log                     logging.Logger
-	sessionCommandExecution SessionCommandExecution
-	portRetriever           net.PortRetriever
+	global             *models.GlobalConfiguration
+	applicationStorage *storage.Application
+	sessionStorage     *storage.Session
+	mediator           *Mediator
+	sessionBuilder     *models.SessionBuilder
+	log                logging.Logger
+	runtimes           *runtime.Registry
+	portRetriever      net.PortRetriever
 }
 
 func NewSessionBuildWorker(
@@ -37,18 +38,18 @@ func NewSessionBuildWorker(
 	mediator *Mediator,
 	sessionBuilder *models.SessionBuilder,
 	log logging.Logger,
-	sessionCommandExecution SessionCommandExecution,
+	runtimes *runtime.Registry,
 	portRetriever net.PortRetriever,
 ) *SessionBuildWorker {
 	worker := &SessionBuildWorker{
-		global:                  globalConfiguration,
-		applicationStorage:      applicationStorage,
-		sessionStorage:          sessionStorage,
-		mediator:                mediator,
-		sessionBuilder:          sessionBuilder,
-		log:                     log,
-		sessionCommandExecution: sessionCommandExecution,
-		portRetriever:           portRetriever,
+		global:             globalConfiguration,
+		applicationStorage: applicationStorage,
+		sessionStorage:     sessionStorage,
+		mediator:           mediator,
+		sessionBuilder:     sessionBuilder,
+		log:                log,
+		runtimes:           runtimes,
+		portRetriever:      portRetriever,
 	}
 	return worker
 }
@@ -381,41 +382,24 @@ func (w *SessionBuildWorker) execCommands(ctx context.Context, session *models.S
 	calcCommandMetrics := models.NewMetricsForSession(session)("Startup commands")
 	defer calcCommandMetrics()
 
-	appHealthcheck := conf.Healthcheck
-	commands := conf.Commands.Start
-
-	for _, command := range commands {
-		select {
-		case <-ctx.Done():
-			return healthcheckingStarted, context.Canceled
-		default:
-
-			status := session.GetStatus()
-			// The command execution is permitted while the session is building or available
-			if status != models.SessionStatusStarting && status != models.SessionStatusStarted {
-				return healthcheckingStarted, ErrWrongSessionState
-			}
-
-			err := w.sessionCommandExecution.ExecCommand(ctx, &command, session)
-
-			if err != nil {
-				if !command.ContinueOnError {
-					return healthcheckingStarted, err
-				} else {
-					session.LogError([]byte(err.Error()))
-				}
-			} else {
-				w.sessionStorage.Update(session)
-				if command.StartHealthchecking && !healthcheckingStarted && appHealthcheck.IsEnabled() {
-					w.mediator.HealthcheckSession.Enqueue(queues.SessionHealthcheckInput{
-						Session: session,
-					})
-					healthcheckingStarted = true
-				}
-			}
-		}
+	sessionRuntime, err := w.runtimes.For(session)
+	if err != nil {
+		return false, err
 	}
-	return healthcheckingStarted, nil
+	err = sessionRuntime.Start(ctx, session, runtime.StartHooks{
+		StepDone: func() {
+			w.sessionStorage.Update(session)
+		},
+		StartHealthchecking: func() {
+			if !healthcheckingStarted && conf.Healthcheck.IsEnabled() {
+				w.mediator.HealthcheckSession.Enqueue(queues.SessionHealthcheckInput{
+					Session: session,
+				})
+				healthcheckingStarted = true
+			}
+		},
+	})
+	return healthcheckingStarted, err
 }
 
 func (w *SessionBuildWorker) execWarmups(ctx context.Context, session *models.Session, conf models.ApplicationConfiguration) error {

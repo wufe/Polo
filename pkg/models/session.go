@@ -717,6 +717,21 @@ func (session *Session) SetVariable(k string, v string) {
 	session.Variables[k] = v
 }
 
+// GetVariable returns a variable of the session
+func (session *Session) GetVariable(k string) (string, bool) {
+	session.RLock()
+	defer session.RUnlock()
+	v, ok := session.Variables[k]
+	return v, ok
+}
+
+// ApplyVariables replaces the placeholders of str with the variables of the session
+func (session *Session) ApplyVariables(str string) string {
+	session.RLock()
+	defer session.RUnlock()
+	return session.Variables.ApplyTo(str)
+}
+
 // ResetVariables thread-safely resets the session variables dictionary
 func (session *Session) ResetVariables() {
 	session.log.Trace("Resetting variables")

@@ -12,6 +12,7 @@ import (
 	"github.com/wufe/polo/pkg/integrations"
 	"github.com/wufe/polo/pkg/logging"
 	"github.com/wufe/polo/pkg/models"
+	"github.com/wufe/polo/pkg/runtime"
 	"github.com/wufe/polo/pkg/services"
 	"github.com/wufe/polo/pkg/storage"
 	"github.com/wufe/polo/pkg/utils"
@@ -120,6 +121,8 @@ func NewApp(options AppOptions) *App {
 		portRetriever = net.NewPortRetriever(logger)
 	}
 	sessionCommandExecution := background.NewSessionCommandExecution(portRetriever, commandRunner, configuration, logger)
+	// Where sessions run: the commands on this host by default
+	runtimes := runtime.NewRegistry(background.NewShellRuntime(sessionCommandExecution))
 
 	// Services
 	// Development only: the Vite server of the client
@@ -136,30 +139,30 @@ func NewApp(options AppOptions) *App {
 	integrationsHandler := integrations.NewHandler(configuration, queryService, environment, logger)
 
 	startup := NewStartup(StartupParams{
-		Configuration:           configuration,
-		Applications:            applications,
-		Handler:                 restHandler,
-		IntegrationsHandler:     integrationsHandler,
-		Static:                  staticService,
-		DevServer:               devServer,
-		Health:                  health,
-		SessionCommandExecution: sessionCommandExecution,
-		AppStorage:              applicationStorage,
-		SesStorage:              sessionStorage,
-		Mediator:                mediator,
-		ApplicationBuilder:      applicationBuilder,
-		SessionBuilder:          sessionBuilder,
-		Database:                database,
-		CommandRunner:           commandRunner,
-		Events:                  hub,
-		Logger:                  logger,
+		Configuration:       configuration,
+		Applications:        applications,
+		Handler:             restHandler,
+		IntegrationsHandler: integrationsHandler,
+		Static:              staticService,
+		DevServer:           devServer,
+		Health:              health,
+		Runtimes:            runtimes,
+		AppStorage:          applicationStorage,
+		SesStorage:          sessionStorage,
+		Mediator:            mediator,
+		ApplicationBuilder:  applicationBuilder,
+		SessionBuilder:      sessionBuilder,
+		Database:            database,
+		CommandRunner:       commandRunner,
+		Events:              hub,
+		Logger:              logger,
 
-		SessionBuildWorker:       background.NewSessionBuildWorker(&configuration.Global, applicationStorage, sessionStorage, mediator, sessionBuilder, logger, sessionCommandExecution, portRetriever),
+		SessionBuildWorker:       background.NewSessionBuildWorker(&configuration.Global, applicationStorage, sessionStorage, mediator, sessionBuilder, logger, runtimes, portRetriever),
 		SessionStartWorker:       background.NewSessionStartWorker(sessionStorage, mediator, logger).WithClock(clock),
-		SessionCleanWorker:       background.NewSessionCleanWorker(sessionStorage, mediator, sessionCommandExecution),
+		SessionCleanWorker:       background.NewSessionCleanWorker(sessionStorage, mediator, runtimes),
 		SessionFilesystemWorker:  background.NewSessionFilesystemWorker(gitClient, mediator),
-		SessionDestroyWorker:     background.NewSessionDestroyWorker(mediator, sessionCommandExecution),
-		SessionHealthcheckWorker: background.NewSessionHealthcheckWorker(mediator, logger),
+		SessionDestroyWorker:     background.NewSessionDestroyWorker(mediator, runtimes),
+		SessionHealthcheckWorker: background.NewSessionHealthcheckWorker(mediator, runtimes, logger),
 		ApplicationInitWorker:    background.NewApplicationInitWorker(&configuration.Global, gitClient, mediator, logger),
 		ApplicationFetchWorker:   background.NewApplicationFetchWorker(sessionStorage, repositoryFetcher, mediator, logger),
 	})

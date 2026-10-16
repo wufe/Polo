@@ -29,6 +29,9 @@ type ApplicationConfiguration struct {
 	Branches              Branches `yaml:"branches"`
 	UseFolderCopy         bool     `yaml:"use_folder_copy" json:"useFolderCopy"`
 	CleanOnExit           *bool    `yaml:"clean_on_exit" json:"cleanOnExit" default:"true"`
+	// Runtime is where the sessions run: shell (the default: the commands, on this host) or kubernetes
+	Runtime    string                   `yaml:"runtime" json:"runtime"`
+	Kubernetes *KubernetesConfiguration `yaml:"kubernetes" json:"kubernetes,omitempty"`
 	// Warnings are the problems found in the configuration that don't prevent it from loading
 	Warnings []string `yaml:"-" json:"-"`
 }
@@ -102,6 +105,16 @@ func NewApplicationConfiguration(configuration *ApplicationConfiguration, mutexB
 	}
 	if configuration.Fetch.Interval <= 0 {
 		configuration.Fetch.Interval = 60
+	}
+	// The runtime may choose the target
+	switch configuration.Runtime {
+	case "", "shell":
+	case "kubernetes":
+		if err := configuration.validateKubernetes(); err != nil {
+			return nil, err
+		}
+	default:
+		return nil, fmt.Errorf("application.runtime %q: use shell (the default) or kubernetes", configuration.Runtime)
 	}
 	if configuration.Target == "" {
 		configuration.Target = "http://127.0.0.1:{{port}}"

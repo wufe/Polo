@@ -6,23 +6,25 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"path"
 	"time"
 
 	"github.com/wufe/polo/pkg/background/queues"
 	"github.com/wufe/polo/pkg/logging"
 	"github.com/wufe/polo/pkg/models"
+	"github.com/wufe/polo/pkg/runtime"
 	"github.com/wufe/polo/pkg/utils"
 )
 
 type SessionHealthcheckWorker struct {
 	sessions *utils.ThreadSafeSlice
 	mediator *Mediator
+	runtimes *runtime.Registry
 	log      logging.Logger
 }
 
 func NewSessionHealthcheckWorker(
 	mediator *Mediator,
+	runtimes *runtime.Registry,
 	logger logging.Logger,
 ) *SessionHealthcheckWorker {
 	worker := &SessionHealthcheckWorker{
@@ -30,6 +32,7 @@ func NewSessionHealthcheckWorker(
 			Elements: []interface{}{},
 		},
 		mediator: mediator,
+		runtimes: runtimes,
 		log:      logger,
 	}
 	return worker
@@ -62,8 +65,6 @@ func (w *SessionHealthcheckWorker) startHealthchecking(session *models.Session) 
 		conf := session.GetConfiguration()
 		maxRetries := conf.Healthcheck.MaxRetries
 		healthcheck := conf.Healthcheck
-		headers := conf.Headers
-		host := conf.Host
 		interval := intervalFromSeconds(healthcheck.RetryInterval)
 
 		retryCount := 0
@@ -85,9 +86,12 @@ func (w *SessionHealthcheckWorker) startHealthchecking(session *models.Session) 
 				w.sessions.Remove(session)
 				return
 			}
-			target.Path = path.Join(target.Path, healthcheck.URL)
-
-			healthy, err := probe(healthcheck.RequestConfiguration, target.String(), headers, host)
+			healthy, err := false, error(nil)
+			if sessionRuntime, runtimeErr := w.runtimes.For(session); runtimeErr != nil {
+				err = runtimeErr
+			} else {
+				healthy, err = sessionRuntime.Probe(context.Background(), session, target)
+			}
 			if err != nil {
 				w.log.Debugf("Healthcheck of session %s: %s", session.UUID, err.Error())
 			}
