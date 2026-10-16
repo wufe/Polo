@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/julienschmidt/httprouter"
 	response_builder "github.com/wufe/polo/internal/rest/response-builder"
+	"github.com/wufe/polo/pkg/events"
 	"github.com/wufe/polo/pkg/http/proxy"
 	"github.com/wufe/polo/pkg/http/routing"
 	"github.com/wufe/polo/pkg/logging"
@@ -35,6 +37,7 @@ func NewHandler(
 	proxy *proxy.Handler,
 	query *services.QueryService,
 	request *services.RequestService,
+	hub *events.Hub,
 	logger logging.Logger,
 ) *Handler {
 	router := httprouter.New()
@@ -63,6 +66,7 @@ func NewHandler(
 	router.GET("/_polo_/api/session/:uuid/logs/:last_log", h.getSessionLogsAndStatus(query))
 	router.GET("/_polo_/api/session/:uuid/logs", h.getSessionPTY(query, logger))
 	router.GET("/_polo_/api/session/:uuid/metrics", h.getSessionMetrics(query))
+	router.GET("/_polo_/api/events", h.streamEvents(hub))
 	router.GET("/_polo_/api/ping", h.ping())
 	if !environment.IsDev() {
 		router.GET("/_polo_/public/*filepath", h.serveStatic(static))
@@ -488,6 +492,53 @@ func (h *Handler) getSessionMetrics(query *services.QueryService) httprouter.Han
 			})
 		}
 		write(h.r.Ok(ret))
+	}
+}
+
+// eventsKeepAlive is how often the event stream sends a comment, so that proxies keep it open
+const eventsKeepAlive = 15 * time.Second
+
+// streamEvents streams application and session events as Server-Sent Events:
+// one JSON object per message ({"type","kind","application","session","checkout","status","at"}).
+// Clients refetch what changed; a client that falls behind loses events, not the connection.
+func (h *Handler) streamEvents(hub *events.Hub) httprouter.Handle {
+	return func(w http.ResponseWriter, r *http.Request, _ httprouter.Params) {
+		flusher, ok := w.(http.Flusher)
+		if !ok || hub == nil {
+			h.r.Write(w)(h.r.ServerError("streaming not supported"))
+			return
+		}
+		subscription, stop := hub.Subscribe(64)
+		defer stop()
+
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("X-Accel-Buffering", "no")
+		w.WriteHeader(http.StatusOK)
+		fmt.Fprint(w, "retry: 3000\n: connected\n\n")
+		flusher.Flush()
+
+		keepAlive := time.NewTicker(eventsKeepAlive)
+		defer keepAlive.Stop()
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case event, open := <-subscription:
+				if !open {
+					return
+				}
+				data, err := json.Marshal(event)
+				if err != nil {
+					continue
+				}
+				fmt.Fprintf(w, "data: %s\n\n", data)
+				flusher.Flush()
+			case <-keepAlive.C:
+				fmt.Fprint(w, ": keep-alive\n\n")
+				flusher.Flush()
+			}
+		}
 	}
 }
 

@@ -6,7 +6,6 @@ toolchain go1.27.2
 
 require (
 	github.com/1lann/udp-forward v0.0.0-20191015034046-6b774a53ea39
-	github.com/asaskevich/EventBus v0.0.0-20200907212545-49d423059eef
 	github.com/creack/pty v1.1.24
 	github.com/dgraph-io/badger/v3 v3.2103.5
 	github.com/fatih/color v1.19.0

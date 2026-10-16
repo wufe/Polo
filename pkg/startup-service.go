@@ -10,6 +10,7 @@ import (
 
 	"github.com/wufe/polo/pkg/background"
 	"github.com/wufe/polo/pkg/background/queues"
+	"github.com/wufe/polo/pkg/events"
 	"github.com/wufe/polo/pkg/execution"
 	"github.com/wufe/polo/pkg/http/rest"
 	"github.com/wufe/polo/pkg/integrations"
@@ -34,6 +35,7 @@ type Startup struct {
 	sessionBuilder      *models.SessionBuilder
 	database            storage.Database
 	commandRunner       execution.CommandRunner
+	events              *events.Hub
 	log                 logging.Logger
 
 	serversMutex sync.Mutex
@@ -63,6 +65,7 @@ type StartupParams struct {
 	SessionBuilder      *models.SessionBuilder
 	Database            storage.Database
 	CommandRunner       execution.CommandRunner
+	Events              *events.Hub
 	Logger              logging.Logger
 
 	SessionBuildWorker       *background.SessionBuildWorker
@@ -95,6 +98,7 @@ func NewStartup(params StartupParams) *Startup {
 		sessionBuilder:      params.SessionBuilder,
 		database:            params.Database,
 		commandRunner:       params.CommandRunner,
+		events:              params.Events,
 		log:                 params.Logger,
 
 		sessionBuildWorker:       params.SessionBuildWorker,
@@ -290,6 +294,11 @@ func (s *Startup) startIntegrationServer() {
 // Sessions stay as they are: the next start resumes the alive ones.
 func (s *Startup) Shutdown(ctx context.Context) {
 	s.log.Infof("Shutting down")
+
+	// Event streams never end on their own: end them first, or the servers wait for them
+	if s.events != nil {
+		s.events.Close()
+	}
 
 	s.serversMutex.Lock()
 	servers := s.servers

@@ -1,7 +1,7 @@
 package models
 
 import (
-	"github.com/asaskevich/EventBus"
+	"github.com/wufe/polo/pkg/events"
 	"github.com/wufe/polo/pkg/logging"
 	"github.com/wufe/polo/pkg/utils"
 )
@@ -40,80 +40,65 @@ type ApplicationEvent struct {
 	EventPayload interface{}
 }
 
+// ApplicationEventBus carries the events of one application.
+// GetChan returns a channel of them (tests read it); every event also goes to the hub,
+// when there is one (the manager's event stream).
 type ApplicationEventBus struct {
 	utils.RWLocker
-	bus EventBus.Bus
 	ch  chan ApplicationEvent
 	log logging.Logger
+	hub *events.Hub
 }
 
 func NewApplicationEventBus(mutexBuilder utils.MutexBuilder, logger logging.Logger) *ApplicationEventBus {
-	eventBus := &ApplicationEventBus{
+	return &ApplicationEventBus{
 		RWLocker: mutexBuilder(),
-		bus:      EventBus.New(),
 		ch:       make(chan ApplicationEvent, eventsBuffer),
 		log:      logger,
 	}
-	eventBus.start()
-	return eventBus
-}
-
-func (b *ApplicationEventBus) start() {
-	eventsCount := 0
-
-	b.bus.Subscribe("application", func(ev interface{}) {
-		if appEv, ok := ev.(ApplicationEvent); ok {
-			b.Lock()
-			defer b.Unlock()
-			b.ch <- appEv
-			eventsCount++
-
-			// Hack to prevent saturation of the receiving channel
-			// if there are no listeners.
-			if eventsCount >= eventsBuffer/2 {
-			L:
-				for {
-					select {
-					case <-b.ch:
-					default:
-						break L
-					}
-				}
-				eventsCount = 0
-			}
-		}
-	})
 }
 
 func (b *ApplicationEventBus) GetChan() <-chan ApplicationEvent {
 	return b.ch
 }
 
+// PublishEvent never blocks: when nobody reads the channel and it is full, the oldest
+// event makes room (it used to empty half of it, losing recent events)
 func (b *ApplicationEventBus) PublishEvent(eventType ApplicationEventType, application *Application, payloadObjects ...interface{}) {
 	b.log.Tracef("Publishing event %q", eventType)
-	var payload interface{} = nil
-	if len(payloadObjects) == 1 {
-		payload = payloadObjects
-	} else {
-		payload = payloadObjects
-	}
-
-	b.bus.Publish("application", ApplicationEvent{
+	event := ApplicationEvent{
 		EventType:    eventType,
 		Application:  application,
-		EventPayload: payload,
-	})
+		EventPayload: payloadObjects,
+	}
+	b.Lock()
+	hub := b.hub
+	for {
+		select {
+		case b.ch <- event:
+			b.Unlock()
+			if hub != nil && application != nil {
+				hub.Publish(events.Event{
+					Type:        string(eventType),
+					Kind:        "application",
+					Application: application.GetConfiguration().Name,
+				})
+			}
+			return
+		default:
+			select {
+			case <-b.ch:
+			default:
+			}
+		}
+	}
+}
+
+// SetHub makes the bus forward its events to hub
+func (b *ApplicationEventBus) SetHub(hub *events.Hub) {
+	b.Lock()
+	defer b.Unlock()
+	b.hub = hub
 }
 
 func (b *ApplicationEventBus) Close() {}
-
-func (b *ApplicationEventBus) convertHistoryEntries(entries []interface{}) []ApplicationEvent {
-	applicationEvents := []ApplicationEvent{}
-	for _, rawEvent := range entries {
-		applicationEvent, ok := rawEvent.(ApplicationEvent)
-		if ok {
-			applicationEvents = append(applicationEvents, applicationEvent)
-		}
-	}
-	return applicationEvents
-}

@@ -1,0 +1,9 @@
+{
+  "application": string
+  "at": string
+  "checkout": string
+  "kind": string
+  "session": string
+  "status": string
+  "type": string
+}

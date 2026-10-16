@@ -3,6 +3,7 @@ package pkg
 import (
 	"github.com/wufe/polo/pkg/background"
 	"github.com/wufe/polo/pkg/background/queues"
+	"github.com/wufe/polo/pkg/events"
 	"github.com/wufe/polo/pkg/execution"
 	"github.com/wufe/polo/pkg/http/net"
 	"github.com/wufe/polo/pkg/http/proxy"
@@ -45,6 +46,7 @@ type App struct {
 	ApplicationStorage *storage.Application
 	SessionStorage     *storage.Session
 	Mediator           *background.Mediator
+	Events             *events.Hub
 	QueryService       *services.QueryService
 	RequestService     *services.RequestService
 	Startup            *Startup
@@ -82,14 +84,17 @@ func NewApp(options AppOptions) *App {
 		repositoryFetcher = versioning.NewRepositoryFetcher(gitClient)
 	}
 
+	// Events of applications and sessions, for the manager's stream
+	hub := events.NewHub()
+
 	// Configuration (.yml)
-	applicationBuilder := models.NewApplicationBuilder(mutexBuilder, logger)
+	applicationBuilder := models.NewApplicationBuilder(mutexBuilder, logger).WithEvents(hub)
 	loadConfiguration := options.Configuration
 	if loadConfiguration == nil {
 		loadConfiguration = storage.LoadConfigurations
 	}
 	configuration, applications := loadConfiguration(environment, applicationBuilder, logger)
-	sessionBuilder := models.NewSessionBuilder(mutexBuilder, logger, configuration).WithClock(clock)
+	sessionBuilder := models.NewSessionBuilder(mutexBuilder, logger, configuration).WithClock(clock).WithEvents(hub)
 
 	// Storage
 	database := options.Database
@@ -124,7 +129,7 @@ func NewApp(options AppOptions) *App {
 	// HTTP
 	proxyHandler := proxy.NewHandler(environment, logger, configuration)
 	routingHandler := routing.NewHandler(environment, proxyHandler, sessionStorage, applicationStorage, queryService, requestService, staticService, logger)
-	restHandler := rest.NewHandler(environment, staticService, routingHandler, proxyHandler, queryService, requestService, logger)
+	restHandler := rest.NewHandler(environment, staticService, routingHandler, proxyHandler, queryService, requestService, hub, logger)
 	integrationsHandler := integrations.NewHandler(configuration, queryService, environment, logger)
 
 	startup := NewStartup(StartupParams{
@@ -140,6 +145,7 @@ func NewApp(options AppOptions) *App {
 		SessionBuilder:      sessionBuilder,
 		Database:            database,
 		CommandRunner:       commandRunner,
+		Events:              hub,
 		Logger:              logger,
 
 		SessionBuildWorker:       background.NewSessionBuildWorker(&configuration.Global, applicationStorage, sessionStorage, mediator, sessionBuilder, logger, sessionCommandExecution, portRetriever),
@@ -161,6 +167,7 @@ func NewApp(options AppOptions) *App {
 		ApplicationStorage: applicationStorage,
 		SessionStorage:     sessionStorage,
 		Mediator:           mediator,
+		Events:             hub,
 		QueryService:       queryService,
 		RequestService:     requestService,
 		Startup:            startup,

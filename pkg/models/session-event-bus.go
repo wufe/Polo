@@ -1,8 +1,7 @@
 package models
 
 import (
-	"github.com/asaskevich/EventBus"
-	"github.com/google/uuid"
+	"github.com/wufe/polo/pkg/events"
 	"github.com/wufe/polo/pkg/utils"
 )
 
@@ -35,73 +34,61 @@ type SessionBuildEvent struct {
 	Session   *Session
 }
 
+// SessionLifetimeEventBus carries the events of one session.
+// GetChan returns a channel of them (tests read it); every event also goes to the hub,
+// when there is one (the manager's event stream).
 type SessionLifetimeEventBus struct {
 	utils.RWLocker
-	bus EventBus.Bus
 	ch  chan SessionBuildEvent
-	id  string
+	hub *events.Hub
 }
 
 func NewSessionBuildEventBus(mutexBuilder utils.MutexBuilder) *SessionLifetimeEventBus {
-	bus := EventBus.New()
-
-	eventBus := &SessionLifetimeEventBus{
+	return &SessionLifetimeEventBus{
 		RWLocker: mutexBuilder(),
-		bus:      bus,
 		ch:       make(chan SessionBuildEvent, eventsBuffer),
-		id:       uuid.NewString(),
 	}
-	eventBus.start()
-	return eventBus
-}
-
-func (b *SessionLifetimeEventBus) start() {
-	eventsCount := 0
-
-	b.bus.SubscribeAsync("session:"+b.id, func(ev interface{}) {
-		if sessionEv, ok := ev.(SessionBuildEvent); ok {
-			b.Lock()
-			defer b.Unlock()
-			b.ch <- sessionEv
-			eventsCount++
-
-			// Hack to prevent saturation of the receiving channel
-			// if there are no listeners.
-			if eventsCount >= eventsBuffer/2 {
-			L:
-				for {
-					select {
-					case <-b.ch:
-					default:
-						break L
-					}
-				}
-				eventsCount = 0
-			}
-		}
-	}, true)
 }
 
 func (b *SessionLifetimeEventBus) GetChan() <-chan SessionBuildEvent {
 	return b.ch
 }
 
+// PublishEvent never blocks: when nobody reads the channel and it is full, the oldest
+// event makes room (it used to empty half of it, losing recent events)
 func (b *SessionLifetimeEventBus) PublishEvent(eventType SessionEventType, session *Session) {
-	b.bus.Publish("session:"+b.id, SessionBuildEvent{
-		EventType: eventType,
-		Session:   session,
-	})
+	event := SessionBuildEvent{EventType: eventType, Session: session}
+	b.Lock()
+	hub := b.hub
+	for {
+		select {
+		case b.ch <- event:
+			b.Unlock()
+			if hub != nil && session != nil {
+				hub.Publish(events.Event{
+					Type:        string(eventType),
+					Kind:        "session",
+					Application: session.ApplicationName,
+					Session:     session.UUID,
+					Checkout:    session.Checkout,
+					Status:      string(session.GetStatus()),
+				})
+			}
+			return
+		default:
+			select {
+			case <-b.ch:
+			default:
+			}
+		}
+	}
+}
+
+// SetHub makes the bus forward its events to hub
+func (b *SessionLifetimeEventBus) SetHub(hub *events.Hub) {
+	b.Lock()
+	defer b.Unlock()
+	b.hub = hub
 }
 
 func (b *SessionLifetimeEventBus) Close() {}
-
-func (b *SessionLifetimeEventBus) convertHistoryEntries(entries []interface{}) []SessionBuildEvent {
-	sessionEvents := []SessionBuildEvent{}
-	for _, rawEvent := range entries {
-		sessionEvent, ok := rawEvent.(SessionBuildEvent)
-		if ok {
-			sessionEvents = append(sessionEvents, sessionEvent)
-		}
-	}
-	return sessionEvents
-}
