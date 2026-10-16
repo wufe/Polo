@@ -2,12 +2,15 @@ package pkg
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/wufe/polo/pkg/background"
 	"github.com/wufe/polo/pkg/background/queues"
+	"github.com/wufe/polo/pkg/execution"
 	"github.com/wufe/polo/pkg/http/rest"
 	"github.com/wufe/polo/pkg/integrations"
 	"github.com/wufe/polo/pkg/logging"
@@ -30,7 +33,11 @@ type Startup struct {
 	mediator            *background.Mediator
 	applicationBuilder  *models.ApplicationBuilder
 	sessionBuilder      *models.SessionBuilder
+	database            storage.Database
 	log                 logging.Logger
+
+	serversMutex sync.Mutex
+	servers      []*http.Server
 
 	sessionBuildWorker       *background.SessionBuildWorker
 	sessionStartWorker       *background.SessionStartWorker
@@ -55,6 +62,7 @@ type StartupParams struct {
 	Mediator            *background.Mediator
 	ApplicationBuilder  *models.ApplicationBuilder
 	SessionBuilder      *models.SessionBuilder
+	Database            storage.Database
 	Logger              logging.Logger
 
 	SessionBuildWorker       *background.SessionBuildWorker
@@ -85,6 +93,7 @@ func NewStartup(params StartupParams) *Startup {
 		mediator:            params.Mediator,
 		applicationBuilder:  params.ApplicationBuilder,
 		sessionBuilder:      params.SessionBuilder,
+		database:            params.Database,
 		log:                 params.Logger,
 
 		sessionBuildWorker:       params.SessionBuildWorker,
@@ -214,47 +223,91 @@ func (s *Startup) startSessions() {
 	}
 }
 
+// newServer builds an HTTP server with timeouts that protect it from clients
+// sending their headers slowly. There is no write timeout: build logs and
+// proxied responses may legitimately stream for a long time.
+func (s *Startup) newServer(address string, handler http.Handler) *http.Server {
+	server := &http.Server{
+		Addr:              address,
+		Handler:           handler,
+		ReadHeaderTimeout: 10 * time.Second,
+		IdleTimeout:       120 * time.Second,
+	}
+	s.serversMutex.Lock()
+	s.servers = append(s.servers, server)
+	s.serversMutex.Unlock()
+	return server
+}
+
+// startServer serves the main server; it returns once Shutdown stops it
 func (s *Startup) startServer() {
 	address := fmt.Sprintf("%s:%d", s.configuration.Global.Host, s.configuration.Global.Port)
 
-	server := &http.Server{
-		Addr:    address,
-		Handler: s.handler.Router,
-	}
+	server := s.newServer(address, s.handler.Router)
 
 	s.log.Infof("Server started on address %s", address)
+	var err error
 	if s.configuration.Global.Port == 443 {
-		if err := server.ListenAndServeTLS(s.configuration.Global.TLSCertFile, s.configuration.Global.TLSKeyFile); err != http.ErrServerClosed {
-			panic(err)
-		}
+		err = server.ListenAndServeTLS(s.configuration.Global.TLSCertFile, s.configuration.Global.TLSKeyFile)
 	} else {
-		if err := server.ListenAndServe(); err != http.ErrServerClosed {
-			panic(err)
-		}
+		err = server.ListenAndServe()
+	}
+	if !errors.Is(err, http.ErrServerClosed) {
+		panic(err)
 	}
 }
 
+// startDebugServer serves pprof, on the loopback interface only:
+// it exposes memory contents and must never be reachable from the network
 func (s *Startup) startDebugServer() {
-	address := "0.0.0.0:7779"
+	address := "127.0.0.1:7779"
 	s.log.Infof("Starting debug server on address %s", address)
 
+	server := s.newServer(address, http.DefaultServeMux)
 	go func() {
-		s.log.Infof("running debug server: %s", http.ListenAndServe(address, nil))
+		if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
+			s.log.Errorf("Debug server stopped: %s", err)
+		}
 	}()
 }
 
 func (s *Startup) startIntegrationServer() {
 	address := fmt.Sprintf("%s:%d", s.configuration.Global.Integrations.Server.Host, s.configuration.Global.Integrations.Server.Port)
 
-	server := &http.Server{
-		Addr:    address,
-		Handler: s.integrationsHandler.Router,
-	}
+	server := s.newServer(address, s.integrationsHandler.Router)
 
 	s.log.Infof("Starting integrations server on address %s", address)
 	go func() {
-		if err := server.ListenAndServe(); err != http.ErrServerClosed {
+		if err := server.ListenAndServe(); !errors.Is(err, http.ErrServerClosed) {
 			panic(err)
 		}
 	}()
+}
+
+// Shutdown stops the servers (waiting for the requests in progress until ctx ends),
+// kills the commands still running and closes the database.
+// Sessions stay as they are: the next start resumes the alive ones.
+func (s *Startup) Shutdown(ctx context.Context) {
+	s.log.Infof("Shutting down")
+
+	s.serversMutex.Lock()
+	servers := s.servers
+	s.serversMutex.Unlock()
+	for _, server := range servers {
+		if err := server.Shutdown(ctx); err != nil {
+			s.log.Warnf("Server %s did not stop cleanly: %s", server.Addr, err)
+		}
+	}
+
+	// Commands run in process groups of their own: the signal that stops Polo
+	// does not reach them
+	if killed := execution.KillRunning(); killed > 0 {
+		s.log.Infof("Killed %d running commands", killed)
+	}
+
+	if s.database != nil {
+		if err := s.database.GetDB().Close(); err != nil {
+			s.log.Warnf("Error while closing the database: %s", err)
+		}
+	}
 }

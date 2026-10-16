@@ -42,9 +42,9 @@ type ApplicationEvent struct {
 
 type ApplicationEventBus struct {
 	utils.RWLocker
-	bus     EventBus.Bus
-	ch      chan ApplicationEvent
-	log     logging.Logger
+	bus EventBus.Bus
+	ch  chan ApplicationEvent
+	log logging.Logger
 }
 
 func NewApplicationEventBus(mutexBuilder utils.MutexBuilder, logger logging.Logger) *ApplicationEventBus {

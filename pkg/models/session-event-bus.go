@@ -37,9 +37,9 @@ type SessionBuildEvent struct {
 
 type SessionLifetimeEventBus struct {
 	utils.RWLocker
-	bus     EventBus.Bus
-	ch      chan SessionBuildEvent
-	id      string
+	bus EventBus.Bus
+	ch  chan SessionBuildEvent
+	id  string
 }
 
 func NewSessionBuildEventBus(mutexBuilder utils.MutexBuilder) *SessionLifetimeEventBus {
