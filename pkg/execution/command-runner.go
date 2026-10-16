@@ -1,15 +1,29 @@
 package execution
 
 import (
-	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"sync"
+	"time"
+
+	"github.com/creack/pty"
 )
 
+// waitDelay bounds how long a finished command may keep its output open.
+// A command that starts a background process (`server &`) hands it
+// its stdout and stderr: without a bound, reading them never ends.
+const waitDelay = 2 * time.Second
+
 type CommandRunner interface {
+	// ExecCmds runs cmds as a pipeline (the stdout of each one is the stdin of the next)
+	// and calls callback, one call at a time, for every line the commands print.
+	// Cancelling ctx kills the commands and every process they started.
 	ExecCmds(ctx context.Context, callback func(*StdLine), cmds ...*exec.Cmd) error
+	// ExecPTY runs cmd attached to a pseudo-terminal and passes its raw output to onOutput.
+	// Cancelling ctx kills the command and every process it started.
+	ExecPTY(ctx context.Context, cmd *exec.Cmd, onOutput func([]byte)) error
 }
 
 type commandRunnerImpl struct {
@@ -20,126 +34,148 @@ func NewCommandRunner() CommandRunner {
 }
 
 func (r *commandRunnerImpl) ExecCmds(ctx context.Context, callback func(*StdLine), cmds ...*exec.Cmd) error {
-	cmdCtx, cancelCtx := context.WithCancel(ctx)
-
-	for i := 1; i < len(cmds); i++ {
-		cmds[i].Stdin, _ = cmds[i-1].StdoutPipe()
+	if len(cmds) == 0 {
+		return nil
 	}
 
-	lastCmd := cmds[len(cmds)-1]
+	var callbackMutex sync.Mutex
+	emit := func(stdType StdType) func(string) {
+		return func(line string) {
+			if callback == nil {
+				return
+			}
+			callbackMutex.Lock()
+			defer callbackMutex.Unlock()
+			callback(&StdLine{Type: stdType, Line: line})
+		}
+	}
 
-	var wg sync.WaitGroup
+	writers := []*LineWriter{}
+	for i, cmd := range cmds {
+		if i > 0 {
+			stdin, err := cmds[i-1].StdoutPipe()
+			if err != nil {
+				return err
+			}
+			cmd.Stdin = stdin
+		}
+		stderr := NewLineWriter(emit(StdTypeErr))
+		writers = append(writers, stderr)
+		cmd.Stderr = stderr
+		prepareCmd(cmd)
+	}
+	stdout := NewLineWriter(emit(StdTypeOut))
+	writers = append(writers, stdout)
+	cmds[len(cmds)-1].Stdout = stdout
 
-	// Start the last
-	wg.Add(1)
-	var lastCmdErr error
-	go func() {
-		lastCmdErr = execCmd(cmdCtx, lastCmd, callback)
-		wg.Done()
-	}()
-
-	// Start the others in descending order
-	for i := len(cmds) - 2; i >= 0; i-- {
-		if err := cmds[i].Start(); err != nil {
-			cancelCtx()
+	for i, cmd := range cmds {
+		if err := cmd.Start(); err != nil {
+			for _, started := range cmds[:i] {
+				killProcessGroup(started)
+				started.Wait()
+			}
 			return err
 		}
 	}
 
-	// Wait for them in ascending order,
-	// except for the last
-	for i := 0; i < len(cmds)-1; i++ {
-		cmds[i].Wait()
+	stopKilling := context.AfterFunc(ctx, func() {
+		for _, cmd := range cmds {
+			killProcessGroup(cmd)
+		}
+	})
+	defer stopKilling()
+
+	var lastErr error
+	for i, cmd := range cmds {
+		err := cmd.Wait()
+		if i == len(cmds)-1 {
+			lastErr = err
+		}
+	}
+	for _, w := range writers {
+		w.Flush()
 	}
 
-	// Wait for the last
-	wg.Wait()
-
-	cancelCtx()
-
-	return lastCmdErr
+	return commandError(ctx, cmds[len(cmds)-1], lastErr)
 }
 
-func execCmd(ctx context.Context, cmd *exec.Cmd, callback func(*StdLine)) error {
-	stdoutPipe, _ := cmd.StdoutPipe()
-	stderrPipe, _ := cmd.StderrPipe()
-
-	cmd.Start()
-
-	var err error = nil
-
-	done := make(chan struct{})
-	go func(callback func(*StdLine), done chan struct{}) {
-		var wg sync.WaitGroup
-
-		eof := make(chan struct{})
-		defer close(eof)
-		messages := make(chan *StdLine, 5)
-		defer close(messages)
-
-		wg.Add(1)
-		go func() {
-			scanner := bufio.NewScanner(stdoutPipe)
-			for scanner.Scan() {
-				line := scanner.Text()
-				messages <- &StdLine{
-					Type: StdTypeOut,
-					Line: line,
-				}
-			}
-			wg.Done()
-		}()
-
-		wg.Add(1)
-		go func() {
-			scanner := bufio.NewScanner(stderrPipe)
-			for scanner.Scan() {
-				line := scanner.Text()
-				messages <- &StdLine{
-					Type: StdTypeErr,
-					Line: line,
-				}
-			}
-			wg.Done()
-		}()
-
-		go func() {
-			for {
-				select {
-				case message := <-messages:
-					if callback != nil {
-						callback(message)
-					}
-				case <-ctx.Done():
-					stdoutPipe.Close()
-					stderrPipe.Close()
-					eof <- struct{}{}
-				case <-eof:
-					return
-				}
-			}
-		}()
-
-		wg.Wait()
-
-		eof <- struct{}{}
-
-		done <- struct{}{}
-	}(callback, done)
-	<-done
-
-	err = cmd.Wait()
-
-	exitCode := cmd.ProcessState.ExitCode()
-	if exitCode > 0 {
-		return fmt.Errorf("command exited with code %d", exitCode)
+func (r *commandRunnerImpl) ExecPTY(ctx context.Context, cmd *exec.Cmd, onOutput func([]byte)) error {
+	if cmd.Cancel != nil {
+		cmd.Cancel = func() error {
+			killProcessGroup(cmd)
+			return nil
+		}
+	}
+	tty, err := pty.Start(cmd)
+	if err != nil {
+		return fmt.Errorf("error starting pty: %w", err)
 	}
 
-	if err != nil && err.Error() == "signal: killed" {
-		return context.Canceled
-	}
+	stopKilling := context.AfterFunc(ctx, func() {
+		killProcessGroup(cmd)
+	})
+	defer stopKilling()
 
+	readDone := make(chan struct{})
+	go func() {
+		defer close(readDone)
+		buffer := make([]byte, 4096)
+		for {
+			n, err := tty.Read(buffer)
+			if n > 0 && onOutput != nil {
+				onOutput(buffer[:n])
+			}
+			if err != nil {
+				// io.EOF on macOS, EIO on Linux: every process holding the terminal is gone,
+				// or the terminal has been closed below
+				return
+			}
+		}
+	}()
+
+	waitErr := cmd.Wait()
+
+	// Background processes started by the command may still hold the terminal open:
+	// give the remaining output a moment to arrive, then close it.
+	select {
+	case <-readDone:
+	case <-time.After(waitDelay):
+	}
+	tty.Close()
+	<-readDone
+
+	return commandError(ctx, cmd, waitErr)
+}
+
+// commandError turns the result of cmd.Wait into the error returned by the runner
+func commandError(ctx context.Context, cmd *exec.Cmd, err error) error {
+	if ctxErr := ctx.Err(); ctxErr != nil && err != nil {
+		return fmt.Errorf("command interrupted: %w", ctxErr)
+	}
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// The command succeeded, but left a background process holding its output
+		return nil
+	}
+	if cmd.ProcessState != nil {
+		if exitCode := cmd.ProcessState.ExitCode(); exitCode > 0 {
+			return fmt.Errorf("command exited with code %d", exitCode)
+		}
+	}
 	return err
+}
+
+func prepareCmd(cmd *exec.Cmd) {
+	setProcessGroup(cmd)
+	if cmd.WaitDelay == 0 {
+		cmd.WaitDelay = waitDelay
+	}
+	if cmd.Cancel != nil {
+		// Created with exec.CommandContext: by default only the direct child gets killed
+		cmd.Cancel = func() error {
+			killProcessGroup(cmd)
+			return nil
+		}
+	}
 }
 
 type StdLine struct {

@@ -29,11 +29,18 @@ func (r *commandRunnerFixtureImpl) FailNextNCommands(n int) {
 	r.failingCommandsCount = n
 }
 
-func (r *commandRunnerFixtureImpl) ExecCmds(ctx context.Context, callback func(*execution.StdLine), cmds ...*exec.Cmd) error {
+func (r *commandRunnerFixtureImpl) shouldFail() bool {
+	r.Lock()
+	defer r.Unlock()
 	if r.failingCommandsCount > 0 {
-		r.Lock()
-		r.failingCommandsCount = r.failingCommandsCount - 1
-		r.Unlock()
+		r.failingCommandsCount--
+		return true
+	}
+	return false
+}
+
+func (r *commandRunnerFixtureImpl) ExecCmds(ctx context.Context, callback func(*execution.StdLine), cmds ...*exec.Cmd) error {
+	if r.shouldFail() {
 		return errors.New("Command failed")
 	}
 	for _, cmd := range cmds {
@@ -42,5 +49,13 @@ func (r *commandRunnerFixtureImpl) ExecCmds(ctx context.Context, callback func(*
 			Line: fmt.Sprintf("%s %s", cmd.Path, strings.Join(cmd.Args, " ")),
 		})
 	}
+	return nil
+}
+
+func (r *commandRunnerFixtureImpl) ExecPTY(ctx context.Context, cmd *exec.Cmd, onOutput func([]byte)) error {
+	if r.shouldFail() {
+		return errors.New("Command failed")
+	}
+	onOutput([]byte(fmt.Sprintf("%s %s\r\n", cmd.Path, strings.Join(cmd.Args, " "))))
 	return nil
 }

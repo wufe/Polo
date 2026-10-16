@@ -1,19 +1,15 @@
 package background
 
 import (
-	"bufio"
 	"context"
 	"fmt"
-	"io"
 	"os"
 	"os/exec"
 	"regexp"
 	"runtime"
 	"strings"
-	"sync"
 	"time"
 
-	"github.com/creack/pty"
 	"github.com/wufe/polo/pkg/logging"
 
 	"github.com/wufe/polo/pkg/execution"
@@ -69,56 +65,19 @@ func (ce *sessionCommandExecutionImpl) ExecCommand(ctx context.Context, command 
 	session.LogStdin([]byte(builtCommand))
 
 	if ce.configuration.Global.FeaturesPreview.AdvancedTerminalOutput {
-		tty, err := pty.Start(cmd)
-		if err != nil {
-			return fmt.Errorf("error starting pty: %w", err)
-		}
-
 		outputBuffer := session.GetTTYOutput()
-
-		buffer := make([]byte, 1024)
-
-		pipeReader, pipeWriter := io.Pipe()
-
-		var wg sync.WaitGroup
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-
-			scanner := bufio.NewScanner(pipeReader)
-			for scanner.Scan() {
-				line := scanner.Text()
-				parseSessionCommandOuput(session, command, line)
-			}
-
-			if err := scanner.Err(); err != nil {
-				ce.log.Warnf("error reading from the pipe reader: %s", err)
-			}
-		}()
-
-		for {
-			n, err := tty.Read(buffer)
-			if err == io.EOF {
-				break
-			}
-			if err != nil {
-				ce.log.Warnf("Error reading from PTY: %s", err)
-				break
-			}
-
-			if _, err := pipeWriter.Write(buffer[:n]); err != nil {
-				ce.log.Warnf("Error writing to pipe writer: %s", err)
-			}
-
-			if _, err := outputBuffer.Write(buffer[:n]); err != nil {
+		lines := execution.NewLineWriter(func(line string) {
+			parseSessionCommandOuput(session, command, line)
+		})
+		err = ce.commandRunner.ExecPTY(cmdCtx, cmd, func(chunk []byte) {
+			if _, err := outputBuffer.Write(chunk); err != nil {
 				ce.log.Warnf("Error writing to PTY output buffer: %s", err)
 			}
-		}
-		pipeWriter.Close()
-
-		wg.Wait()
+			lines.Write(chunk)
+		})
+		lines.Flush()
 	} else {
-		err = ce.commandRunner.ExecCmds(ctx, func(line *execution.StdLine) {
+		err = ce.commandRunner.ExecCmds(cmdCtx, func(line *execution.StdLine) {
 			if line.Type == execution.StdTypeOut {
 				session.LogStdout([]byte(line.Line))
 			} else {
