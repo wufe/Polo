@@ -2,7 +2,7 @@ import { IAPISession } from '@polo/common/api/session';
 import React, {  } from 'react';
 import './app.scss';
 import { HelperSession } from './session/helper-session';
-import { render } from 'react-dom';
+import { render, unmountComponentAtNode } from 'react-dom';
 import { HelperStatusContext } from './contexts';
 import { HelperOverlay } from './overlay/helper-overlay';
 import { HelperStatusProvider } from './status/helper-status-provider';
@@ -34,19 +34,26 @@ export const App = (props: TProps) => {
     </HelperStatusProvider>
 };
 
-render(<App session={window.currentSession} />, document.getElementById('polo-session-helper'));
+let mountedOn = document.getElementById('polo-session-helper');
+render(<App session={window.currentSession} />, mountedOn);
 
+// Pages that rebuild their body remove the helper: put it back
 setInterval(() =>
 {
     if (!document.getElementById('polo-session-helper'))
     {
+        // The previous instance, detached from the page, kept polling the session status
+        if (mountedOn)
+            unmountComponentAtNode(mountedOn);
+
         const helper = document.createElement('div');
         helper.id = 'polo-session-helper';
         helper.setAttribute('data-pos-x', 'left');
         helper.setAttribute('data-pos-y', 'bottom');
         document.body.prepend(helper);
 
-        render(<App session={window.currentSession} />, document.getElementById('polo-session-helper'));
+        mountedOn = helper;
+        render(<App session={window.currentSession} />, helper);
     }
 }, 1000);
 

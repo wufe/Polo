@@ -20,8 +20,12 @@ const useStatusRetrieval = (uuid: string, initial: TInitialSessionStatus) => {
     const realAgeRetrievalTimeout = useRef<NodeJS.Timeout | null>();
 
     useEffect(() => {
+        // Set on unmount: a request still in flight must not schedule the next one
+        let cancelled = false;
+
         const ageRetrieval = async () => {
             const status = await retrieveSessionStatusAPI(uuid);
+            if (cancelled) return;
             if (status.result === APIRequestResult.FAILED) {
                 setStatus(s => ({ ...s, age: 0 }));
             } else {
@@ -51,6 +55,7 @@ const useStatusRetrieval = (uuid: string, initial: TInitialSessionStatus) => {
         }
 
         return () => {
+            cancelled = true;
             clearTimeout(realAgeRetrievalTimeout.current);
             clearInterval(ageDecrementTimeout.current);
         }

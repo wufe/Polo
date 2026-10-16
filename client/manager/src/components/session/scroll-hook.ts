@@ -14,7 +14,10 @@ export const useScroll = (onLogsProportionChanged: (proportions: number) => void
     const [downArrowVisible, setDownArrowVisible] = useState(false);
 
     const getScrollTop = () => itemsHeight * itemsCount;
-    
+
+    // The auto-scroll timer must not fire after the logs are gone
+    useEffect(() => () => clearTimeout(timeoutIdRef.current), []);
+
     useLayoutEffect(() => {
         if (containerRef.current) {
             setContentHeight(containerRef.current.clientHeight);

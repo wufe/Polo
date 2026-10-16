@@ -20,8 +20,11 @@ export const useSessionRetrieval = (
     const history = useHistory();
 
     useEffect(() => {
+        // Set on unmount: a request still in flight must not schedule the next one
+        let cancelled = false;
 
         const sessionStatusRetrieval = async () => {
+            if (cancelled) return;
 
             const logs: ISessionLog[] = values(session.logs) as any;
 
@@ -34,6 +37,7 @@ export const useSessionRetrieval = (
             let fetchFailed = false;
             try {
                 const logsRequest = await session.retrieveLogsAndStatus(lastLogUUID);
+                if (cancelled) return;
                 if (logsRequest.result === APIRequestResult.SUCCEEDED) {
                     interval.current = setTimeout(() => sessionStatusRetrieval(), 1000);
                 } else {
@@ -65,6 +69,7 @@ export const useSessionRetrieval = (
         sessionStatusRetrieval();
 
         return () => {
+            cancelled = true;
             if (interval.current)
                 clearTimeout(interval.current);
         }
@@ -84,7 +89,11 @@ export const useSessionTerminalRetrieval = (
         if (!container.current)
             return;
 
+        // Set on unmount: a request still in flight must not schedule the next one
+        let cancelled = false;
+
         const sessionStatusRetrieval = async () => {
+            if (cancelled) return;
 
             let fetchFailed = false;
             try {
@@ -92,6 +101,7 @@ export const useSessionTerminalRetrieval = (
                 // from the component (or one of its ancestors) containing this hook
                 await session.retrieveStatus();
                 await session.retrieveIntegrationsStatus();
+                if (cancelled) return;
                 interval.current = setTimeout(() => sessionStatusRetrieval(), 1000);
             } catch (e) {
                 console.error(e);
@@ -200,10 +210,16 @@ export const useSessionTerminalRetrieval = (
         window.addEventListener('resize', onWindowResize);
 
         return () => {
+            cancelled = true;
             window.removeEventListener('resize', onWindowResize);
-            
+
             if (interval.current)
                 clearTimeout(interval.current);
+
+            // The socket and the terminal outlived the page before
+            ws.onopen = null;
+            ws.close();
+            terminal.dispose();
         }
     }, [container])
 }
