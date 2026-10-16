@@ -28,10 +28,6 @@ func (e *testEnvironmentImpl) IsDebugRace() bool {
 	return false
 }
 
-func (e *testEnvironmentImpl) DevServerURL() string {
-	return ""
-}
-
 func (e *testEnvironmentImpl) GetExecutableFolder() string {
 	return os.Getenv("POLO_CWD")
 }

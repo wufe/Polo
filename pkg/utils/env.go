@@ -11,7 +11,6 @@ type Environment interface {
 	IsDev() bool
 	IsDebugRace() bool
 	IsDiagnostics() bool
-	DevServerURL() string
 	GetExecutableFolder() string
 }
 
@@ -35,14 +34,6 @@ func (e *environmentImpl) IsDev() bool {
 
 func (e *environmentImpl) IsDebugRace() bool {
 	return os.Getenv("GO_DEBUG") == "race"
-}
-
-func (e *environmentImpl) DevServerURL() string {
-	url := os.Getenv("WDS_URL")
-	if url == "" {
-		url = "http://localhost:9000"
-	}
-	return url
 }
 
 func (e *environmentImpl) GetExecutableFolder() string {

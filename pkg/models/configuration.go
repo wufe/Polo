@@ -1,6 +1,8 @@
 package models
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -61,6 +63,19 @@ func (c *RootConfiguration) GetManagerConfiguration() ManagerConfiguration {
 		AdvancedTerminalOutput: c.Global.FeaturesPreview.AdvancedTerminalOutput,
 		IntegrationsPublicURL:  c.Global.Integrations.Server.PublicURL,
 	}
+}
+
+// managerConfigurationPlaceholder is the script of manager.html that the configuration replaces
+const managerConfigurationPlaceholder = "window.configuration = {}"
+
+// InjectManagerConfiguration writes the manager configuration into manager.html
+// (only there: the rest of the page may contain "{}" too)
+func (c *RootConfiguration) InjectManagerConfiguration(page []byte) ([]byte, error) {
+	serialized, err := json.Marshal(c.GetManagerConfiguration())
+	if err != nil {
+		return nil, err
+	}
+	return bytes.Replace(page, []byte(managerConfigurationPlaceholder), append([]byte("window.configuration = "), serialized...), 1), nil
 }
 
 type Header string

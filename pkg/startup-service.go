@@ -28,6 +28,7 @@ type Startup struct {
 	handler             *rest.Handler
 	integrationsHandler *integrations.Handler
 	static              *services.StaticService
+	devServer           *services.DevServer
 	appStorage          *storage.Application
 	sesStorage          *storage.Session
 	mediator            *background.Mediator
@@ -58,6 +59,7 @@ type StartupParams struct {
 	Handler             *rest.Handler
 	IntegrationsHandler *integrations.Handler
 	Static              *services.StaticService
+	DevServer           *services.DevServer
 	AppStorage          *storage.Application
 	SesStorage          *storage.Session
 	Mediator            *background.Mediator
@@ -82,6 +84,8 @@ type StartupOptions struct {
 	WatchApplications bool
 	LoadSessionHelper bool
 	StartServer       bool
+	// StartDevServer starts Vite in development (GO_ENV=development)
+	StartDevServer bool
 }
 
 func NewStartup(params StartupParams) *Startup {
@@ -91,6 +95,7 @@ func NewStartup(params StartupParams) *Startup {
 		handler:             params.Handler,
 		integrationsHandler: params.IntegrationsHandler,
 		static:              params.Static,
+		devServer:           params.DevServer,
 		appStorage:          params.AppStorage,
 		sesStorage:          params.SesStorage,
 		mediator:            params.Mediator,
@@ -118,6 +123,7 @@ func (s *Startup) Start(options *StartupOptions) {
 			WatchApplications: true,
 			LoadSessionHelper: true,
 			StartServer:       true,
+			StartDevServer:    true,
 		}
 	}
 
@@ -137,6 +143,11 @@ func (s *Startup) Start(options *StartupOptions) {
 	}
 	s.loadSessions()
 	s.startSessions()
+	if options.StartDevServer && s.devServer != nil {
+		if err := s.devServer.Start(); err != nil {
+			s.log.Errorf("The Vite dev server did not start: %s", err)
+		}
+	}
 	if options.LoadSessionHelper {
 		s.static.LoadSessionHelper()
 	}
@@ -315,6 +326,10 @@ func (s *Startup) Shutdown(ctx context.Context) {
 		if killed := s.commandRunner.KillAll(); killed > 0 {
 			s.log.Infof("Killed %d running commands", killed)
 		}
+	}
+
+	if s.devServer != nil {
+		s.devServer.Stop()
 	}
 
 	if s.database != nil {

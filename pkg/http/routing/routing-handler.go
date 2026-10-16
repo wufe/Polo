@@ -52,7 +52,7 @@ func NewHandler(environment utils.Environment, proxy *proxy.Handler, sessionStor
 // Each service is backed by a session, so we try to find the corresponding session.
 //
 // In dev mode this function checks if the request path is part of the frontend
-// and serves the request proxying it to the webpack-dev-server.
+// and serves the request proxying it to the Vite dev server.
 //
 // The session retrieval depends on the session tracking cookie value
 // stored in the request object.
@@ -69,8 +69,7 @@ func NewHandler(environment utils.Environment, proxy *proxy.Handler, sessionStor
 // of session tracking cookie value.
 func (h *Handler) RouteReverseProxyRequests() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if h.isDev && (strings.HasPrefix(r.URL.Path, "/_polo_") ||
-			strings.HasPrefix(r.URL.Path, "/sockjs-node")) {
+		if h.isDev && strings.HasPrefix(r.URL.Path, "/_polo_") {
 			h.proxy.ServeDevServer(w, r)
 		} else {
 			usingSmartURL := false

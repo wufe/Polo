@@ -18,35 +18,32 @@ If a package really needs its build script (a native module, for example), read 
 
 ## Development Commands
 
-All commands use yarn (node package manager) to orchestrate Go and Node tasks:
+Scripts live in `package.json` and run with pnpm (Go commands work directly too):
 
 ### Build
-- `yarn build:prod` - Full production build (client + server)
-- `yarn build:client:prod` - Build webpack client assets only
-- `yarn build:server:prod` - Build Go server binary
-- `yarn build:docker` - Build Docker image
+- `pnpm build:prod` - Full production build (client + server) into `dist/polo`
+- `pnpm build:client:prod` - Build the client with Vite into `pkg/services/static/` (embedded in the binary)
+- `pnpm build:server:prod` - Build the Go server binary
+- `pnpm build:docker` - Build the Docker image
+- `pnpm typecheck` - Type-check the client (TypeScript 7)
 
 ### Development
-- `yarn dev` - Start dev server (auto-reloads on Go file changes) + webpack dev server
-- `yarn dev:server` - Start Go server with auto-reload (nodemon)
-- `yarn start:server` - Run Go server once
+- `pnpm dev` - Run Polo with `GO_ENV=development`: it starts Vite itself (`pnpm exec vite`, from the folder holding `vite.config.ts`), reads its port from the output and proxies `/_polo_/public/*` to it, HMR websocket included; `manager.html` gets the configuration injected on the way. Set `WDS_URL` to use a Vite you run yourself (`pnpm dev:client`) instead. Vite listens on 127.0.0.1 only.
+- In production (no `GO_ENV`) the client is served from the files embedded in the binary.
 
 ### Testing
-- `yarn test` - Run all tests in `./cmd/tests/...`
-- `yarn test:file <path>` - Run tests in specific file
-- `yarn test:watch` - Run all tests with auto-reload (uses `gow`)
-- `yarn test:trace` - Run tests with diagnostics enabled (`POLO_DIAGNOSTICS=true`)
-- `yarn test:trace:watch` - Watch mode with diagnostics
-- `yarn test:prod` - Run all tests without verbose output
+- `pnpm test` - Run all tests in `./cmd/tests/...` (or `POLO_CWD=$PWD GO_ENV=development go test ./cmd/tests/...`)
+- `pnpm test:file <path>` - Run tests in a specific package
+- `pnpm test:trace` - Run tests with diagnostics enabled (`POLO_DIAGNOSTICS=true`)
+- Unit tests: `go test ./pkg/...`
 
-All test commands set `POLO_CWD=$INIT_CWD` and `GO_ENV=development`.
+All test scripts set `POLO_CWD` to the project root and `GO_ENV=development`.
 
 ### Release Builds
-- `yarn build:release` - Build all platform releases (Windows, macOS, Linux)
-- Each platform has platform-specific scripts (e.g., `build:release:macos:arm64`)
+- `pnpm build:release` - Build all platform releases (Windows, macOS, Linux)
 
 ### Cleanup
-- `yarn clean` - Delete dist/, pkg/services/static, and release folders
+- `pnpm clean` - Delete dist/, release/ and the built client (keeps `pkg/services/static/.gitkeep`)
 
 ## Codebase Architecture
 
@@ -99,7 +96,7 @@ Tests use:
 - `events_assertions.AssertApplicationGetsInitializedAndFetched()` - Event stream assertions
 - Mediator for enqueueing jobs: `di.GetMediator().ApplicationFetch.Enqueue(...)`
 
-Environment variable `POLO_CWD` must point to a writable folder for tests to work: the fixture creates `$POLO_CWD/.sessions` there (the yarn scripts set it to the project root).
+Environment variable `POLO_CWD` must point to a writable folder for tests to work: the fixture creates `$POLO_CWD/.sessions` there (the pnpm scripts set it to the project root).
 
 Black-box tests (`cmd/tests/blackbox`, harness in `internal/polotest`) run the compiled binary with real git repositories and a test application, through HTTP only, and compare JSON responses with golden shapes (`testdata/*.shape`, rewritten with `-update-shapes`). They define the interface v2 keeps: run them against another build with `POLO_BINARY=/path/to/polo POLO_BASELINE=1`.
 
@@ -114,9 +111,15 @@ Black-box tests (`cmd/tests/blackbox`, harness in `internal/polotest`) run the c
 
 Applications are configured via YAML files placed next to the Polo executable. See `examples/` folder for configuration examples. Configuration is parsed into `ApplicationConfiguration` models.
 
-### Static Files
+### Static Files (client)
 
-Client assets are built by webpack into `pkg/services/static/` which is embedded and served by `StaticService`. Keep `pkg/services/static/.gitkeep` committed: `//go:embed static/*` needs at least one file to compile on a fresh clone, and `yarn clean` deletes it (restore it with `git checkout -- pkg/services/static/.gitkeep`).
+The client is one Vite project (`vite.config.ts`, root `client/`, base `/_polo_/public/`) with two pages:
+`client/manager.html` (the manager, React 19 + TanStack Query + Zustand) and `client/session-helper.html`
+(a fragment Polo injects into the HTML pages of the sessions). Server state comes from the REST API through
+TanStack Query (`client/common/state/queries.ts`), refreshed by the event stream `GET /_polo_/api/events`
+(`client/common/state/events.ts`); only UI state (modals, notifications) is in Zustand.
+
+`vite build` writes into `pkg/services/static/`, which is embedded and served by `StaticService`. Keep `pkg/services/static/.gitkeep` committed: `//go:embed static/*` needs at least one file to compile on a fresh clone (the build writes it back after emptying the folder).
 
 ## Important Patterns
 
@@ -128,11 +131,9 @@ Client assets are built by webpack into `pkg/services/static/` which is embedded
 
 ## Code Generation and Build Steps
 
-- Webpack bundles client code into `pkg/services/static/`
-- No special code generation needed; dependencies installed via `yarn` and `go mod tidy`
-
-Note: There is a go.mod tidiness issue - `github.com/fatih/color` should be marked as a direct dependency.
+- Vite bundles the client into `pkg/services/static/`
+- No code generation; dependencies come from `pnpm install --ignore-scripts` and `go mod tidy`
 
 ## Commit Hooks
 
-Husky runs the `commit-msg` hook: commitlint enforces Conventional Commits.
+`.husky/commit-msg` runs commitlint (Conventional Commits, lowercase subjects). Enable it once per clone with `git config core.hooksPath .husky` (nothing installs it: install scripts are off).

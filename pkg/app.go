@@ -122,12 +122,14 @@ func NewApp(options AppOptions) *App {
 	sessionCommandExecution := background.NewSessionCommandExecution(portRetriever, commandRunner, configuration, logger)
 
 	// Services
-	staticService := services.NewStaticService(environment, logger, configuration)
+	// Development only: the Vite server of the client
+	devServer := services.NewDevServer(environment, logger)
+	staticService := services.NewStaticService(environment, logger, configuration, devServer)
 	queryService := services.NewQueryService(environment, sessionStorage, applicationStorage, logger)
 	requestService := services.NewRequestService(environment, sessionStorage, applicationStorage, mediator)
 
 	// HTTP
-	proxyHandler := proxy.NewHandler(environment, logger, configuration)
+	proxyHandler := proxy.NewHandler(environment, logger, configuration, devServer)
 	routingHandler := routing.NewHandler(environment, proxyHandler, sessionStorage, applicationStorage, queryService, requestService, staticService, logger)
 	restHandler := rest.NewHandler(environment, staticService, routingHandler, proxyHandler, queryService, requestService, hub, logger)
 	integrationsHandler := integrations.NewHandler(configuration, queryService, environment, logger)
@@ -138,6 +140,7 @@ func NewApp(options AppOptions) *App {
 		Handler:             restHandler,
 		IntegrationsHandler: integrationsHandler,
 		Static:              staticService,
+		DevServer:           devServer,
 		AppStorage:          applicationStorage,
 		SesStorage:          sessionStorage,
 		Mediator:            mediator,
