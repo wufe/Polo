@@ -11,8 +11,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -20,6 +18,7 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/wufe/polo/pkg/logging"
 	"github.com/wufe/polo/pkg/models"
+	"github.com/wufe/polo/pkg/utils"
 	"golang.org/x/oauth2"
 )
 
@@ -50,15 +49,8 @@ type Authenticator struct {
 	oauth     *oauth2.Config
 }
 
-var envReference = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$`)
-
 // secretValue reads ${ENV_VAR} values from the environment
-func secretValue(value string) string {
-	if match := envReference.FindStringSubmatch(strings.TrimSpace(value)); match != nil {
-		return os.Getenv(match[1])
-	}
-	return value
-}
+var secretValue = utils.SecretValue
 
 // New checks the configuration; an error must stop Polo (it must not start open by mistake)
 func New(conf models.AuthConfiguration, logger logging.Logger) (*Authenticator, error) {

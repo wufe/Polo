@@ -34,6 +34,13 @@ global:
   #     provider_name: Google
   #     allowed: ["@example.com"]
   #     builders: [lead@example.com]
+  # Git hosts announce pushes (fetch right away) and closed pull requests (their sessions stop)
+  # at /_polo_/webhooks/github (payloads signed with the secret) and /_polo_/webhooks/gitlab (secret token)
+  # webhooks:
+  #   github:
+  #     secret: ${POLO_GITHUB_WEBHOOK_SECRET}
+  #   gitlab:
+  #     secret: ${POLO_GITLAB_WEBHOOK_SECRET}
 applications:
   - name: hello-world # Mandatory
     is_default: true # Useful for reaching it via /<branch-name>

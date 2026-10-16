@@ -10,6 +10,7 @@ import (
 	"github.com/wufe/polo/pkg/http/proxy"
 	"github.com/wufe/polo/pkg/http/rest"
 	"github.com/wufe/polo/pkg/http/routing"
+	"github.com/wufe/polo/pkg/http/webhooks"
 	"github.com/wufe/polo/pkg/integrations"
 	"github.com/wufe/polo/pkg/logging"
 	"github.com/wufe/polo/pkg/models"
@@ -145,6 +146,7 @@ func NewApp(options AppOptions) *App {
 		logger.Fatalf("Authentication: %s", err)
 	}
 	restHandler := rest.NewHandler(environment, staticService, routingHandler, proxyHandler, queryService, requestService, hub, health, authenticator, logger)
+	webhooks.NewHandler(configuration.Global.Webhooks, applicationStorage, sessionStorage, mediator, logger).Register(restHandler.Router)
 	integrationsHandler := integrations.NewHandler(configuration, queryService, environment, logger)
 
 	startup := NewStartup(StartupParams{

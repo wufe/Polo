@@ -31,6 +31,22 @@ type GlobalConfiguration struct {
 	Integrations          IntegrationsConfiguration    `yaml:"integrations" json:"integrations"`
 	Subdomains            SubdomainsConfiguration      `yaml:"subdomains" json:"subdomains"`
 	Auth                  AuthConfiguration            `yaml:"auth" json:"-"`
+	Webhooks              WebhooksConfiguration        `yaml:"webhooks" json:"-"`
+}
+
+// WebhooksConfiguration receives the push and pull request events of git hosts at
+// /_polo_/webhooks/github and /_polo_/webhooks/gitlab: the applications whose remote
+// is that repository fetch right away (instead of at their next fetch.interval), and
+// the sessions of a closed pull request stop. An endpoint without secret is off.
+type WebhooksConfiguration struct {
+	// GitHub.Secret signs the payloads (X-Hub-Signature-256)
+	GitHub WebhookConfiguration `yaml:"github"`
+	// GitLab.Secret is the secret token (X-Gitlab-Token)
+	GitLab WebhookConfiguration `yaml:"gitlab"`
+}
+
+type WebhookConfiguration struct {
+	Secret string `yaml:"secret"`
 }
 
 // AuthConfiguration protects Polo: with neither tokens nor OIDC, everything stays open (as before).
