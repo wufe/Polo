@@ -38,6 +38,7 @@ func NewHandler(
 	query *services.QueryService,
 	request *services.RequestService,
 	hub *events.Hub,
+	health *services.Health,
 	logger logging.Logger,
 ) *Handler {
 	router := httprouter.New()
@@ -68,6 +69,8 @@ func NewHandler(
 	router.GET("/_polo_/api/session/:uuid/metrics", h.getSessionMetrics(query))
 	router.GET("/_polo_/api/events", h.streamEvents(hub))
 	router.GET("/_polo_/api/ping", h.ping())
+	router.GET("/_polo_/api/healthz", h.ping())
+	router.GET("/_polo_/api/readyz", h.readyz(health))
 	if !environment.IsDev() {
 		router.GET("/_polo_/public/*filepath", h.serveStatic(static))
 	}
@@ -547,6 +550,21 @@ func (h *Handler) ping() func(w http.ResponseWriter, r *http.Request, _ httprout
 		w.Header().Add("Content-Type", "text/plain")
 		w.WriteHeader(200)
 		w.Write([]byte("pong"))
+	}
+}
+
+// readyz answers 200 once the applications and sessions are loaded, 503 before and while shutting down
+func (h *Handler) readyz(health *services.Health) httprouter.Handle {
+	return func(w http.ResponseWriter, r *http.Request, _ httprouter.Params) {
+		w.Header().Set("Content-Type", "text/plain")
+		w.Header().Set("Cache-Control", "no-store")
+		if ready, reason := health.Ready(); !ready {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			w.Write([]byte("not ready: " + reason))
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		w.Write([]byte("ready"))
 	}
 }
 

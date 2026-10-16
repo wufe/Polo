@@ -29,6 +29,7 @@ type Startup struct {
 	integrationsHandler *integrations.Handler
 	static              *services.StaticService
 	devServer           *services.DevServer
+	health              *services.Health
 	appStorage          *storage.Application
 	sesStorage          *storage.Session
 	mediator            *background.Mediator
@@ -60,6 +61,7 @@ type StartupParams struct {
 	IntegrationsHandler *integrations.Handler
 	Static              *services.StaticService
 	DevServer           *services.DevServer
+	Health              *services.Health
 	AppStorage          *storage.Application
 	SesStorage          *storage.Session
 	Mediator            *background.Mediator
@@ -96,6 +98,7 @@ func NewStartup(params StartupParams) *Startup {
 		integrationsHandler: params.IntegrationsHandler,
 		static:              params.Static,
 		devServer:           params.DevServer,
+		health:              params.Health,
 		appStorage:          params.AppStorage,
 		sesStorage:          params.SesStorage,
 		mediator:            params.Mediator,
@@ -158,6 +161,11 @@ func (s *Startup) Start(options *StartupOptions) {
 
 	if s.configuration.Global.Integrations.Enabled {
 		s.startIntegrationServer()
+	}
+
+	// Applications and sessions are loaded: probes may route traffic here
+	if s.health != nil {
+		s.health.SetReady()
 	}
 
 	if options.StartServer {
@@ -305,6 +313,9 @@ func (s *Startup) startIntegrationServer() {
 // Sessions stay as they are: the next start resumes the alive ones.
 func (s *Startup) Shutdown(ctx context.Context) {
 	s.log.Infof("Shutting down")
+	if s.health != nil {
+		s.health.SetNotReady("shutting down")
+	}
 
 	// Event streams never end on their own: end them first, or the servers wait for them
 	if s.events != nil {
