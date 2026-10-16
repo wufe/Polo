@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os/exec"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/creack/pty"
@@ -25,13 +24,59 @@ type CommandRunner interface {
 	// ExecPTY runs cmd attached to a pseudo-terminal and passes its raw output to onOutput.
 	// Cancelling ctx kills the command and every process it started.
 	ExecPTY(ctx context.Context, cmd *exec.Cmd, onOutput func([]byte)) error
+	// KillAll kills the commands being executed, and what they started, and refuses
+	// to start new ones from then on. Commands run in process groups of their own,
+	// so they don't receive the signals sent to Polo: call it when shutting down.
+	// It returns how many commands it killed.
+	KillAll() int
 }
 
 type commandRunnerImpl struct {
+	mutex        sync.Mutex
+	running      map[*exec.Cmd]struct{}
+	shuttingDown bool
 }
 
 func NewCommandRunner() CommandRunner {
-	return &commandRunnerImpl{}
+	return &commandRunnerImpl{running: map[*exec.Cmd]struct{}{}}
+}
+
+// ErrShuttingDown is returned for commands asked to run once Polo is shutting down
+var ErrShuttingDown = errors.New("not running the command: Polo is shutting down")
+
+// track records a started command; it returns false, after killing it,
+// if the runner is shutting down
+func (r *commandRunnerImpl) track(cmd *exec.Cmd) bool {
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
+	if r.shuttingDown {
+		killProcessGroup(cmd)
+		return false
+	}
+	r.running[cmd] = struct{}{}
+	return true
+}
+
+func (r *commandRunnerImpl) untrack(cmd *exec.Cmd) {
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
+	delete(r.running, cmd)
+}
+
+func (r *commandRunnerImpl) isShuttingDown() bool {
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
+	return r.shuttingDown
+}
+
+func (r *commandRunnerImpl) KillAll() int {
+	r.mutex.Lock()
+	defer r.mutex.Unlock()
+	r.shuttingDown = true
+	for cmd := range r.running {
+		killProcessGroup(cmd)
+	}
+	return len(r.running)
 }
 
 func (r *commandRunnerImpl) ExecCmds(ctx context.Context, callback func(*StdLine), cmds ...*exec.Cmd) error {
@@ -69,7 +114,7 @@ func (r *commandRunnerImpl) ExecCmds(ctx context.Context, callback func(*StdLine
 	writers = append(writers, stdout)
 	cmds[len(cmds)-1].Stdout = stdout
 
-	if shuttingDown.Load() {
+	if r.isShuttingDown() {
 		return ErrShuttingDown
 	}
 	for i, cmd := range cmds {
@@ -77,11 +122,12 @@ func (r *commandRunnerImpl) ExecCmds(ctx context.Context, callback func(*StdLine
 			for _, started := range cmds[:i] {
 				killProcessGroup(started)
 				started.Wait()
-				untrack(started)
+				r.untrack(started)
 			}
 			return err
 		}
-		track(cmd)
+		// A command started while KillAll ran gets killed right away
+		r.track(cmd)
 	}
 
 	stopKilling := context.AfterFunc(ctx, func() {
@@ -94,7 +140,7 @@ func (r *commandRunnerImpl) ExecCmds(ctx context.Context, callback func(*StdLine
 	var lastErr error
 	for i, cmd := range cmds {
 		err := cmd.Wait()
-		untrack(cmd)
+		r.untrack(cmd)
 		if i == len(cmds)-1 {
 			lastErr = err
 		}
@@ -113,15 +159,15 @@ func (r *commandRunnerImpl) ExecPTY(ctx context.Context, cmd *exec.Cmd, onOutput
 			return nil
 		}
 	}
-	if shuttingDown.Load() {
+	if r.isShuttingDown() {
 		return ErrShuttingDown
 	}
 	tty, err := pty.Start(cmd)
 	if err != nil {
 		return fmt.Errorf("error starting pty: %w", err)
 	}
-	track(cmd)
-	defer untrack(cmd)
+	r.track(cmd)
+	defer r.untrack(cmd)
 
 	stopKilling := context.AfterFunc(ctx, func() {
 		killProcessGroup(cmd)
@@ -199,45 +245,6 @@ var terminalCmds sync.Map
 // (git asking for credentials). Killing it then kills that process only.
 func AllowTerminal(cmd *exec.Cmd) {
 	terminalCmds.Store(cmd, struct{}{})
-}
-
-var running = struct {
-	sync.Mutex
-	cmds map[*exec.Cmd]struct{}
-}{cmds: map[*exec.Cmd]struct{}{}}
-
-// ErrShuttingDown is returned for commands asked to run once Polo is shutting down
-var ErrShuttingDown = errors.New("not running the command: Polo is shutting down")
-
-var shuttingDown atomic.Bool
-
-func track(cmd *exec.Cmd) {
-	running.Lock()
-	defer running.Unlock()
-	running.cmds[cmd] = struct{}{}
-	if shuttingDown.Load() {
-		// Started while KillRunning was running: it must not outlive Polo either
-		killProcessGroup(cmd)
-	}
-}
-
-func untrack(cmd *exec.Cmd) {
-	running.Lock()
-	defer running.Unlock()
-	delete(running.cmds, cmd)
-}
-
-// KillRunning kills every command being executed by a runner, and what they started,
-// and refuses to start new ones from then on. Commands run in process groups of
-// their own, so they don't receive the signals sent to Polo: call this when shutting down.
-func KillRunning() int {
-	running.Lock()
-	defer running.Unlock()
-	shuttingDown.Store(true)
-	for cmd := range running.cmds {
-		killProcessGroup(cmd)
-	}
-	return len(running.cmds)
 }
 
 type StdLine struct {

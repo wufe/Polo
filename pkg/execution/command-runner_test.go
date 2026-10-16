@@ -224,3 +224,32 @@ func TestExecPTYDoesNotWaitForBackgroundProcesses(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestKillAllKillsRunningCommandsAndRefusesNewOnes(t *testing.T) {
+	runner := NewCommandRunner()
+	started := make(chan struct{})
+	result := make(chan error, 1)
+	go func() {
+		result <- runner.ExecCmds(context.Background(), func(*StdLine) { close(started) },
+			shell(context.Background(), "echo started; sleep 30"))
+	}()
+	<-started
+	if killed := runner.KillAll(); killed != 1 {
+		t.Fatalf("KillAll killed %d commands", killed)
+	}
+	select {
+	case err := <-result:
+		if err == nil {
+			t.Fatal("a killed command reported success")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the command survived KillAll")
+	}
+	if err := runner.ExecCmds(context.Background(), nil, exec.Command("true")); !errors.Is(err, ErrShuttingDown) {
+		t.Fatalf("after KillAll: %v", err)
+	}
+	// Another runner is not affected
+	if err := NewCommandRunner().ExecCmds(context.Background(), nil, exec.Command("true")); err != nil {
+		t.Fatalf("another runner: %v", err)
+	}
+}

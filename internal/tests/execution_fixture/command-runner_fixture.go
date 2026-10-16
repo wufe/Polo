@@ -59,3 +59,7 @@ func (r *commandRunnerFixtureImpl) ExecPTY(ctx context.Context, cmd *exec.Cmd, o
 	onOutput([]byte(fmt.Sprintf("%s %s\r\n", cmd.Path, strings.Join(cmd.Args, " "))))
 	return nil
 }
+
+func (r *commandRunnerFixtureImpl) KillAll() int {
+	return 0
+}

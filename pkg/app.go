@@ -134,6 +134,7 @@ func NewApp(options AppOptions) *App {
 		ApplicationBuilder:  applicationBuilder,
 		SessionBuilder:      sessionBuilder,
 		Database:            database,
+		CommandRunner:       commandRunner,
 		Logger:              logger,
 
 		SessionBuildWorker:       background.NewSessionBuildWorker(&configuration.Global, applicationStorage, sessionStorage, mediator, sessionBuilder, logger, sessionCommandExecution, portRetriever),

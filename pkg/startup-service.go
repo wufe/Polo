@@ -33,6 +33,7 @@ type Startup struct {
 	applicationBuilder  *models.ApplicationBuilder
 	sessionBuilder      *models.SessionBuilder
 	database            storage.Database
+	commandRunner       execution.CommandRunner
 	log                 logging.Logger
 
 	serversMutex sync.Mutex
@@ -61,6 +62,7 @@ type StartupParams struct {
 	ApplicationBuilder  *models.ApplicationBuilder
 	SessionBuilder      *models.SessionBuilder
 	Database            storage.Database
+	CommandRunner       execution.CommandRunner
 	Logger              logging.Logger
 
 	SessionBuildWorker       *background.SessionBuildWorker
@@ -92,6 +94,7 @@ func NewStartup(params StartupParams) *Startup {
 		applicationBuilder:  params.ApplicationBuilder,
 		sessionBuilder:      params.SessionBuilder,
 		database:            params.Database,
+		commandRunner:       params.CommandRunner,
 		log:                 params.Logger,
 
 		sessionBuildWorker:       params.SessionBuildWorker,
@@ -299,8 +302,10 @@ func (s *Startup) Shutdown(ctx context.Context) {
 
 	// Commands run in process groups of their own: the signal that stops Polo
 	// does not reach them
-	if killed := execution.KillRunning(); killed > 0 {
-		s.log.Infof("Killed %d running commands", killed)
+	if s.commandRunner != nil {
+		if killed := s.commandRunner.KillAll(); killed > 0 {
+			s.log.Infof("Killed %d running commands", killed)
+		}
 	}
 
 	if s.database != nil {
