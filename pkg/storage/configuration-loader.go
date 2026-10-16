@@ -1,8 +1,10 @@
 package storage
 
 import (
+	"errors"
 	"fmt"
 	"io/ioutil"
+	"os"
 	"path/filepath"
 	"strings"
 
@@ -86,8 +88,6 @@ func unmarshalConfigurations(files []string, applicationBuilder *models.Applicat
 					logger.Errorf("Application %s configuration error: %s", conf.Name, err.Error())
 				} else {
 					applications = append(applications, builtApplication)
-					conf := builtApplication.GetConfiguration()
-					root.ApplicationConfigurations = append(root.ApplicationConfigurations, &conf)
 				}
 			}
 		}
@@ -137,27 +137,72 @@ func unmarshalConfigurations(files []string, applicationBuilder *models.Applicat
 	return rootConfiguration, applications
 }
 
+// UnmarshalConfiguration reads a configuration file, logging what is wrong with it
 func UnmarshalConfiguration(file string, applicationBuilder *models.ApplicationBuilder, logger logging.Logger) (models.RootConfiguration, error) {
-	content, err := ioutil.ReadFile(file)
+	root, warnings, err := ReadConfiguration(file, applicationBuilder)
+	for _, warning := range warnings {
+		logger.Warnf("Configuration file %s: %s", file, warning)
+	}
 	if err != nil {
-		logger.Errorln(fmt.Sprintf("Could not retrieve content of file %s", file), err)
-		return models.RootConfiguration{}, err
+		logger.Errorf("Error in configuration file %s: %s", file, err.Error())
+	}
+	return root, err
+}
+
+// ReadConfiguration reads a configuration file and builds its application configurations.
+// It returns the problems that don't prevent the configuration from loading as warnings.
+func ReadConfiguration(file string, applicationBuilder *models.ApplicationBuilder) (models.RootConfiguration, []string, error) {
+	content, err := os.ReadFile(file)
+	if err != nil {
+		return models.RootConfiguration{}, nil, fmt.Errorf("could not read the file: %w", err)
 	}
 
-	var root models.RootConfiguration
-	err = yaml.Unmarshal(content, &root)
+	root, warnings, err := ParseConfiguration(content)
 	if err != nil {
-		logger.Errorln(fmt.Sprintf("Error in configuration file %s", file), err)
+		return models.RootConfiguration{}, warnings, err
 	}
-	if root.ApplicationConfigurations != nil {
-		for i, c := range root.ApplicationConfigurations {
-			root.ApplicationConfigurations[i], err = applicationBuilder.BuildConfiguration(c)
-			if err != nil {
-				logger.Errorln(err)
-				return root, err
+	for i, c := range root.ApplicationConfigurations {
+		root.ApplicationConfigurations[i], err = applicationBuilder.BuildConfiguration(c)
+		if err != nil {
+			return root, warnings, err
+		}
+		for _, warning := range root.ApplicationConfigurations[i].Warnings {
+			warnings = append(warnings, fmt.Sprintf("application %s: %s", c.Name, warning))
+		}
+	}
+
+	return root, warnings, nil
+}
+
+// ParseConfiguration decodes the YAML of a configuration file.
+// Syntax errors are returned as errors. Values of the wrong type are skipped, as before,
+// and unknown or repeated keys are ignored: both are returned as warnings, since a
+// misspelled key (healthcheck.enabled, retry_timeout) silently did nothing.
+func ParseConfiguration(content []byte) (models.RootConfiguration, []string, error) {
+	warnings := []string{}
+
+	var root models.RootConfiguration
+	err := yaml.Unmarshal(content, &root)
+	var typeErr *yaml.TypeError
+	if err != nil && !errors.As(err, &typeErr) {
+		return models.RootConfiguration{}, warnings, err
+	}
+	reported := map[string]bool{}
+	if typeErr != nil {
+		for _, e := range typeErr.Errors {
+			reported[e] = true
+			warnings = append(warnings, e+" (ignored)")
+		}
+	}
+
+	var strict models.RootConfiguration
+	if err := yaml.UnmarshalStrict(content, &strict); err != nil && errors.As(err, &typeErr) {
+		for _, e := range typeErr.Errors {
+			if !reported[e] {
+				warnings = append(warnings, e+" (ignored)")
 			}
 		}
 	}
 
-	return root, nil
+	return root, warnings, nil
 }

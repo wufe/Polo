@@ -109,8 +109,13 @@ func (h *Handler) RouteReverseProxyRequests() http.Handler {
 						// got from the "smart url" pattern
 						temporaryRedirect(w, fmt.Sprintf("/%s", path))
 					} else {
-						forward := h.findForwardRules(r, session)
-						h.serveRev(forward, builder)(w, r)
+						forward, err := h.findForwardRules(r, session)
+						if err != nil {
+							h.logger.Errorf("Cannot proxy to session %s: %s", session.UUID, err.Error())
+							http.Error(w, "Bad gateway: the session target is not a valid URL", http.StatusBadGateway)
+						} else {
+							h.serveRev(forward, builder)(w, r)
+						}
 					}
 				case models.SessionStatusStarting, models.SessionStatusDegraded:
 					// Redirects to the session building page
@@ -200,6 +205,8 @@ func tryUnzipBody(bodyReader io.Reader) (io.Reader, error) {
 	return zReader, nil
 }
 
+var bodyTagPattern = regexp.MustCompile(`<body([^>]*?)>`)
+
 func (h *Handler) buildSessionEnhancerProxy(session *models.Session) proxy.Builder {
 	return func(url *url.URL) *httputil.ReverseProxy {
 		proxy := httputil.NewSingleHostReverseProxy(url)
@@ -231,8 +238,7 @@ func (h *Handler) buildSessionEnhancerProxy(session *models.Session) proxy.Build
 
 				var buffer *bytes.Buffer
 
-				bodyIndexPattern := regexp.MustCompile(`<body([^>]*?)>`)
-				bodyIndex := bodyIndexPattern.FindStringIndex(body)
+				bodyIndex := bodyTagPattern.FindStringIndex(body)
 
 				serializedSession, err := json.Marshal(session.ToOutput())
 				if err != nil {
@@ -254,7 +260,7 @@ func (h *Handler) buildSessionEnhancerProxy(session *models.Session) proxy.Build
 					if conf.Helper.Injection.Always {
 						replace = true
 					} else {
-						helperInjectionPatterns := session.Application.CompiledHelperInjectionPatterns
+						helperInjectionPatterns := conf.CompiledHelperInjectionPatterns()
 						if len(helperInjectionPatterns) > 0 {
 							for _, compiledPattern := range helperInjectionPatterns {
 								if compiledPattern.MatchString(r.Request.URL.Path) {
@@ -359,24 +365,27 @@ func (h *Handler) tryGetSessionByRequestURL(req *http.Request) (foundSession *mo
 	return nil, "", false
 }
 
-func (h *Handler) findForwardRules(req *http.Request, session *models.Session) ForwardRules {
+// findForwardRules returns the rules of the first forward matching the request,
+// or the default ones. The forwards come from the session configuration,
+// so the ones of a matching branch apply.
+func (h *Handler) findForwardRules(req *http.Request, session *models.Session) (ForwardRules, error) {
 	conf := session.GetConfiguration()
 
 	defaultForward, err := BuildDefaultForwardRules(&conf, session.Variables, h.logger)
 	if err != nil {
-		panic(err)
+		return nil, err
 	}
 
-	for _, compiledPattern := range session.Application.CompiledForwardPatterns {
+	for _, compiledPattern := range conf.CompiledForwardPatterns() {
 		if compiledPattern.Pattern.MatchString(req.URL.Path) {
 			forward, err := BuildForwardRules(req, compiledPattern, &conf, session.Variables, h.logger)
 			if err != nil {
-				return defaultForward
+				return defaultForward, nil
 			}
-			return forward
+			return forward, nil
 		}
 	}
-	return defaultForward
+	return defaultForward, nil
 }
 
 // TrackSession adds the session tracking cookie

@@ -29,6 +29,8 @@ type ApplicationConfiguration struct {
 	Branches              Branches `yaml:"branches"`
 	UseFolderCopy         bool     `yaml:"use_folder_copy" json:"useFolderCopy"`
 	CleanOnExit           *bool    `yaml:"clean_on_exit" json:"cleanOnExit" default:"true"`
+	// Warnings are the problems found in the configuration that don't prevent it from loading
+	Warnings []string `yaml:"-" json:"-"`
 }
 
 func NewApplicationConfiguration(configuration *ApplicationConfiguration, mutexBuilder utils.MutexBuilder) (*ApplicationConfiguration, error) {
@@ -54,56 +56,49 @@ func NewApplicationConfiguration(configuration *ApplicationConfiguration, mutexB
 	if configuration.RecurseSubmodules == nil {
 		configuration.RecurseSubmodules = func(b bool) *bool { return &b }(true)
 	}
-	if configuration.Forwards == nil {
-		configuration.Forwards = make([]Forward, 0)
+	configuration.Warnings = []string{}
+	warn := func(format string, args ...interface{}) {
+		configuration.Warnings = append(configuration.Warnings, fmt.Sprintf(format, args...))
 	}
-	for i, forward := range configuration.Forwards {
-		if forward.Protocol == "" {
-			forward.Protocol = "HTTP"
+	forwards, err := normalizeForwards(configuration.Forwards, "application.forwards", warn)
+	if err != nil {
+		return nil, err
+	}
+	configuration.Forwards = forwards
+	if err := configuration.Headers.Validate(); err != nil {
+		warn("application.headers: %s (skipped)", err.Error())
+	}
+	for i, branch := range configuration.Branches {
+		prefix := fmt.Sprintf("application.branches[%d]", i)
+		// An invalid pattern used to crash every build of the application
+		if _, err := compilePattern(branch.Test); err != nil {
+			return nil, fmt.Errorf("%s.test is not a valid regex: %s", prefix, err.Error())
 		}
-
-		switch strings.ToLower(forward.Protocol) {
-		case "http", "https":
-			if forward.Pattern == "" {
-				return nil, fmt.Errorf("application.forwards[%d].pattern not defined", i)
+		if len(branch.Forwards) > 0 {
+			// Branch forwards were ignored before: a broken one is skipped, not fatal
+			valid := []Forward{}
+			for j, forward := range branch.Forwards {
+				normalized, err := normalizeForward(forward, fmt.Sprintf("%s.forwards[%d]", prefix, j), warn)
+				if err != nil {
+					warn("%s (skipped)", err.Error())
+					continue
+				}
+				valid = append(valid, normalized)
 			}
-			_, err := regexp.Compile(forward.Pattern)
-			if err != nil {
-				return nil, fmt.Errorf("application.forwards[%d].pattern is not a valid regex: %s", i, err.Error())
-			}
-			if forward.To == "" {
-				return nil, fmt.Errorf("application.forwards[%d].to not defined", i)
-			}
-			if forward.Headers.Add == nil {
-				forward.Headers.Add = []Header{}
-			}
-			if forward.Headers.Del == nil {
-				forward.Headers.Del = []string{}
-			}
-			if forward.Headers.Set == nil {
-				forward.Headers.Set = []Header{}
-			}
-			if forward.Headers.Replace == nil {
-				forward.Headers.Replace = []Header{}
-			}
-		case "tcp", "udp":
-			if forward.SourceHost == "" {
-				forward.SourceHost = "0.0.0.0"
-			}
-			if forward.SourcePort == "" {
-				return nil, fmt.Errorf("application.forwards[%d].source_port is not valid: a %s forward needs a source port", i, strings.ToUpper(forward.Protocol))
-			}
-			if forward.DestinationHost == "" {
-				return nil, fmt.Errorf("application.forwards[%d].destination_host is not valid: a %s forward needs a destination host", i, strings.ToUpper(forward.Protocol))
-			}
-			if forward.DestinationPort == "" {
-				return nil, fmt.Errorf("application.forwards[%d].destination_port is not valid: a %s forward needs a destination port", i, strings.ToUpper(forward.Protocol))
-			}
-		default:
-			return nil, fmt.Errorf("application.forwards[%d].protocol is not valid: supported protocols are TCP, UDP and HTTP", i)
+			configuration.Branches[i].Forwards = valid
 		}
-
-		configuration.Forwards[i] = forward
+		if err := branch.Headers.Validate(); err != nil {
+			warn("%s.headers: %s (skipped)", prefix, err.Error())
+		}
+		validOnly := []string{}
+		for j, pattern := range branch.Helper.Injection.Only {
+			if _, err := compilePattern(pattern); err != nil {
+				warn("%s.helper.injection.only[%d] is not a valid regex: %s (skipped)", prefix, j, err.Error())
+				continue
+			}
+			validOnly = append(validOnly, pattern)
+		}
+		configuration.Branches[i].Helper.Injection.Only = validOnly
 	}
 	if configuration.Fetch.Interval <= 0 {
 		configuration.Fetch.Interval = 60
@@ -174,18 +169,8 @@ func NewApplicationConfiguration(configuration *ApplicationConfiguration, mutexB
 	if configuration.Commands.Start == nil {
 		return nil, errors.New("application.commands.start (required) not defined; put commands required for starting the application; commands accept placeholders")
 	}
-	for _, command := range configuration.Commands.Start {
-		if command.Environment == nil {
-			command.Environment = []string{}
-		}
-	}
 	if configuration.Commands.Stop == nil {
 		return nil, errors.New("application.commands.stop (required) not defined; put commands required for stopping the application; commands accept placeholders")
-	}
-	for _, command := range configuration.Commands.Stop {
-		if command.Environment == nil {
-			command.Environment = []string{}
-		}
 	}
 	if configuration.MaxConcurrentSessions == 0 {
 		configuration.MaxConcurrentSessions = 5
@@ -218,11 +203,9 @@ func (a *ApplicationConfiguration) OverrideWith(override SharedConfiguration) {
 	if override.Helper.Injection.Always {
 		a.Helper.Injection.Always = override.Helper.Injection.Always
 	}
-	// TODO: Not working yet. Requires CompiledHelperInjectionPatterns to be stored by session
 	if len(override.Helper.Injection.Only) > 0 {
-		override.Helper.Injection.Only = a.Helper.Injection.Only
+		a.Helper.Injection.Only = override.Helper.Injection.Only
 	}
-	// TODO: Not working yet. Requires compiledForwardPatterns to be stored by session
 	if len(override.Forwards) > 0 {
 		a.Forwards = override.Forwards
 	}
@@ -238,9 +221,9 @@ func (a *ApplicationConfiguration) OverrideWith(override SharedConfiguration) {
 	if len(override.Headers.Replace) > 0 {
 		a.Headers.Replace = override.Headers.Replace
 	}
-	if override.Healthcheck != (Healthcheck{}) {
-		a.Healthcheck = override.Healthcheck
-	}
+	// Field by field: a branch setting only the healthcheck url keeps
+	// the status, retries and interval of the application
+	a.Healthcheck.overrideWith(override.Healthcheck)
 	if override.Startup != (Startup{}) {
 		if override.Startup.Retries != 0 {
 			a.Startup.Retries = override.Startup.Retries
@@ -268,6 +251,97 @@ func (a ApplicationConfiguration) ToOutput() output.ApplicationConfiguration {
 	return mapApplicationConfiguration(a)
 }
 
+// normalizeForwards validates forwards and fills their defaults; prefix locates them in errors
+func normalizeForwards(forwards []Forward, prefix string, warn func(string, ...interface{})) ([]Forward, error) {
+	if forwards == nil {
+		return make([]Forward, 0), nil
+	}
+	for i, forward := range forwards {
+		normalized, err := normalizeForward(forward, fmt.Sprintf("%s[%d]", prefix, i), warn)
+		if err != nil {
+			return nil, err
+		}
+		forwards[i] = normalized
+	}
+	return forwards, nil
+}
+
+// normalizeForward validates a forward and fills its defaults; location names it in errors
+func normalizeForward(forward Forward, location string, warn func(string, ...interface{})) (Forward, error) {
+	if forward.Protocol == "" {
+		forward.Protocol = "HTTP"
+	}
+
+	switch strings.ToLower(forward.Protocol) {
+	case "http", "https":
+		if forward.Pattern == "" {
+			return forward, fmt.Errorf("%s.pattern not defined", location)
+		}
+		if _, err := compilePattern(forward.Pattern); err != nil {
+			return forward, fmt.Errorf("%s.pattern is not a valid regex: %s", location, err.Error())
+		}
+		if forward.To == "" {
+			return forward, fmt.Errorf("%s.to not defined", location)
+		}
+		if err := forward.Headers.Validate(); err != nil {
+			warn("%s.headers: %s (skipped)", location, err.Error())
+		}
+		if forward.Headers.Add == nil {
+			forward.Headers.Add = []Header{}
+		}
+		if forward.Headers.Del == nil {
+			forward.Headers.Del = []string{}
+		}
+		if forward.Headers.Set == nil {
+			forward.Headers.Set = []Header{}
+		}
+		if forward.Headers.Replace == nil {
+			forward.Headers.Replace = []Header{}
+		}
+	case "tcp", "udp":
+		if forward.SourceHost == "" {
+			forward.SourceHost = "0.0.0.0"
+		}
+		if forward.SourcePort == "" {
+			return forward, fmt.Errorf("%s.source_port is not valid: a %s forward needs a source port", location, strings.ToUpper(forward.Protocol))
+		}
+		if forward.DestinationHost == "" {
+			return forward, fmt.Errorf("%s.destination_host is not valid: a %s forward needs a destination host", location, strings.ToUpper(forward.Protocol))
+		}
+		if forward.DestinationPort == "" {
+			return forward, fmt.Errorf("%s.destination_port is not valid: a %s forward needs a destination port", location, strings.ToUpper(forward.Protocol))
+		}
+	default:
+		return forward, fmt.Errorf("%s.protocol is not valid: supported protocols are TCP, UDP and HTTP", location)
+	}
+	return forward, nil
+}
+
+// CompiledForwardPatterns returns the HTTP forwards of this configuration with their compiled patterns
+func (a *ApplicationConfiguration) CompiledForwardPatterns() []CompiledForwardPattern {
+	compiled := []CompiledForwardPattern{}
+	for _, forward := range a.Forwards {
+		switch strings.ToLower(forward.Protocol) {
+		case "http", "https", "":
+			if pattern, err := compilePattern(forward.Pattern); err == nil {
+				compiled = append(compiled, CompiledForwardPattern{Pattern: pattern, Forward: forward})
+			}
+		}
+	}
+	return compiled
+}
+
+// CompiledHelperInjectionPatterns returns the compiled helper.injection.only patterns of this configuration
+func (a *ApplicationConfiguration) CompiledHelperInjectionPatterns() []*regexp.Regexp {
+	compiled := make([]*regexp.Regexp, 0, len(a.Helper.Injection.Only))
+	for _, pattern := range a.Helper.Injection.Only {
+		if re, err := compilePattern(pattern); err == nil {
+			compiled = append(compiled, re)
+		}
+	}
+	return compiled
+}
+
 func newConfigurationHashFromAppID(appID string) string {
 	h := sha1.New()
 	h.Write([]byte(appID))
@@ -275,7 +349,11 @@ func newConfigurationHashFromAppID(appID string) string {
 	return base62.EncodeToString(bs)[:6]
 }
 
+// ConfigurationAreEqual compares two configurations, ignoring their mutexes:
+// their state (locked or not, by whom) is not part of the configuration
 func ConfigurationAreEqual(c1 ApplicationConfiguration, c2 ApplicationConfiguration) bool {
+	c1.RWLocker = nil
+	c2.RWLocker = nil
 	return reflect.DeepEqual(c1, c2)
 }
 

@@ -172,7 +172,8 @@ func (s *Startup) watchApplications(ctx context.Context) {
 					return
 				default:
 					time.Sleep(2 * time.Second)
-					rootConfig, err := storage.UnmarshalConfiguration(filename, s.applicationBuilder, s.log)
+					// Read quietly: problems get logged once, when the configuration changes
+					rootConfig, warnings, err := storage.ReadConfiguration(filename, s.applicationBuilder)
 					if err != nil {
 						continue
 					}
@@ -181,7 +182,10 @@ func (s *Startup) watchApplications(ctx context.Context) {
 							if c.Name == conf.Name {
 								newConf := *c
 								if !models.ConfigurationAreEqual(conf, newConf) {
-									s.log.Infof(fmt.Sprintf("[APP:%s] Configuration changed", newConf.Name))
+									s.log.Infof("[APP:%s] Configuration changed", newConf.Name)
+									for _, warning := range warnings {
+										s.log.Warnf("Configuration file %s: %s", filename, warning)
+									}
 									application.SetConfiguration(newConf)
 									conf = newConf
 									sessions := s.sesStorage.GetByApplicationName(conf.Name)

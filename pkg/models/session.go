@@ -2,7 +2,6 @@ package models
 
 import (
 	"fmt"
-	"regexp"
 	"strings"
 	"sync"
 	"time"
@@ -383,7 +382,11 @@ func (session *Session) getMatchingConfiguration() ApplicationConfiguration {
 	found := false
 	var matchingConf SharedConfiguration
 	for _, conf := range branches {
-		testRE := regexp.MustCompile(conf.Test)
+		testRE, err := compilePattern(conf.Test)
+		if err != nil {
+			// Patterns are validated when the configuration is loaded
+			continue
+		}
 		if testRE.MatchString(checkout) {
 			matchingConf = conf.SharedConfiguration
 			found = true
@@ -402,7 +405,7 @@ func (session *Session) LogCritical(message []byte) {
 	session.Lock()
 	defer session.Unlock()
 
-	session.log.Errorf(fmt.Sprintf("\t[%s]: %s", session.shortUUID, string(message)))
+	session.log.Errorf("\t[%s]: %s", session.shortUUID, string(message))
 
 	if session.advancedTerminalOutput {
 		session.logFormattedOutput(criticalColor.Sprint(string(message)))
@@ -419,7 +422,7 @@ func (session *Session) LogError(message []byte) {
 	session.Lock()
 	defer session.Unlock()
 
-	session.log.Errorf(fmt.Sprintf("\t[%s]: %s", session.shortUUID, string(message)))
+	session.log.Errorf("\t[%s]: %s", session.shortUUID, string(message))
 
 	if session.advancedTerminalOutput {
 		session.logFormattedOutput(errorColor.Sprint(string(message)))
@@ -436,7 +439,7 @@ func (session *Session) LogWarn(message []byte) {
 	session.Lock()
 	defer session.Unlock()
 
-	session.log.Warnf(fmt.Sprintf("\t[%s]: %s", session.shortUUID, string(message)))
+	session.log.Warnf("\t[%s]: %s", session.shortUUID, string(message))
 
 	if session.advancedTerminalOutput {
 		session.logFormattedOutput(warnColor.Sprint(string(message)))
@@ -453,7 +456,7 @@ func (session *Session) LogInfo(message []byte) {
 	session.Lock()
 	defer session.Unlock()
 
-	session.log.Infof(fmt.Sprintf("\t[%s]: %s", session.shortUUID, string(message)))
+	session.log.Infof("\t[%s]: %s", session.shortUUID, string(message))
 
 	if session.advancedTerminalOutput {
 		session.logFormattedOutput(infoColor.Sprint(string(message)))
@@ -470,7 +473,7 @@ func (session *Session) LogDebug(message []byte) {
 	session.Lock()
 	defer session.Unlock()
 
-	session.log.Debugf(fmt.Sprintf("\t[%s]: %s", session.shortUUID, string(message)))
+	session.log.Debugf("\t[%s]: %s", session.shortUUID, string(message))
 
 	if session.advancedTerminalOutput {
 		session.logFormattedOutput(debugColor.Sprint(string(message)))
@@ -487,7 +490,7 @@ func (session *Session) LogTrace(message []byte) {
 	session.Lock()
 	defer session.Unlock()
 
-	session.log.Tracef(fmt.Sprintf("\t[%s]: %s", session.shortUUID, string(message)))
+	session.log.Tracef("\t[%s]: %s", session.shortUUID, string(message))
 
 	if session.advancedTerminalOutput {
 		session.logFormattedOutput(traceColor.Sprint(string(message)))
@@ -503,7 +506,7 @@ func (session *Session) LogTrace(message []byte) {
 func (session *Session) LogStdin(message []byte) {
 	session.Lock()
 	defer session.Unlock()
-	session.log.Infof(fmt.Sprintf("\t\t[%s (stdin)>]: %s", session.shortUUID, string(message)))
+	session.log.Infof("\t\t[%s (stdin)>]: %s", session.shortUUID, string(message))
 
 	if session.advancedTerminalOutput {
 		session.logFormattedOutput(stdinColor.Sprint(string(message)))
@@ -533,7 +536,7 @@ func (session *Session) logFormattedOutput(message string) error {
 func (session *Session) LogStdout(message []byte) {
 	session.Lock()
 	defer session.Unlock()
-	session.log.Infof(fmt.Sprintf("\t\t[%s (stdout)>]: %s", session.shortUUID, string(message)))
+	session.log.Infof("\t\t[%s (stdout)>]: %s", session.shortUUID, string(message))
 
 	if session.advancedTerminalOutput {
 		session.tty.Write(append(message, '\r', '\n'))
@@ -549,7 +552,7 @@ func (session *Session) LogStdout(message []byte) {
 func (session *Session) LogStderr(message []byte) {
 	session.Lock()
 	defer session.Unlock()
-	session.log.Infof(fmt.Sprintf("\t\t[%s (stderr)>]: %s", session.shortUUID, string(message)))
+	session.log.Infof("\t\t[%s (stderr)>]: %s", session.shortUUID, string(message))
 
 	if session.advancedTerminalOutput {
 		session.tty.Write(append(message, '\r', '\n'))

@@ -1,0 +1,150 @@
+package models
+
+import (
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/wufe/polo/pkg/utils"
+)
+
+func testMutexBuilder() utils.RWLocker { return &sync.RWMutex{} }
+
+func minimalConfiguration() *ApplicationConfiguration {
+	return BuildApplicationConfiguration("app").
+		WithRemote("https://example.com/repo.git").
+		WithStartCommand("echo start").
+		WithStopCommand("echo stop")
+}
+
+func TestHeaderParse(t *testing.T) {
+	cases := []struct {
+		header     Header
+		key, value string
+		ok         bool
+	}{
+		{"X-Powered-By=Polo", "X-Powered-By", "Polo", true},
+		// Regression: values containing "=" were rejected (K11)
+		{"Authorization=Basic dXNlcjpwYXNz==", "Authorization", "Basic dXNlcjpwYXNz==", true},
+		{"Cookie=a=1; b=2", "Cookie", "a=1; b=2", true},
+		{"X-Empty=", "X-Empty", "", true},
+		{"missing-separator", "", "", false},
+		{"=no-key", "", "", false},
+	}
+	for _, c := range cases {
+		key, value, err := c.header.Parse()
+		if (err == nil) != c.ok || key != c.key || value != c.value {
+			t.Errorf("Parse(%q) = %q, %q, %v", c.header, key, value, err)
+		}
+	}
+}
+
+func TestHealthcheckIsEnabledByDefault(t *testing.T) {
+	conf, err := NewApplicationConfiguration(minimalConfiguration(), testMutexBuilder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !conf.Healthcheck.IsEnabled() {
+		t.Fatal("healthcheck should be enabled unless disabled explicitly")
+	}
+	disabled := false
+	c := minimalConfiguration()
+	c.Healthcheck.Enabled = &disabled
+	conf, err = NewApplicationConfiguration(c, testMutexBuilder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conf.Healthcheck.IsEnabled() {
+		t.Fatal("healthcheck.enabled: false should disable it")
+	}
+}
+
+// Regression: an invalid branches[].test was compiled with MustCompile at build time,
+// crashing the request (K2). It is now rejected when loading.
+func TestInvalidBranchPatternIsRejected(t *testing.T) {
+	c := minimalConfiguration().WithBranch(BuildBranchConfigurationMatch("feature/(unclosed"))
+	_, err := NewApplicationConfiguration(c, testMutexBuilder)
+	if err == nil || !strings.Contains(err.Error(), "application.branches[0].test is not a valid regex") {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestMalformedHeadersAreWarnings(t *testing.T) {
+	c := minimalConfiguration()
+	c.Headers.Add = []Header{"no-separator"}
+	conf, err := NewApplicationConfiguration(c, testMutexBuilder)
+	if err != nil {
+		t.Fatalf("a malformed header should not prevent loading: %v", err)
+	}
+	if len(conf.Warnings) != 1 || !strings.Contains(conf.Warnings[0], "application.headers") {
+		t.Fatalf("warnings = %q", conf.Warnings)
+	}
+}
+
+func TestBrokenBranchForwardsAreSkipped(t *testing.T) {
+	branch := BuildBranchConfigurationMatch("^feature/")
+	branch.Forwards = []Forward{
+		{Pattern: "(unclosed", To: "/x"},
+		{Pattern: "^/api/(.*)$", To: "http://127.0.0.1:{{port}}/$1"},
+	}
+	conf, err := NewApplicationConfiguration(minimalConfiguration().WithBranch(branch), testMutexBuilder)
+	if err != nil {
+		t.Fatalf("err = %v", err)
+	}
+	forwards := conf.Branches[0].Forwards
+	if len(forwards) != 1 || forwards[0].Pattern != "^/api/(.*)$" || forwards[0].Protocol != "HTTP" {
+		t.Fatalf("forwards = %+v", forwards)
+	}
+	if len(conf.Warnings) != 1 || !strings.Contains(conf.Warnings[0], "application.branches[0].forwards[0].pattern") {
+		t.Fatalf("warnings = %q", conf.Warnings)
+	}
+}
+
+// Regression: a branch overriding only some healthcheck fields replaced the whole
+// healthcheck, leaving status 0 and max_retries 0: it always failed (K13)
+func TestBranchHealthcheckOverrideKeepsApplicationValues(t *testing.T) {
+	conf, err := NewApplicationConfiguration(minimalConfiguration(), testMutexBuilder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf.OverrideWith(SharedConfiguration{Healthcheck: Healthcheck{RequestConfiguration: RequestConfiguration{URL: "/health"}}})
+	h := conf.Healthcheck
+	if h.URL != "/health" || h.Status != 200 || h.Method != "GET" || h.MaxRetries != 5 || h.RetryInterval != 30 || h.Timeout != 20 {
+		t.Fatalf("healthcheck = %+v", h)
+	}
+}
+
+func TestBranchOverridesHelperPatternsAndForwards(t *testing.T) {
+	conf, err := NewApplicationConfiguration(minimalConfiguration(), testMutexBuilder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conf.OverrideWith(SharedConfiguration{
+		Helper:   Helper{Injection: HelperInjection{Only: []string{"^/only$"}}},
+		Forwards: []Forward{{Protocol: "HTTP", Pattern: "^/api", To: "/v2"}},
+	})
+	if got := conf.CompiledHelperInjectionPatterns(); len(got) != 1 || !got[0].MatchString("/only") {
+		t.Fatalf("helper patterns = %v", got)
+	}
+	if got := conf.CompiledForwardPatterns(); len(got) != 1 || got[0].Forward.To != "/v2" {
+		t.Fatalf("forward patterns = %v", got)
+	}
+}
+
+func TestConfigurationAreEqualIgnoresMutexes(t *testing.T) {
+	a, _ := NewApplicationConfiguration(minimalConfiguration(), testMutexBuilder)
+	b, _ := NewApplicationConfiguration(minimalConfiguration(), testMutexBuilder)
+	a.RLock()
+	defer a.RUnlock()
+	if !ConfigurationAreEqual(*a, *b) {
+		t.Fatal("equal configurations compared as different")
+	}
+}
+
+func TestBranchesWithNilLogger(t *testing.T) {
+	// Regression: the session mapper passes a nil logger (K14)
+	branches := Branches{*BuildBranchConfigurationMatch("[").SetMain(true), *BuildBranchConfigurationMatch("^main$").SetMain(true)}
+	if !branches.BranchIsMain("main", nil) {
+		t.Fatal("main should be the main branch")
+	}
+}

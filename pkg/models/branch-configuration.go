@@ -1,8 +1,6 @@
 package models
 
 import (
-	"regexp"
-
 	"github.com/wufe/polo/pkg/logging"
 )
 
@@ -31,9 +29,12 @@ func (branches Branches) BranchIsMain(branch string, logger logging.Logger) bool
 
 func (branches Branches) findBranchConfiguration(name string, logger logging.Logger) (BranchConfigurationMatch, bool) {
 	for _, b := range branches {
-		test, err := regexp.Compile(b.Test)
+		test, err := compilePattern(b.Test)
 		if err != nil {
-			logger.Errorf("Could not compile branch test regexp: %s", err.Error())
+			// Patterns are validated when the configuration is loaded
+			if logger != nil {
+				logger.Errorf("Could not compile branch test regexp: %s", err.Error())
+			}
 			continue
 		}
 		if test.MatchString(name) {

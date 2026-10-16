@@ -65,12 +65,26 @@ func (c *RootConfiguration) GetManagerConfiguration() ManagerConfiguration {
 
 type Header string
 
+// Parse splits the header at its first "=": the value may contain more of them
+// (base64 padding, cookies)
 func (h Header) Parse() (string, string, error) {
-	kv := strings.Split(fmt.Sprint(h), "=")
-	if len(kv) != 2 {
+	key, value, found := strings.Cut(string(h), "=")
+	if !found || key == "" {
 		return "", "", ErrMalformedHeader
 	}
-	return kv[0], kv[1], nil
+	return key, value, nil
+}
+
+// Validate returns ErrMalformedHeader, with the header itself, for the first malformed header
+func (h *Headers) Validate() error {
+	for _, list := range [][]Header{h.Add, h.Set, h.Replace} {
+		for _, header := range list {
+			if _, _, err := header.Parse(); err != nil {
+				return fmt.Errorf("%w: %q", err, string(header))
+			}
+		}
+	}
+	return nil
 }
 
 type Headers struct {
@@ -117,8 +131,41 @@ func (h *Headers) ApplyTo(r *http.Request) error {
 
 type Healthcheck struct {
 	RequestConfiguration `yaml:",inline"`
-	MaxRetries           int     `yaml:"max_retries" json:"maxRetries"`
-	RetryInterval        float32 `yaml:"retry_interval" json:"retryInterval"`
+	// Enabled set to false disables the healthcheck: the session is marked
+	// as started as soon as its start commands succeed
+	Enabled       *bool   `yaml:"enabled" json:"-"`
+	MaxRetries    int     `yaml:"max_retries" json:"maxRetries"`
+	RetryInterval float32 `yaml:"retry_interval" json:"retryInterval"`
+}
+
+// IsEnabled tells whether the healthcheck runs; it does unless explicitly disabled
+func (h Healthcheck) IsEnabled() bool {
+	return h.Enabled == nil || *h.Enabled
+}
+
+// overrideWith applies the fields set in override, keeping the others
+func (h *Healthcheck) overrideWith(override Healthcheck) {
+	if override.Enabled != nil {
+		h.Enabled = override.Enabled
+	}
+	if override.Method != "" {
+		h.Method = strings.ToUpper(override.Method)
+	}
+	if override.URL != "" {
+		h.URL = override.URL
+	}
+	if override.Status != 0 {
+		h.Status = override.Status
+	}
+	if override.Timeout > 0 {
+		h.Timeout = override.Timeout
+	}
+	if override.MaxRetries > 0 {
+		h.MaxRetries = override.MaxRetries
+	}
+	if override.RetryInterval > 0 {
+		h.RetryInterval = override.RetryInterval
+	}
 }
 
 type Recycle struct {
