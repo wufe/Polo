@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/fatih/color"
+	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	integrations_models "github.com/wufe/polo/pkg/integrations/models"
 	"github.com/wufe/polo/pkg/logging"
@@ -410,10 +411,7 @@ func (session *Session) LogCritical(message []byte) {
 	if session.advancedTerminalOutput {
 		session.logFormattedOutput(criticalColor.Sprint(string(message)))
 	} else {
-		session.logs = append(
-			session.logs,
-			NewLog(string(message), LogTypeCritical),
-		)
+		session.appendLog(NewLog(string(message), LogTypeCritical))
 	}
 }
 
@@ -427,10 +425,7 @@ func (session *Session) LogError(message []byte) {
 	if session.advancedTerminalOutput {
 		session.logFormattedOutput(errorColor.Sprint(string(message)))
 	} else {
-		session.logs = append(
-			session.logs,
-			NewLog(string(message), LogTypeError),
-		)
+		session.appendLog(NewLog(string(message), LogTypeError))
 	}
 }
 
@@ -444,10 +439,7 @@ func (session *Session) LogWarn(message []byte) {
 	if session.advancedTerminalOutput {
 		session.logFormattedOutput(warnColor.Sprint(string(message)))
 	} else {
-		session.logs = append(
-			session.logs,
-			NewLog(string(message), LogTypeWarn),
-		)
+		session.appendLog(NewLog(string(message), LogTypeWarn))
 	}
 }
 
@@ -461,10 +453,7 @@ func (session *Session) LogInfo(message []byte) {
 	if session.advancedTerminalOutput {
 		session.logFormattedOutput(infoColor.Sprint(string(message)))
 	} else {
-		session.logs = append(
-			session.logs,
-			NewLog(string(message), LogTypeInfo),
-		)
+		session.appendLog(NewLog(string(message), LogTypeInfo))
 	}
 }
 
@@ -478,10 +467,7 @@ func (session *Session) LogDebug(message []byte) {
 	if session.advancedTerminalOutput {
 		session.logFormattedOutput(debugColor.Sprint(string(message)))
 	} else {
-		session.logs = append(
-			session.logs,
-			NewLog(string(message), LogTypeDebug),
-		)
+		session.appendLog(NewLog(string(message), LogTypeDebug))
 	}
 }
 
@@ -495,10 +481,7 @@ func (session *Session) LogTrace(message []byte) {
 	if session.advancedTerminalOutput {
 		session.logFormattedOutput(traceColor.Sprint(string(message)))
 	} else {
-		session.logs = append(
-			session.logs,
-			NewLog(string(message), LogTypeTrace),
-		)
+		session.appendLog(NewLog(string(message), LogTypeTrace))
 	}
 }
 
@@ -511,10 +494,7 @@ func (session *Session) LogStdin(message []byte) {
 	if session.advancedTerminalOutput {
 		session.logFormattedOutput(stdinColor.Sprint(string(message)))
 	} else {
-		session.logs = append(
-			session.logs,
-			NewLog(string(message), LogTypeStdin),
-		)
+		session.appendLog(NewLog(string(message), LogTypeStdin))
 	}
 }
 
@@ -541,10 +521,7 @@ func (session *Session) LogStdout(message []byte) {
 	if session.advancedTerminalOutput {
 		session.tty.Write(append(message, '\r', '\n'))
 	} else {
-		session.logs = append(
-			session.logs,
-			NewLog(string(message), LogTypeStdout),
-		)
+		session.appendLog(NewLog(string(message), LogTypeStdout))
 	}
 }
 
@@ -557,10 +534,56 @@ func (session *Session) LogStderr(message []byte) {
 	if session.advancedTerminalOutput {
 		session.tty.Write(append(message, '\r', '\n'))
 	} else {
-		session.logs = append(
-			session.logs,
-			NewLog(string(message), LogTypeStderr),
-		)
+		session.appendLog(NewLog(string(message), LogTypeStderr))
+	}
+}
+
+// maxSessionLogs caps the logs kept by a session: a long-lived session whose
+// healthcheck keeps failing and recovering logs two lines per failure, forever
+const maxSessionLogs = 10000
+
+// appendLog stores a log line, dropping the oldest ones past maxSessionLogs.
+// The caller holds the lock.
+func (session *Session) appendLog(log Log) {
+	session.logs = append(session.logs, log)
+	if len(session.logs) > maxSessionLogs {
+		// Drop a quarter at once, so that the slice gets copied rarely
+		kept := maxSessionLogs * 3 / 4
+		session.logs = append([]Log(nil), session.logs[len(session.logs)-kept:]...)
+	}
+}
+
+// ReleaseResources drops what a dead session no longer needs once it leaves the
+// in-memory storage: its logs, terminal output, diagnostics, metrics and the links
+// to other sessions. What identifies it (UUID, checkout, commit, kill reason) stays.
+func (session *Session) ReleaseResources() {
+	session.Lock()
+	defer session.Unlock()
+	session.logs = []Log{}
+	if session.tty != nil {
+		session.tty.Close()
+	}
+	session.tty = utils.NewTTYOutput()
+	session.tty.Close()
+	session.diagnostics = []DiagnosticsData{}
+	session.Metrics = []Metric{}
+	session.replaces = []*Session{}
+	session.replacedBy = nil
+	session.L4Forwards = nil
+}
+
+// DetachCommit copies a commit without its reference to the repository storage
+// it was read from. go-git commits point to their storage, and with it to its object
+// cache (up to 96 MiB): a session holding a plain copy kept that cache alive.
+func DetachCommit(commit *object.Commit) object.Commit {
+	return object.Commit{
+		Hash:         commit.Hash,
+		Author:       commit.Author,
+		Committer:    commit.Committer,
+		PGPSignature: commit.PGPSignature,
+		Message:      commit.Message,
+		TreeHash:     commit.TreeHash,
+		ParentHashes: append([]plumbing.Hash(nil), commit.ParentHashes...),
 	}
 }
 

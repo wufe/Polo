@@ -93,19 +93,17 @@ func (s *QueryService) GetSessionLogsAndStatus(uuid string, lastLogUUID string) 
 	sessionLogs := session.GetLogs()
 	retLogs := sessionLogs
 	if lastLogUUID != "" && lastLogUUID != "<none>" {
-		retLogs = []models.Log{}
-		afterLastLog := false
-		for _, log := range sessionLogs {
-			if afterLastLog {
-				retLogs = append(retLogs, log)
-			}
+		for i, log := range sessionLogs {
 			if log.UUID == lastLogUUID {
-				afterLastLog = true
+				retLogs = sessionLogs[i+1:]
+				break
 			}
 		}
+		// A last log no longer kept (the oldest logs get dropped) gets all of them:
+		// clients store logs by UUID, so the ones they have are not duplicated
 	}
 
-	return retLogs, session.Status, nil
+	return retLogs, session.GetStatus(), nil
 }
 
 func (s *QueryService) GetSessionTTY(uuid string) (utils.TTY, models.SessionStatus, error) {
@@ -114,7 +112,7 @@ func (s *QueryService) GetSessionTTY(uuid string) (utils.TTY, models.SessionStat
 		return nil, models.SessionStatusStarting, ErrSessionNotFound
 	}
 
-	return session.GetTTYOutput().GetReadSeeker(), session.Status, nil
+	return session.GetTTYOutput().GetReadSeeker(), session.GetStatus(), nil
 }
 
 // GetMatchingCheckoutBySmartUrl

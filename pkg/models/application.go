@@ -235,9 +235,17 @@ func (a *Application) GetEventBus() *ApplicationEventBus {
 // to be shown on the client side
 // The notifications are grouped by type, so only the first one gets notified
 // to the final user.
+//
+// A notification of a type already present is not stored: only the first one
+// is shown, and a remote that stays unreachable added one at every fetch.
 func (a *Application) AddNotification(notificationType ApplicationNotificationType, description string, level ApplicationNotificationLevel, permanent bool) {
 	a.Lock()
 	defer a.Unlock()
+	for _, notification := range a.notifications {
+		if notification.Type == notificationType {
+			return
+		}
+	}
 	a.notifications = append(a.notifications, ApplicationNotification{
 		UUID:        uuid.NewString(),
 		Type:        notificationType,

@@ -132,10 +132,8 @@ func (h *Handler) RouteReverseProxyRequests() http.Handler {
 					UntrackSession(w)
 					temporaryRedirect(w, "/_polo_/")
 				}
-
-				if session.IsAlive() {
-					h.sessionStorage.Update(session)
-				}
+				// The session used to be persisted here, on every proxied request,
+				// although a request changes none of the persisted fields
 			}
 		}
 	})

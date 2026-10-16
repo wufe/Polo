@@ -10,12 +10,28 @@ import (
 	"github.com/wufe/polo/pkg/utils"
 )
 
+const (
+	// maxDeadSessions is how many dead sessions are kept in memory, the most recent ones,
+	// so that their status (and the session that replaced them) can still be asked for.
+	maxDeadSessions = 100
+	// maxLastSessions is how many checkouts remember their last session once it leaves
+	// the storage: the fetch worker uses it to decide whether to rebuild a watched branch.
+	maxLastSessions = 1000
+	// maxFailedSessions caps each list of failed sessions shown in the dashboard
+	maxFailedSessions = 50
+)
+
 // Session is the session storage.
 // Contains methods to access and store sessions into the database
+//
+// Alive sessions stay in memory; dead ones are kept for a while (maxDeadSessions)
+// and then dropped: before, every session ever built stayed in memory with its logs.
 type Session struct {
 	utils.RWLocker
 	database           Database
 	sessions           []*models.Session
+	lastByCheckout     map[string]*models.Session
+	lastByCheckoutKeys []string // insertion order, to drop the oldest
 	sessionsByCategory *SessionsByCategory
 	log                logging.Logger
 }
@@ -26,16 +42,74 @@ func NewSession(db Database, mutexBuilder utils.MutexBuilder, logger logging.Log
 		RWLocker:           mutexBuilder(),
 		database:           db,
 		sessions:           make([]*models.Session, 0),
+		lastByCheckout:     make(map[string]*models.Session),
 		sessionsByCategory: newSessionsByCategory(mutexBuilder),
 		log:                logger,
 	}
 	return session
 }
 
+func checkoutKey(applicationName string, checkout string) string {
+	return applicationName + "\x00" + checkout
+}
+
+// rememberLast records session as the last one built for its checkout.
+// The caller holds the lock.
+func (s *Session) rememberLast(session *models.Session) {
+	key := checkoutKey(session.ApplicationName, session.Checkout)
+	if _, exists := s.lastByCheckout[key]; !exists {
+		s.lastByCheckoutKeys = append(s.lastByCheckoutKeys, key)
+	}
+	s.lastByCheckout[key] = session
+	for len(s.lastByCheckoutKeys) > maxLastSessions {
+		oldest := s.lastByCheckoutKeys[0]
+		s.lastByCheckoutKeys = s.lastByCheckoutKeys[1:]
+		delete(s.lastByCheckout, oldest)
+	}
+}
+
+// prune drops the oldest dead sessions past maxDeadSessions.
+// The caller holds the lock; dropped sessions are returned.
+func (s *Session) prune() []*models.Session {
+	dead := 0
+	for _, session := range s.sessions {
+		if !session.IsAlive() {
+			dead++
+		}
+	}
+	if dead <= maxDeadSessions {
+		return nil
+	}
+	toDrop := dead - maxDeadSessions
+	kept := make([]*models.Session, 0, len(s.sessions)-toDrop)
+	dropped := []*models.Session{}
+	for _, session := range s.sessions {
+		if toDrop > 0 && !session.IsAlive() {
+			toDrop--
+			dropped = append(dropped, session)
+			continue
+		}
+		kept = append(kept, session)
+	}
+	s.sessions = kept
+	return dropped
+}
+
+// release frees the resources of sessions that left the storage,
+// unless they are still listed among the failed sessions
+func (s *Session) release(sessions []*models.Session) {
+	for _, session := range sessions {
+		if !s.isInAnyCategory(session) && s.GetByUUID(session.UUID) == nil {
+			session.ReleaseResources()
+		}
+	}
+}
+
 // LoadSessions given an application, restores its sessions
 // retrieving them from the database
 func (s *Session) LoadSessions(application *Application, sessionBuilder *models.SessionBuilder) {
 	sessions := []*models.Session{}
+	deadKeys := [][]byte{}
 	err := s.database.GetDB().View(func(txn *badger.Txn) error {
 		it := txn.NewIterator(badger.DefaultIteratorOptions)
 		defer it.Close()
@@ -50,6 +124,8 @@ func (s *Session) LoadSessions(application *Application, sessionBuilder *models.
 				}
 				if session.Status.IsAlive() {
 					sessions = append(sessions, sessionBuilder.Build(&session))
+				} else {
+					deadKeys = append(deadKeys, item.KeyCopy(nil))
 				}
 				return nil
 			})
@@ -59,6 +135,20 @@ func (s *Session) LoadSessions(application *Application, sessionBuilder *models.
 		}
 		return nil
 	})
+	// Dead sessions are never loaded: older versions left the failed ones in the database
+	if len(deadKeys) > 0 {
+		deleteErr := s.database.GetDB().Update(func(txn *badger.Txn) error {
+			for _, key := range deadKeys {
+				if err := txn.Delete(key); err != nil {
+					return err
+				}
+			}
+			return nil
+		})
+		if deleteErr != nil {
+			s.log.Errorf("Error while deleting dead sessions: %s", deleteErr.Error())
+		}
+	}
 	for _, session := range sessions {
 		app := application.Get(session.ApplicationName)
 		session.Application = app
@@ -70,6 +160,7 @@ func (s *Session) LoadSessions(application *Application, sessionBuilder *models.
 		} else {
 			s.Lock()
 			s.sessions = append(s.sessions, session)
+			s.rememberLast(session)
 			s.Unlock()
 		}
 	}
@@ -88,9 +179,12 @@ func (s *Session) Add(session *models.Session) {
 		return
 	}
 	s.Lock()
-	defer s.Unlock()
 	s.sessions = append(s.sessions, session)
+	s.rememberLast(session)
+	dropped := s.prune()
+	s.Unlock()
 	s.internalUpdate(session)
+	s.release(dropped)
 }
 
 // Update updates a session.
@@ -119,7 +213,8 @@ func (s *Session) internalUpdate(session *models.Session) {
 	}
 }
 
-// Delete removes a session
+// Delete removes a session from the database.
+// In memory it stays among the most recent dead sessions for a while.
 func (s *Session) Delete(session *models.Session) {
 	s.log.Tracef("Deleting session %s", session.UUID)
 	err := s.database.GetDB().Update(func(txn *badger.Txn) error {
@@ -128,14 +223,27 @@ func (s *Session) Delete(session *models.Session) {
 	if err != nil {
 		s.log.Errorf("Error while deleting session %s: %s", session.UUID, err.Error())
 	}
+	s.Lock()
+	dropped := s.prune()
+	s.Unlock()
+	s.release(dropped)
+}
+
+// GetLastByCheckout retrieves the last session built for a checkout of an application,
+// alive or not. A session that already left the storage is still returned,
+// stripped of its logs (see models.Session.ReleaseResources).
+func (s *Session) GetLastByCheckout(applicationName string, checkout string) *models.Session {
+	s.RLock()
+	defer s.RUnlock()
+	return s.lastByCheckout[checkoutKey(applicationName, checkout)]
 }
 
 // AliveByApplicationCount retrieves the number of sessions of an application
 func (s *Session) AliveByApplicationCount(application *models.Application) int {
 	s.log.Trace("Getting alive sessions count by application")
 	count := 0
-	for _, session := range s.sessions {
-		if session.Application == application && session.Status.IsAlive() {
+	for _, session := range s.GetAll() {
+		if session.Application == application && session.IsAlive() {
 			count++
 		}
 	}
@@ -286,8 +394,28 @@ func newSessionsByCategory(mutexBuilder utils.MutexBuilder) *SessionsByCategory 
 
 func (s *Session) AddSessionToCategory(category SessionCategory, session *models.Session) {
 	s.sessionsByCategory.Lock()
-	defer s.sessionsByCategory.Unlock()
-	s.sessionsByCategory.Data[category] = append(s.sessionsByCategory.Data[category], session)
+	sessions := append(s.sessionsByCategory.Data[category], session)
+	dropped := []*models.Session{}
+	if len(sessions) > maxFailedSessions {
+		dropped = append(dropped, sessions[:len(sessions)-maxFailedSessions]...)
+		sessions = append([]*models.Session(nil), sessions[len(sessions)-maxFailedSessions:]...)
+	}
+	s.sessionsByCategory.Data[category] = sessions
+	s.sessionsByCategory.Unlock()
+	s.release(dropped)
+}
+
+func (s *Session) isInAnyCategory(session *models.Session) bool {
+	s.sessionsByCategory.RLock()
+	defer s.sessionsByCategory.RUnlock()
+	for _, sessions := range s.sessionsByCategory.Data {
+		for _, sess := range sessions {
+			if sess == session {
+				return true
+			}
+		}
+	}
+	return false
 }
 func (s *Session) RemoveSessionFromCategory(category SessionCategory, sessionUUID string) {
 	s.sessionsByCategory.Lock()

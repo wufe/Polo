@@ -34,8 +34,11 @@ func (w *SessionDestroyWorker) startAcceptingDestroyRequests() {
 	}()
 }
 
+// sessionStopTimeout bounds the execution of all the stop commands of a session
+const sessionStopTimeout = 300 * time.Second
+
 func (w *SessionDestroyWorker) DestroySession(session *models.Session, callback func(*models.Session)) {
-	if !session.Status.IsAlive() {
+	if !session.IsAlive() {
 		return
 	}
 
@@ -50,55 +53,40 @@ func (w *SessionDestroyWorker) DestroySession(session *models.Session, callback 
 	if _, cancel, ok := session.Context.TryGet(models.SessionBuildContextKey); ok {
 		cancel()
 	}
-	done := make(chan struct{})
 
-	go func(done chan struct{}) {
-		// TODO: Move that "300" into configuration
-		sessionStopContext, cancelSessionStop := context.WithTimeout(context.Background(), time.Second*300)
-
-		go func() {
-			for {
-				select {
-				case <-sessionStopContext.Done():
-					session.LogWarn([]byte("Destruction aborted"))
-					w.mediator.CleanSession.Enqueue(session, models.SessionStatusStopFailed)
-					return
-				case <-done:
-					done <- struct{}{}
-					return
-				}
-			}
-		}()
+	go func() {
+		sessionStopContext, cancelSessionStop := context.WithTimeout(context.Background(), sessionStopTimeout)
+		defer cancelSessionStop()
 
 		// Destroy the session here
+		aborted := false
 		for _, command := range appStopCommands {
-			select {
-			case <-sessionStopContext.Done():
-				cancelSessionStop()
-				return
-			default:
-
-				err := w.sessionCommandExecution.ExecCommand(sessionStopContext, &command, session)
-				if err != nil {
-					session.LogError([]byte(err.Error()))
-					if !command.ContinueOnError {
-						session.LogError([]byte("Halting"))
-						cancelSessionStop()
-						return
-					}
+			if sessionStopContext.Err() != nil {
+				aborted = true
+				break
+			}
+			err := w.sessionCommandExecution.ExecCommand(sessionStopContext, &command, session)
+			if err != nil {
+				session.LogError([]byte(err.Error()))
+				if !command.ContinueOnError {
+					session.LogError([]byte("Halting"))
+					aborted = true
+					break
 				}
 			}
 		}
-		done <- struct{}{}
+
+		if aborted || sessionStopContext.Err() != nil {
+			session.LogWarn([]byte("Destruction aborted"))
+			w.mediator.CleanSession.Enqueue(session, models.SessionStatusStopFailed)
+			return
+		}
 
 		// In the end
 		w.mediator.CleanSession.Enqueue(session, models.SessionStatusStopped)
 
-		cancelSessionStop()
-
 		if callback != nil {
 			callback(session)
 		}
-
-	}(done)
+	}()
 }

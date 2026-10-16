@@ -39,7 +39,6 @@ type SessionLifetimeEventBus struct {
 	utils.RWLocker
 	bus     EventBus.Bus
 	ch      chan SessionBuildEvent
-	history []SessionBuildEvent
 	id      string
 }
 
@@ -57,16 +56,12 @@ func NewSessionBuildEventBus(mutexBuilder utils.MutexBuilder) *SessionLifetimeEv
 }
 
 func (b *SessionLifetimeEventBus) start() {
-	history := []SessionBuildEvent{}
-	b.history = history
-
 	eventsCount := 0
 
 	b.bus.SubscribeAsync("session:"+b.id, func(ev interface{}) {
 		if sessionEv, ok := ev.(SessionBuildEvent); ok {
 			b.Lock()
 			defer b.Unlock()
-			history = append(history, sessionEv)
 			b.ch <- sessionEv
 			eventsCount++
 

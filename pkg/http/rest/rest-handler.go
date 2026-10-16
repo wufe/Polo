@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -79,7 +78,6 @@ func NewHandler(
 
 func (h *Handler) getManager(static *services.StaticService, proxy *proxy.Handler) func(w http.ResponseWriter, r *http.Request, _ httprouter.Params) {
 	return func(w http.ResponseWriter, r *http.Request, _ httprouter.Params) {
-		h.untrackSession()
 		if h.isDev {
 			r.URL.Path = "/_polo_/public/manager.html"
 			proxy.ServeDevServer(w, r)
@@ -117,7 +115,14 @@ func (h *Handler) getSession(query *services.QueryService) httprouter.Handle {
 		uuid := p.ByName("uuid")
 		session := query.GetAliveSession(uuid)
 
-		content, status := h.r.OkOrNotFound(session.ToOutput(), 200)
+		var content []byte
+		var status int
+		if session == nil {
+			// Mapping a nil session panicked
+			content, status = h.r.NotFound()
+		} else {
+			content, status = h.r.Ok(session.ToOutput())
+		}
 
 		w.Header().Add("Content-Type", "application/json")
 		w.WriteHeader(status)
@@ -192,19 +197,23 @@ func (h *Handler) getSessionLogsAndStatus(query *services.QueryService) httprout
 	}
 }
 
-func (h *Handler) getSessionPTY(query *services.QueryService, logger logging.Logger) httprouter.Handle {
-	upgrader := websocket.Upgrader{
-		CheckOrigin: func(r *http.Request) bool {
-			return true
-		},
-	}
+const (
+	// ttyPingPeriod is how often the terminal stream pings the browser
+	ttyPingPeriod = 10 * time.Second
+	// ttyPongWait is how long the stream waits for any message, pongs included,
+	// before considering the browser gone
+	ttyPongWait = 3 * ttyPingPeriod
+	// ttyWriteWait bounds a single write to the browser
+	ttyWriteWait = 10 * time.Second
+)
 
+func (h *Handler) getSessionPTY(query *services.QueryService, logger logging.Logger) httprouter.Handle {
 	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
 		uuid := p.ByName("uuid")
 		tty, _, err := query.GetSessionTTY(uuid)
 
 		if err != nil {
-			logger.Error("Error retrieving session TTY: %s", err)
+			logger.Errorf("Error retrieving session TTY: %s", err)
 			c, s := h.r.NotFound()
 			w.Header().Add("Content-Type", "application/json")
 			w.WriteHeader(s)
@@ -214,7 +223,7 @@ func (h *Handler) getSessionPTY(query *services.QueryService, logger logging.Log
 		defer tty.Close()
 
 		if _, err := tty.Seek(0, io.SeekStart); err != nil {
-			logger.Error("Error seeking TTY output: %s\n", err)
+			logger.Errorf("Error seeking TTY output: %s", err)
 			c, s := h.r.ServerError(err)
 			w.Header().Add("Content-Type", "application/json")
 			w.WriteHeader(s)
@@ -222,113 +231,117 @@ func (h *Handler) getSessionPTY(query *services.QueryService, logger logging.Log
 			return
 		}
 
-		connection, err := upgrader.Upgrade(w, r, nil)
+		streamTTY(w, r, tty, logger)
+	}
+}
+
+// The default CheckOrigin accepts only pages served by Polo itself (or clients
+// sending no Origin): any site could read the build logs before
+var ttyUpgrader = websocket.Upgrader{}
+
+// streamTTY upgrades the request to a WebSocket and streams the terminal output
+// to it, until the output ends or the client goes away. It closes tty.
+func streamTTY(w http.ResponseWriter, r *http.Request, tty utils.TTY, logger logging.Logger) {
+	defer tty.Close()
+	connection, err := ttyUpgrader.Upgrade(w, r, nil)
+	if err != nil {
+		logger.Debugf("error while upgrading the connection: %s", err)
+		return
+	}
+	// A hijacked connection is not closed by the HTTP server
+	defer connection.Close()
+
+	// stop ends the stream: closing the tty reader wakes up the read below
+	done := make(chan struct{})
+	var stopOnce sync.Once
+	stop := func() {
+		stopOnce.Do(func() {
+			close(done)
+			tty.Close()
+		})
+	}
+	defer stop()
+
+	var writeMutex sync.Mutex
+	write := func(messageType int, data []byte) error {
+		writeMutex.Lock()
+		defer writeMutex.Unlock()
+		connection.SetWriteDeadline(time.Now().Add(ttyWriteWait))
+		return connection.WriteMessage(messageType, data)
+	}
+
+	// keepalive
+	connection.SetReadDeadline(time.Now().Add(ttyPongWait))
+	connection.SetPongHandler(func(string) error {
+		connection.SetReadDeadline(time.Now().Add(ttyPongWait))
+		return nil
+	})
+	go func() {
+		ticker := time.NewTicker(ttyPingPeriod)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-ticker.C:
+				if err := write(websocket.PingMessage, []byte("keepalive")); err != nil {
+					logger.Debug("failed to write ping message")
+					stop()
+					return
+				}
+			}
+		}
+	}()
+
+	// tty << xterm.js
+	go func() {
+		defer stop()
+		for {
+			messageType, data, err := connection.ReadMessage()
+			if err != nil {
+				logger.Debugf("terminal stream closed by the client: %s", err)
+				return
+			}
+			connection.SetReadDeadline(time.Now().Add(ttyPongWait))
+
+			dataBuf := bytes.Trim(data, "\x00")
+
+			// handle resizing
+			if messageType == websocket.BinaryMessage && len(dataBuf) > 0 && dataBuf[0] == 1 {
+				ttySize := utils.TTYSize{}
+				resizeMessage := bytes.Trim(dataBuf[1:], " \n\r\t\x00\x01")
+				if err := json.Unmarshal(resizeMessage, &ttySize); err != nil {
+					logger.Errorf("failed to unmarshal received size message '%s': %s", string(resizeMessage), err)
+					continue
+				}
+
+				tty.Resize(ttySize)
+			}
+		}
+	}()
+
+	// tty >> xterm.js, until the output ends (the session is gone) or the client leaves
+	buffer := make([]byte, 32*1024)
+	for {
+		n, err := tty.Read(buffer)
+		if n > 0 {
+			if err := write(websocket.BinaryMessage, buffer[:n]); err != nil {
+				logger.Debugf("error writing message to websocket: %s", err)
+				return
+			}
+		}
 		if err != nil {
-			fmt.Printf("error while upgrading the connection: %s\n", err)
+			select {
+			case <-done:
+			default:
+				// The output ended: say goodbye properly
+				writeMutex.Lock()
+				connection.WriteControl(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, ""), time.Now().Add(ttyWriteWait))
+				writeMutex.Unlock()
+			}
+			logger.Debug("closing websocket connection")
 			return
 		}
-
-		var wg sync.WaitGroup
-		var mutex sync.Mutex
-
-		connectionClosed := false
-
-		lastPong := time.Now()
-		connection.SetPongHandler(func(appData string) error {
-			logger.Debug("ping received")
-			lastPong = time.Now()
-			return nil
-		})
-		go func() {
-			for !connectionClosed {
-				mutex.Lock()
-
-				if err := connection.WriteMessage(websocket.PingMessage, []byte("keepalive")); err != nil {
-					logger.Debug("failed to write ping message")
-					mutex.Unlock()
-					return
-				}
-				mutex.Unlock()
-
-				keepalivePingTimeout := 20 * time.Second
-				time.Sleep(keepalivePingTimeout / 2) // TODO: Make it configurable
-				if time.Since(lastPong) > keepalivePingTimeout {
-					logger.Warn("failed to get pong response")
-					connectionClosed = true
-					return
-				}
-
-				logger.Debug("ping sent")
-			}
-		}()
-
-		wg.Add(1)
-		// tty >> xterm.js
-		go func() {
-			defer wg.Done()
-
-			buffer := make([]byte, 1000)
-			errorsCount := 0
-			for {
-				if errorsCount > 10 {
-					logger.Debug("too many consecutive errors: closing")
-					return
-				}
-
-				n, err := tty.Read(buffer)
-				if err != nil {
-					logger.Debugf("error reading from tty: %s", err)
-					return
-				}
-
-				if n > 0 {
-					mutex.Lock()
-					if err := connection.WriteMessage(websocket.BinaryMessage, buffer[:n]); err != nil {
-						logger.Debugf("error writing message to websocket: %s", err)
-						errorsCount++
-						mutex.Unlock()
-						continue
-					}
-					mutex.Unlock()
-				}
-
-				errorsCount = 0
-			}
-		}()
-
-		// tty << xterm.js
-		go func() {
-			for {
-				messageType, data, err := connection.ReadMessage()
-				if err != nil {
-					if !connectionClosed {
-						logger.Debugf("error while reading message from connection: %s", err)
-					}
-					return
-				}
-
-				dataBuf := bytes.Trim(data, "\x00")
-
-				// handle resizing
-				if messageType == websocket.BinaryMessage {
-					if dataBuf[0] == 1 {
-						ttySize := utils.TTYSize{}
-						resizeMessage := bytes.Trim(dataBuf[1:], " \n\r\t\x00\x01")
-						if err := json.Unmarshal(resizeMessage, &ttySize); err != nil {
-							logger.Errorf("failed to unmarshal received size message '%s': %s", string(resizeMessage), err)
-							continue
-						}
-
-						tty.Resize(ttySize)
-						continue
-					}
-				}
-			}
-		}()
-
-		wg.Wait()
-		logger.Debug("closing websocket connection")
-		connectionClosed = true
 	}
 }
 

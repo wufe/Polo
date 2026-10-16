@@ -132,7 +132,9 @@ func (w *ApplicationFetchWorker) FetchApplicationRemote(application *models.Appl
 	}
 
 	for checkout, hash := range watchResults {
-		lastSession := w.getLastAppSessionByCheckout(appName, checkout)
+		// The last session of the checkout, alive or not: a stopped or failed one
+		// gets rebuilt only when a new commit arrives
+		lastSession := w.sessionStorage.GetLastByCheckout(appName, checkout)
 		buildSession := requestSessionBuilder(application, checkout)
 		if lastSession != nil {
 			sessionCommitID := lastSession.CommitID
@@ -147,37 +149,11 @@ func (w *ApplicationFetchWorker) FetchApplicationRemote(application *models.Appl
 				buildSession(w.mediator, nil, w.getAllAppSessionsToBeReplaced(appID, appName, checkout))
 			}
 		} else {
-
-			var lastSession *models.Session
-			allSessions := w.sessionStorage.GetByApplicationName(appName)
-			if len(allSessions) > 0 {
-				for _, s := range allSessions {
-					if s.Checkout == checkout {
-						lastSession = s
-					}
-				}
-			}
-
-			if lastSession == nil || !lastSession.GetKillReason().PreventsRebuild() {
-				w.log.Infof("[APP:%s][WATCH] Auto-start on %s", appName, checkout)
-				bus.PublishEvent(models.ApplicationEventTypeAutoStart, application)
-				buildSession(w.mediator, nil, w.getAllAppSessionsToBeReplaced(appID, appName, checkout))
-			}
+			w.log.Infof("[APP:%s][WATCH] Auto-start on %s", appName, checkout)
+			bus.PublishEvent(models.ApplicationEventTypeAutoStart, application)
+			buildSession(w.mediator, nil, w.getAllAppSessionsToBeReplaced(appID, appName, checkout))
 		}
 	}
-}
-
-func (w *ApplicationFetchWorker) getLastAppSessionByCheckout(appName string, checkout string) *models.Session {
-	sessions := w.sessionStorage.GetByApplicationName(appName)
-	var foundSession *models.Session
-	for _, session := range sessions {
-		sessionCheckout := session.Checkout
-
-		if sessionCheckout == checkout {
-			foundSession = session
-		}
-	}
-	return foundSession
 }
 
 func (w *ApplicationFetchWorker) getAllAppSessionsToBeReplaced(appID, appName string, checkout string) []*models.Session {

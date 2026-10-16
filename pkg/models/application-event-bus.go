@@ -44,7 +44,6 @@ type ApplicationEventBus struct {
 	utils.RWLocker
 	bus     EventBus.Bus
 	ch      chan ApplicationEvent
-	history []ApplicationEvent
 	log     logging.Logger
 }
 
@@ -60,16 +59,12 @@ func NewApplicationEventBus(mutexBuilder utils.MutexBuilder, logger logging.Logg
 }
 
 func (b *ApplicationEventBus) start() {
-	history := []ApplicationEvent{}
-	b.history = history
-
 	eventsCount := 0
 
 	b.bus.Subscribe("application", func(ev interface{}) {
 		if appEv, ok := ev.(ApplicationEvent); ok {
 			b.Lock()
 			defer b.Unlock()
-			history = append(history, appEv)
 			b.ch <- appEv
 			eventsCount++
 

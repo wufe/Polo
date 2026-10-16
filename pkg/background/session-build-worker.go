@@ -187,7 +187,7 @@ func (w *SessionBuildWorker) acceptSessionBuild(input *queues.SessionBuildInput)
 		}
 	}
 
-	session.Commit = *commit
+	session.Commit = models.DetachCommit(commit)
 	session.LogInfo([]byte(fmt.Sprintf("Requested checkout to %s (%s)", input.Checkout, session.CommitID)))
 
 	// Set display-name based on checkout being a commit ID or not

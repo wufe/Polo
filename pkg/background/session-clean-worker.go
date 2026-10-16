@@ -96,7 +96,6 @@ func (w *SessionCleanWorker) startAcceptingSessionCleanRequests() {
 
 			shouldTryCleanFolders := false
 			sessionGetsRecycled := false
-			deleteSession := true
 			sessionFailed := false
 
 			if killReason == models.KillReasonBuildFailed || killReason == models.KillReasonHealthcheckFailed {
@@ -113,12 +112,10 @@ func (w *SessionCleanWorker) startAcceptingSessionCleanRequests() {
 						session.LogWarn([]byte("Max startup retries exceeded."))
 						shouldTryCleanFolders = true
 						sessionFailed = true
-						deleteSession = false
 					}
 				} else {
 					shouldTryCleanFolders = true
 					sessionFailed = true
-					deleteSession = false
 				}
 			} else {
 				shouldTryCleanFolders = true
@@ -151,9 +148,9 @@ func (w *SessionCleanWorker) startAcceptingSessionCleanRequests() {
 				}
 			}
 
-			if deleteSession {
-				w.sessionStorage.Delete(session)
-			}
+			// Failed sessions used to stay in the database forever, although only
+			// alive ones get loaded: the failed ones stay in memory, among the failures
+			w.sessionStorage.Delete(session)
 
 			if sessionFailed {
 				w.sessionStorage.AddSessionToCategory(storage.SessionCategoryFailedToStart, session)
@@ -162,6 +159,8 @@ func (w *SessionCleanWorker) startAcceptingSessionCleanRequests() {
 			if !sessionGetsRecycled {
 				bus := session.GetEventBus()
 				bus.Close()
+				// Ends the terminal output: the log viewers reading it get to its end
+				session.GetTTYOutput().Close()
 			}
 
 			session.Application.GetEventBus().PublishEvent(models.ApplicationEventTypeSessionCleaned, session.Application)
