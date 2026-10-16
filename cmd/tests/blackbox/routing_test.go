@@ -340,3 +340,24 @@ forwards:
 		t.Fatalf("X-Base64 = %q", got.Headers["X-Base64"])
 	}
 }
+
+func TestHelperSessionSurvivesQuotesAndUnicode(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "S5: backslashes in the session given to the helper were doubled")
+	message := `Fix "quotes", a C:\path and ünïcødé`
+	e := startEnv(t, envOptions{prepare: func(repo *polotest.Repository) {
+		repo.Commit("feature/quotes", message, map[string]string{"q.txt": "q"})
+	}})
+	if page := e.polo.Get("/_polo_/"); len(page.Body) == 0 {
+		t.Skip("the client is not built into this binary")
+	}
+	session := e.createSession("feature/quotes", "app")
+	uuid := session["uuid"].(string)
+	e.waitForStatus(uuid, "started")
+	client := e.polo.Client()
+	e.polo.Do(client, http.MethodPost, "/_polo_/api/session/"+uuid+"/track", nil)
+	embedded := helperSession(t, string(e.polo.Do(client, http.MethodGet, "/page", nil).Body))
+	if embedded["commitMessage"] != message+"\n" {
+		t.Fatalf("commit message in the helper = %q", embedded["commitMessage"])
+	}
+}

@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"io/ioutil"
 	"log"
 	"net/http"
 	"net/http/httputil"
@@ -18,6 +17,7 @@ import (
 	"github.com/wufe/polo/pkg/http/proxy"
 	"github.com/wufe/polo/pkg/logging"
 	"github.com/wufe/polo/pkg/models"
+	"github.com/wufe/polo/pkg/models/output"
 	"github.com/wufe/polo/pkg/services"
 	"github.com/wufe/polo/pkg/storage"
 	"github.com/wufe/polo/pkg/utils"
@@ -209,102 +209,97 @@ func (h *Handler) buildSessionEnhancerProxy(session *models.Session) proxy.Build
 	return func(url *url.URL) *httputil.ReverseProxy {
 		proxy := httputil.NewSingleHostReverseProxy(url)
 		proxy.ModifyResponse = func(r *http.Response) error {
-			if strings.Contains(r.Header.Get("Content-Type"), "text/html") {
-				originalBody := r.Body
-				defer originalBody.Close()
-
-				var err error
-				unzippedBody := false
-
-				var bodyReader io.Reader = r.Body
-
-				if r.Header.Get("Content-Encoding") == "gzip" {
-					bodyReader, err = tryUnzipBody(bodyReader)
-					if err != nil {
-						log.Printf("Error deflating body: %v", err)
-					} else {
-						unzippedBody = true
-					}
-				}
-
-				bodyBytes, err := ioutil.ReadAll(bodyReader)
-				if err != nil {
-					log.Printf("Error reading body: %v", err)
-				}
-
-				body := string(bodyBytes)
-
-				var buffer *bytes.Buffer
-
-				bodyIndex := bodyTagPattern.FindStringIndex(body)
-
-				serializedSession, err := json.Marshal(session.ToOutput())
-				if err != nil {
-					serializedSession = []byte(`{}`)
-				}
-
-				serializedSession = []byte(strings.ReplaceAll(string(serializedSession), `\\`, `\\\\`))
-				sessionHelper := strings.ReplaceAll(h.static.GetSessionHelperContent(), "%%currentSession%%", base64.StdEncoding.EncodeToString(serializedSession))
-
-				conf := session.GetConfiguration()
-				positionX, positionY := conf.Helper.Position.GetStyle()
-				sessionHelper = strings.ReplaceAll(sessionHelper, "SESSION_HELPER_X", positionX)
-				sessionHelper = strings.ReplaceAll(sessionHelper, "SESSION_HELPER_Y", positionY)
-
-				if len(bodyIndex) > 1 {
-					body = body[:bodyIndex[1]] + sessionHelper + body[bodyIndex[1]:]
-				} else {
-					replace := false
-					if conf.Helper.Injection.Always {
-						replace = true
-					} else {
-						helperInjectionPatterns := conf.CompiledHelperInjectionPatterns()
-						if len(helperInjectionPatterns) > 0 {
-							for _, compiledPattern := range helperInjectionPatterns {
-								if compiledPattern.MatchString(r.Request.URL.Path) {
-									replace = true
-									break
-								}
-							}
-						}
-					}
-
-					if replace {
-						body = "<body>" + sessionHelper + body + "</body>"
-					}
-				}
-
-				buffer = bytes.NewBufferString(body)
-
-				contentLength := 0
-
-				zippedBody := false
-
-				if unzippedBody {
-
-					zippedBodyReader, length, err := tryZipBody(body)
-					if err != nil {
-						r.Header.Del("Content-Encoding")
-						log.Printf("Cannot deflate body back: %v", err)
-					} else {
-						zippedBody = true
-						contentLength = length
-
-						r.Body = ioutil.NopCloser(zippedBodyReader)
-					}
-				}
-
-				if !zippedBody {
-					contentLength = buffer.Len()
-					r.Body = ioutil.NopCloser(buffer)
-				}
-
-				r.Header["Content-Length"] = []string{fmt.Sprint(contentLength)}
+			if !strings.Contains(r.Header.Get("Content-Type"), "text/html") {
+				return nil
 			}
+			raw, err := io.ReadAll(r.Body)
+			r.Body.Close()
+			if err != nil {
+				log.Printf("Error reading body: %v", err)
+			}
+
+			// A body that says it is gzip but cannot be decoded is passed on as it is
+			// (it used to make the read below panic)
+			body := raw
+			gzipped := false
+			if r.Header.Get("Content-Encoding") == "gzip" {
+				if decoded, err := gunzip(raw); err != nil {
+					log.Printf("Error deflating body: %v", err)
+					setBody(r, raw)
+					return nil
+				} else {
+					body = decoded
+					gzipped = true
+				}
+			}
+
+			conf := session.GetConfiguration()
+			helper := renderHelper(h.static.GetSessionHelperContent(), session.ToOutput(), conf.Helper.Position)
+			page := injectHelper(string(body), helper, conf.Helper.Injection.Always, conf.CompiledHelperInjectionPatterns(), r.Request.URL.Path)
+
+			if gzipped {
+				if zipped, _, err := tryZipBody(page); err != nil {
+					r.Header.Del("Content-Encoding")
+					log.Printf("Cannot deflate body back: %v", err)
+				} else {
+					zippedBytes, _ := io.ReadAll(zipped)
+					setBody(r, zippedBytes)
+					return nil
+				}
+			}
+			setBody(r, []byte(page))
 			return nil
 		}
 		return proxy
 	}
+}
+
+func setBody(r *http.Response, body []byte) {
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	r.Header["Content-Length"] = []string{fmt.Sprint(len(body))}
+}
+
+func gunzip(data []byte) ([]byte, error) {
+	reader, err := tryUnzipBody(bytes.NewReader(data))
+	if err != nil {
+		return nil, err
+	}
+	return io.ReadAll(reader)
+}
+
+// renderHelper fills the helper template with the session (as base64 JSON) and its position
+func renderHelper(template string, session output.Session, position models.HelperPosition) string {
+	serializedSession, err := json.Marshal(session)
+	if err != nil {
+		serializedSession = []byte(`{}`)
+	}
+	// The JSON travels as base64, so it is not escaped any further: escaped backslashes
+	// used to be doubled here, so a backslash in a commit message (C:\path) came out as two
+	helper := strings.ReplaceAll(template, "%%currentSession%%", base64.StdEncoding.EncodeToString(serializedSession))
+	positionX, positionY := position.GetStyle()
+	helper = strings.ReplaceAll(helper, "SESSION_HELPER_X", positionX)
+	helper = strings.ReplaceAll(helper, "SESSION_HELPER_Y", positionY)
+	return helper
+}
+
+// injectHelper inserts helper right after the <body> tag of page.
+// A page without one is wrapped in a <body> holding the helper when injection is forced
+// (always) or when path matches one of the patterns; it is left alone otherwise.
+func injectHelper(page string, helper string, always bool, patterns []*regexp.Regexp, path string) string {
+	if bodyIndex := bodyTagPattern.FindStringIndex(page); len(bodyIndex) > 1 {
+		return page[:bodyIndex[1]] + helper + page[bodyIndex[1]:]
+	}
+	replace := always
+	for _, pattern := range patterns {
+		if replace {
+			break
+		}
+		replace = pattern.MatchString(path)
+	}
+	if replace {
+		return "<body>" + helper + page + "</body>"
+	}
+	return page
 }
 
 func tryZipBody(body string) (io.Reader, int, error) {
