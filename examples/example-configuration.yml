@@ -122,7 +122,7 @@ applications:
         target: ''
         helper:
           position: 'bottom-left'
-        forwards: [] # Not implemented yet
+        forwards: [] # Same as the application forwards, for this branch only
         headers:
           add: []
           del: []

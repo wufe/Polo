@@ -1,0 +1,11 @@
+Polo
+Copyright Simone Bembi. Licensed under the MIT License (LICENSE.md).
+
+This product includes software from the Moby project (https://github.com/moby/moby),
+licensed under the Apache License, Version 2.0:
+
+  pkg/namesgenerator/names-generator.go — the word lists and generator behind the
+  session aliases, from moby/pkg/namesgenerator.
+  Copyright 2013-2018 Docker, Inc.
+
+  You may obtain a copy of the Apache License at http://www.apache.org/licenses/LICENSE-2.0

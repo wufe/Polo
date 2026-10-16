@@ -1,3 +1,5 @@
+// Package namesgenerator generates the session aliases. The word lists and the generator come from
+// the Moby project (github.com/moby/moby/pkg/namesgenerator, Apache License 2.0): see NOTICE.
 package namesgenerator
 
 import (

@@ -43,8 +43,8 @@ export const HelperSession = (props: TProps) => {
     }
     const goToLogs = () => location.href = `/_polo_/session/${props.session.uuid}/logs`;
 
-    return <div className={`helper-session__component background-hover ${open && '--open'}`}>
-        <div className={`__visible ${open && '--open'}`} onClick={() => setOpen(open => !open)}>
+    return <div className={`helper-session__component background-hover ${open ? '--open' : ''}`}>
+        <div className={`__visible ${open ? '--open' : ''}`} onClick={() => setOpen(open => !open)}>
             <div className="__content">
                 <div className="__checkout">
                     <span>On <b className="__checkout-title" title={props.session.displayName}>{props.session.displayName}</b></span>
