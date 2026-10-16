@@ -49,6 +49,9 @@ func (w *SessionCleanWorker) startAcceptingSessionCleanRequests() {
 				cancel()
 			}
 
+			// A failed build may have left background processes running
+			w.sessionCommandExecution.StopBackground(session)
+
 			appCleanCommands := conf.Commands.Clean
 			var wg sync.WaitGroup
 			wg.Add(1)

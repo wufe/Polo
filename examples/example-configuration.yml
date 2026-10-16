@@ -72,7 +72,11 @@ applications:
           start_healthchecking: true
           timeout: 10
         - command: 'docker run -p {{port2}}:80 -d nginxdemos/hello | xargs -I % echo "polo[container_id_2=%]"'
-      stop: # At least one stop command is mandatory
+        # A server running in the foreground: Polo leaves it running, follows its output
+        # and stops it (with what it started) when the session goes away
+        # - command: 'npm start -- --port {{port}}'
+        #   fire_and_forget: true
+      stop: # Mandatory, unless a start command is fire_and_forget
         - command: "docker kill {{container_id}}"
         - command: "docker kill {{container_id_2}}"
       clean: [] # Command executed after failing or kill a session

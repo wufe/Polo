@@ -28,3 +28,17 @@ func killProcessGroup(cmd *exec.Cmd) {
 		cmd.Process.Kill()
 	}
 }
+
+func terminateGroup(pid int) {
+	syscall.Kill(-pid, syscall.SIGTERM)
+}
+
+func killGroup(pid int) {
+	syscall.Kill(-pid, syscall.SIGKILL)
+}
+
+func groupAlive(pid int) bool {
+	// Signal 0 checks for existence; EPERM means it exists but belongs to someone else
+	err := syscall.Kill(-pid, 0)
+	return err == nil || err == syscall.EPERM
+}

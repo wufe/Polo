@@ -3,7 +3,9 @@
 package execution
 
 import (
+	"fmt"
 	"os/exec"
+	"strings"
 )
 
 func setProcessGroup(cmd *exec.Cmd) {}
@@ -14,4 +16,19 @@ func killProcessGroup(cmd *exec.Cmd) {
 		return
 	}
 	cmd.Process.Kill()
+}
+
+// Windows has no process groups: taskkill /T stops the process and its children
+
+func terminateGroup(pid int) {
+	exec.Command("taskkill", "/T", "/PID", fmt.Sprint(pid)).Run()
+}
+
+func killGroup(pid int) {
+	exec.Command("taskkill", "/T", "/F", "/PID", fmt.Sprint(pid)).Run()
+}
+
+func groupAlive(pid int) bool {
+	out, err := exec.Command("tasklist", "/FI", fmt.Sprintf("PID eq %d", pid), "/NH").Output()
+	return err == nil && strings.Contains(string(out), fmt.Sprint(pid))
 }

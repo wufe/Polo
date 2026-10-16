@@ -193,6 +193,16 @@ type Commands struct {
 	Clean []Command `json:"clean"`
 }
 
+// runsInBackground tells whether a start command is left running (fire_and_forget)
+func (c Commands) runsInBackground() bool {
+	for _, command := range c.Start {
+		if command.FireAndForget {
+			return true
+		}
+	}
+	return false
+}
+
 type Command struct {
 	Command             string   `json:"command"`
 	Environment         []string `yaml:"environment,omitempty" json:"environment"`

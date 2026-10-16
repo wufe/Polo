@@ -76,6 +76,9 @@ func (w *SessionDestroyWorker) DestroySession(session *models.Session, callback 
 			}
 		}
 
+		// What the stop commands did not stop
+		w.sessionCommandExecution.StopBackground(session)
+
 		if aborted || sessionStopContext.Err() != nil {
 			session.LogWarn([]byte("Destruction aborted"))
 			w.mediator.CleanSession.Enqueue(session, models.SessionStatusStopFailed)

@@ -170,7 +170,11 @@ func NewApplicationConfiguration(configuration *ApplicationConfiguration, mutexB
 		return nil, errors.New("application.commands.start (required) not defined; put commands required for starting the application; commands accept placeholders")
 	}
 	if configuration.Commands.Stop == nil {
-		return nil, errors.New("application.commands.stop (required) not defined; put commands required for stopping the application; commands accept placeholders")
+		if !configuration.Commands.runsInBackground() {
+			return nil, errors.New("application.commands.stop (required) not defined; put commands required for stopping the application; commands accept placeholders")
+		}
+		// Polo stops what fire_and_forget commands started
+		configuration.Commands.Stop = []Command{}
 	}
 	if configuration.MaxConcurrentSessions == 0 {
 		configuration.MaxConcurrentSessions = 5

@@ -55,6 +55,9 @@ const (
 	// SessionBuildContextKey is the name of the shared BUILD context.
 	// It is shared to allow an early session destruction to stop a running build of a session
 	SessionBuildContextKey string = "build"
+	// SessionBackgroundContextKey is the context of the readers of the output of the
+	// background processes: cancelled once they are stopped
+	SessionBackgroundContextKey string = "background"
 )
 
 var (
@@ -113,15 +116,17 @@ type Session struct {
 	Variables       Variables                    `json:"variables"`
 	Metrics         []Metric                     `json:"metrics"`
 	Integrations    *integrations_models.Session `json:"integrations"`
-	Context         *contextStore                `json:"-"`
-	L4Forwards      []*L4Forward                 `json:"-"`
-	logs            []Log
-	shortUUID       string
-	createdAt       time.Time
-	inactiveAt      time.Time
-	maxAge          int
-	startupRetries  int
-	killReason      KillReason
+	// Background are the commands left running for the session (fire_and_forget)
+	Background     []BackgroundProcess `json:"background,omitempty"`
+	Context        *contextStore       `json:"-"`
+	L4Forwards     []*L4Forward        `json:"-"`
+	logs           []Log
+	shortUUID      string
+	createdAt      time.Time
+	inactiveAt     time.Time
+	maxAge         int
+	startupRetries int
+	killReason     KillReason
 	// If set, states that this session replaces a previous one
 	replaces               []*Session
 	replacedBy             *Session
@@ -131,6 +136,15 @@ type Session struct {
 	tty                    utils.TTYOutput
 	advancedTerminalOutput bool
 	clock                  utils.Clock
+}
+
+// BackgroundProcess is a command left running for a session (fire_and_forget): the leader of
+// its process group, and the file its output goes to. Persisted, so that a restarted Polo
+// can still follow and stop it.
+type BackgroundProcess struct {
+	PID     int    `json:"pid"`
+	Command string `json:"command"`
+	Log     string `json:"log"`
 }
 
 // L4Forward is a struct which represents a Level 4 forwarding
@@ -752,4 +766,25 @@ func (session *Session) GetTTYOutput() utils.TTYOutput {
 	session.RLock()
 	defer session.RUnlock()
 	return session.tty
+}
+
+func (session *Session) AddBackgroundProcess(process BackgroundProcess) {
+	session.Lock()
+	defer session.Unlock()
+	session.Background = append(session.Background, process)
+}
+
+func (session *Session) GetBackgroundProcesses() []BackgroundProcess {
+	session.RLock()
+	defer session.RUnlock()
+	return append([]BackgroundProcess(nil), session.Background...)
+}
+
+// TakeBackgroundProcesses returns the background processes and forgets them
+func (session *Session) TakeBackgroundProcesses() []BackgroundProcess {
+	session.Lock()
+	defer session.Unlock()
+	processes := session.Background
+	session.Background = nil
+	return processes
 }

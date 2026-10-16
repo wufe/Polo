@@ -23,22 +23,23 @@ import (
 )
 
 type Startup struct {
-	configuration       *models.RootConfiguration
-	applications        []*models.Application
-	handler             *rest.Handler
-	integrationsHandler *integrations.Handler
-	static              *services.StaticService
-	devServer           *services.DevServer
-	health              *services.Health
-	appStorage          *storage.Application
-	sesStorage          *storage.Session
-	mediator            *background.Mediator
-	applicationBuilder  *models.ApplicationBuilder
-	sessionBuilder      *models.SessionBuilder
-	database            storage.Database
-	commandRunner       execution.CommandRunner
-	events              *events.Hub
-	log                 logging.Logger
+	configuration           *models.RootConfiguration
+	applications            []*models.Application
+	handler                 *rest.Handler
+	integrationsHandler     *integrations.Handler
+	static                  *services.StaticService
+	devServer               *services.DevServer
+	health                  *services.Health
+	sessionCommandExecution background.SessionCommandExecution
+	appStorage              *storage.Application
+	sesStorage              *storage.Session
+	mediator                *background.Mediator
+	applicationBuilder      *models.ApplicationBuilder
+	sessionBuilder          *models.SessionBuilder
+	database                storage.Database
+	commandRunner           execution.CommandRunner
+	events                  *events.Hub
+	log                     logging.Logger
 
 	serversMutex sync.Mutex
 	servers      []*http.Server
@@ -56,21 +57,22 @@ type Startup struct {
 type StartupParams struct {
 	Configuration *models.RootConfiguration
 	// Applications is initially loaded from DI's AddConfiguration method
-	Applications        []*models.Application
-	Handler             *rest.Handler
-	IntegrationsHandler *integrations.Handler
-	Static              *services.StaticService
-	DevServer           *services.DevServer
-	Health              *services.Health
-	AppStorage          *storage.Application
-	SesStorage          *storage.Session
-	Mediator            *background.Mediator
-	ApplicationBuilder  *models.ApplicationBuilder
-	SessionBuilder      *models.SessionBuilder
-	Database            storage.Database
-	CommandRunner       execution.CommandRunner
-	Events              *events.Hub
-	Logger              logging.Logger
+	Applications            []*models.Application
+	Handler                 *rest.Handler
+	IntegrationsHandler     *integrations.Handler
+	Static                  *services.StaticService
+	DevServer               *services.DevServer
+	Health                  *services.Health
+	SessionCommandExecution background.SessionCommandExecution
+	AppStorage              *storage.Application
+	SesStorage              *storage.Session
+	Mediator                *background.Mediator
+	ApplicationBuilder      *models.ApplicationBuilder
+	SessionBuilder          *models.SessionBuilder
+	Database                storage.Database
+	CommandRunner           execution.CommandRunner
+	Events                  *events.Hub
+	Logger                  logging.Logger
 
 	SessionBuildWorker       *background.SessionBuildWorker
 	SessionStartWorker       *background.SessionStartWorker
@@ -92,22 +94,23 @@ type StartupOptions struct {
 
 func NewStartup(params StartupParams) *Startup {
 	return &Startup{
-		configuration:       params.Configuration,
-		applications:        params.Applications,
-		handler:             params.Handler,
-		integrationsHandler: params.IntegrationsHandler,
-		static:              params.Static,
-		devServer:           params.DevServer,
-		health:              params.Health,
-		appStorage:          params.AppStorage,
-		sesStorage:          params.SesStorage,
-		mediator:            params.Mediator,
-		applicationBuilder:  params.ApplicationBuilder,
-		sessionBuilder:      params.SessionBuilder,
-		database:            params.Database,
-		commandRunner:       params.CommandRunner,
-		events:              params.Events,
-		log:                 params.Logger,
+		configuration:           params.Configuration,
+		applications:            params.Applications,
+		handler:                 params.Handler,
+		integrationsHandler:     params.IntegrationsHandler,
+		static:                  params.Static,
+		devServer:               params.DevServer,
+		health:                  params.Health,
+		sessionCommandExecution: params.SessionCommandExecution,
+		appStorage:              params.AppStorage,
+		sesStorage:              params.SesStorage,
+		mediator:                params.Mediator,
+		applicationBuilder:      params.ApplicationBuilder,
+		sessionBuilder:          params.SessionBuilder,
+		database:                params.Database,
+		commandRunner:           params.CommandRunner,
+		events:                  params.Events,
+		log:                     params.Logger,
 
 		sessionBuildWorker:       params.SessionBuildWorker,
 		sessionStartWorker:       params.SessionStartWorker,
@@ -241,6 +244,9 @@ func (s *Startup) loadSessions() {
 
 func (s *Startup) startSessions() {
 	for _, session := range s.sesStorage.GetAllAliveSessions() {
+		if s.sessionCommandExecution != nil {
+			s.sessionCommandExecution.ResumeBackground(session)
+		}
 		s.mediator.HealthcheckSession.Enqueue(queues.SessionHealthcheckInput{
 			Session: session,
 		})

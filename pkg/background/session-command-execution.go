@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"strings"
@@ -19,6 +20,11 @@ import (
 
 type SessionCommandExecution interface {
 	ExecCommand(ctx context.Context, command *models.Command, session *models.Session) error
+	// ResumeBackground follows again the output of the background processes of a session
+	// loaded after a restart
+	ResumeBackground(session *models.Session)
+	// StopBackground stops the background processes of a session
+	StopBackground(session *models.Session)
 }
 
 type sessionCommandExecutionImpl struct {
@@ -46,6 +52,10 @@ func (ce *sessionCommandExecutionImpl) ExecCommand(ctx context.Context, command 
 	builtCommand, err := ce.buildCommand(command.Command, session)
 	if err != nil {
 		return err
+	}
+
+	if command.FireAndForget {
+		return ce.startBackground(command, session, builtCommand)
 	}
 
 	cmdCtx := ctx
@@ -133,4 +143,132 @@ func ParseCommandContext(context context.Context, command string) *exec.Cmd {
 	rawCmd = append(rawCmd, command)
 
 	return exec.CommandContext(context, rawCmd[0], rawCmd[1:]...)
+}
+
+// followGrace is how long the output of a background process takes to reach the logs
+const followGrace = time.Second
+
+// backgroundStopGrace is how long a background process gets to exit before being killed
+const backgroundStopGrace = 5 * time.Second
+
+// startBackground starts a fire_and_forget command and leaves it running: its output keeps
+// going to the session logs, and it gets stopped with the session
+func (ce *sessionCommandExecutionImpl) startBackground(command *models.Command, session *models.Session, builtCommand string) error {
+	// Next to the session folders, not inside: the checkout stays clean
+	logFolder := filepath.Join(filepath.Dir(session.Folder), ".polo-background")
+	if err := os.MkdirAll(logFolder, 0755); err != nil {
+		return fmt.Errorf("could not create the folder of the background logs: %w", err)
+	}
+	logPath := filepath.Join(logFolder, fmt.Sprintf("%s-%d.log", session.UUID, len(session.GetBackgroundProcesses())))
+
+	cmd := ParseCommandContext(context.Background(), builtCommand)
+	cmd.Env = append(os.Environ(), ce.buildEnvironmentVariables(command.Environment, session)...)
+	cmd.Dir = getWorkingDir(session.Folder, command.WorkingDir)
+
+	session.LogStdin([]byte(builtCommand))
+	pid, exited, err := execution.StartBackground(cmd, logPath)
+	if err != nil {
+		return fmt.Errorf("could not start the background command: %w", err)
+	}
+	process := models.BackgroundProcess{PID: pid, Command: builtCommand, Log: logPath}
+	session.AddBackgroundProcess(process)
+	session.LogInfo([]byte(fmt.Sprintf("Running in the background (pid %d)", pid)))
+
+	go ce.follow(session, command, process, 0, exited)
+	return nil
+}
+
+// backgroundContext returns the context of the readers of the background output of session
+func backgroundContext(session *models.Session) context.Context {
+	if ctx, _, ok := session.Context.TryGet(models.SessionBackgroundContextKey); ok && ctx.Err() == nil {
+		return ctx
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	session.Context.Add(models.SessionBackgroundContextKey, ctx, cancel)
+	return ctx
+}
+
+// follow writes the output of a background process into the session logs until it exits
+// (exited, nil after a restart: then its process group gets checked) or the session stops it
+func (ce *sessionCommandExecutionImpl) follow(session *models.Session, command *models.Command, process models.BackgroundProcess, offset int64, exited <-chan error) {
+	ctx, stop := context.WithCancel(backgroundContext(session))
+	defer stop()
+
+	go func() {
+		if exited != nil {
+			select {
+			case err := <-exited:
+				ce.reportExit(session, process, err)
+			case <-ctx.Done():
+				return
+			}
+		} else {
+			for execution.ProcessTreeAlive(process.PID) {
+				select {
+				case <-ctx.Done():
+					return
+				case <-time.After(time.Second):
+				}
+			}
+			ce.reportExit(session, process, nil)
+		}
+		stop()
+	}()
+
+	advanced := ce.configuration.Global.FeaturesPreview.AdvancedTerminalOutput
+	lines := execution.NewLineWriter(func(line string) {
+		if !advanced {
+			session.LogStdout([]byte(line))
+		}
+		parseSessionCommandOuput(session, command, line)
+	})
+	execution.Follow(ctx, process.Log, offset, func(chunk []byte) {
+		if advanced {
+			session.GetTTYOutput().Write(chunk)
+		}
+		lines.Write(chunk)
+	})
+	lines.Flush()
+}
+
+func (ce *sessionCommandExecutionImpl) reportExit(session *models.Session, process models.BackgroundProcess, err error) {
+	// Stopped with the session: nothing to report
+	if !session.GetStatus().IsAlive() || session.GetStatus() == models.SessionStatusStopping {
+		return
+	}
+	if err != nil {
+		session.LogWarn([]byte(fmt.Sprintf("Background command (pid %d) exited: %s", process.PID, err)))
+	} else {
+		session.LogWarn([]byte(fmt.Sprintf("Background command (pid %d) exited", process.PID)))
+	}
+}
+
+func (ce *sessionCommandExecutionImpl) ResumeBackground(session *models.Session) {
+	for _, process := range session.GetBackgroundProcesses() {
+		if !execution.ProcessTreeAlive(process.PID) {
+			session.LogWarn([]byte(fmt.Sprintf("Background command (pid %d) is not running anymore", process.PID)))
+			continue
+		}
+		// What it printed while Polo was down is in the file: follow from its end
+		var offset int64
+		if info, err := os.Stat(process.Log); err == nil {
+			offset = info.Size()
+		}
+		go ce.follow(session, &models.Command{}, process, offset, nil)
+	}
+}
+
+func (ce *sessionCommandExecutionImpl) StopBackground(session *models.Session) {
+	for _, process := range session.TakeBackgroundProcesses() {
+		if execution.ProcessTreeAlive(process.PID) {
+			session.LogInfo([]byte(fmt.Sprintf("Stopping background command (pid %d)", process.PID)))
+			execution.KillProcessTree(process.PID, backgroundStopGrace)
+		}
+		// Removed once its reader got to the end
+		time.AfterFunc(2*followGrace, func() { os.Remove(process.Log) })
+	}
+	if _, cancel, ok := session.Context.TryGet(models.SessionBackgroundContextKey); ok {
+		cancel()
+		session.Context.Del(models.SessionBackgroundContextKey)
+	}
 }
