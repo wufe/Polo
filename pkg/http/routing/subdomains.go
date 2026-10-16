@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/wufe/polo/pkg/auth"
 	"github.com/wufe/polo/pkg/models"
 )
 
@@ -29,14 +30,14 @@ func subdomainLabel(host string, domain string) (string, bool) {
 // sessionBySubdomain finds the session a subdomain names: the session with that alias,
 // or the one of the branch or tag with that name (the default application's first),
 // asking for it when there is none, like a smart URL does
-func (h *Handler) sessionBySubdomain(label string) *models.Session {
+func (h *Handler) sessionBySubdomain(label string, canBuild bool) (session *models.Session, denied bool) {
 	for _, session := range h.sessionStorage.GetAll() {
 		if models.DNSName(session.Alias) == label {
 			if session.IsAlive() {
-				return session
+				return session, false
 			}
 			if replacement := session.GetReplacedBy(); replacement != nil {
-				return h.sessionStorage.GetByUUID(replacement.UUID)
+				return h.sessionStorage.GetByUUID(replacement.UUID), false
 			}
 		}
 	}
@@ -67,19 +68,29 @@ func (h *Handler) sessionBySubdomain(label string) *models.Session {
 			if checkout == "" {
 				continue
 			}
+			if !canBuild {
+				if session := h.aliveSession(checkout, conf.Name); session != nil {
+					return session, false
+				}
+				return nil, true
+			}
 			result, err := h.request.NewSession(checkout, conf.Name, false)
 			if err != nil || result == nil {
-				return nil
+				return nil, false
 			}
-			return result.Session
+			return result.Session, false
 		}
 	}
-	return nil
+	return nil, false
 }
 
 // serveSubdomain serves a request whose host names a session
 func (h *Handler) serveSubdomain(w http.ResponseWriter, r *http.Request, label string) {
-	session := h.sessionBySubdomain(label)
+	session, denied := h.sessionBySubdomain(label, auth.CanBuild(r))
+	if denied {
+		forbidden(w)
+		return
+	}
 	if session == nil {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.WriteHeader(http.StatusNotFound)

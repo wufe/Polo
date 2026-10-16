@@ -7,6 +7,7 @@ export enum APIRequestFailReason {
     UNKNOWN      = "unknown-error",
     NOT_FOUND    = "not-found",
     SERVER_ERROR = "server-error",
+    UNAUTHORIZED = "unauthorized",
 }
 
 export type APIPayload<T = void> = APIFailingPayload | APISucceedingPayload<T>;
@@ -44,6 +45,10 @@ export async function request<T>(method: string, url: string, body?: unknown): P
             credentials: 'same-origin',
         });
         const data = await response.json().catch(() => ({}));
+        if (response.status === 401 && location.pathname.startsWith('/_polo_/')) {
+            // Signed out (global.auth): the manager goes through the sign-in page again
+            location.href = `/_polo_/auth/login?next=${encodeURIComponent(location.href)}`;
+        }
         if (response.ok) {
             return { result: APIRequestResult.SUCCEEDED, payload: data.result as T };
         }

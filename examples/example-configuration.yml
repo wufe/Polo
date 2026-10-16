@@ -16,6 +16,24 @@ global:
   # side by side in one browser; needs a wildcard DNS record and certificate
   # subdomains:
   #   domain: preview.example.com
+  # Sign-in (off when neither tokens nor oidc are set). Builders create and delete sessions,
+  # viewers look at them; secrets may be written ${ENV_VAR}
+  # auth:
+  #   cookie_secret: ${POLO_COOKIE_SECRET} # 32 characters at least; random (signed out on restart) when missing
+  #   cookie_domain: example.com          # shares the sign-in with the session subdomains
+  #   public_sessions: false              # true: the applications stay open, the manager and builds do not
+  #   tokens:                             # "Authorization: Bearer <token>", or pasted in the sign-in page
+  #     - name: ci
+  #       token: ${POLO_CI_TOKEN}
+  #       role: builder
+  #   oidc:
+  #     issuer: https://accounts.google.com
+  #     client_id: polo
+  #     client_secret: ${POLO_OIDC_SECRET}
+  #     redirect_url: https://polo.example.com/_polo_/auth/callback
+  #     provider_name: Google
+  #     allowed: ["@example.com"]
+  #     builders: [lead@example.com]
 applications:
   - name: hello-world # Mandatory
     is_default: true # Useful for reaching it via /<branch-name>

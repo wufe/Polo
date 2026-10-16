@@ -1,6 +1,7 @@
 package pkg
 
 import (
+	"github.com/wufe/polo/pkg/auth"
 	"github.com/wufe/polo/pkg/background"
 	"github.com/wufe/polo/pkg/background/queues"
 	"github.com/wufe/polo/pkg/events"
@@ -138,7 +139,12 @@ func NewApp(options AppOptions) *App {
 	proxyHandler := proxy.NewHandler(environment, logger, configuration, devServer)
 	routingHandler := routing.NewHandler(environment, &configuration.Global, proxyHandler, sessionStorage, applicationStorage, queryService, requestService, staticService, logger)
 	health := services.NewHealth()
-	restHandler := rest.NewHandler(environment, staticService, routingHandler, proxyHandler, queryService, requestService, hub, health, logger)
+	// A broken auth configuration stops Polo: it must not start open by mistake
+	authenticator, err := auth.New(configuration.Global.Auth, logger)
+	if err != nil {
+		logger.Fatalf("Authentication: %s", err)
+	}
+	restHandler := rest.NewHandler(environment, staticService, routingHandler, proxyHandler, queryService, requestService, hub, health, authenticator, logger)
 	integrationsHandler := integrations.NewHandler(configuration, queryService, environment, logger)
 
 	startup := NewStartup(StartupParams{

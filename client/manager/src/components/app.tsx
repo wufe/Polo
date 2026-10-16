@@ -6,6 +6,7 @@ import whiteLogo from '@/assets/white-logo.png';
 import blackLogo from '@/assets/black-logo.png';
 import { useEventStream } from '@polo/common/state/events';
 import { useUIStore } from '@polo/common/state/ui-store';
+import { useMe } from '@polo/common/state/me';
 import { Notifications } from './notifications/notifications';
 
 const Dashboard = React.lazy(() => import('@/components/dashboard/dashboard-page'));
@@ -16,6 +17,8 @@ export const App = () => {
     // Server-Sent Events refresh the status and the sessions as they change
     useEventStream();
     const modalVisible = useUIStore(state => state.modal.visible);
+    // Who is signed in, when Polo asks for a sign-in (404 otherwise: nothing shown)
+    const { data: me } = useMe();
 
     return <>
             <div className={`
@@ -57,6 +60,10 @@ export const App = () => {
                     </Routes>
                 </React.Suspense>
             </BrowserRouter>
+            {me && <div className="absolute right-5 top-5 z-10 text-xs flex items-center gap-3 text-gray-500 dark:text-gray-400">
+                <span title={me.role}>{me.name}{me.role === 'viewer' ? ' (viewer)' : ''}</span>
+                <a className="underline" href="/_polo_/auth/logout">Sign out</a>
+            </div>}
             <div className="absolute right-5 bottom-5 z-10 uppercase text-xs tracking-widest flex items-center">
                 <a className="" target="_blank" href="https://github.com/wufe/polo">
                     Powered by <b>@wufe/polo</b>

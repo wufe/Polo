@@ -30,6 +30,53 @@ type GlobalConfiguration struct {
 	FeaturesPreview       FeaturesPreviewConfiguration `yaml:"features_preview" json:"featuresPreview"`
 	Integrations          IntegrationsConfiguration    `yaml:"integrations" json:"integrations"`
 	Subdomains            SubdomainsConfiguration      `yaml:"subdomains" json:"subdomains"`
+	Auth                  AuthConfiguration            `yaml:"auth" json:"-"`
+}
+
+// AuthConfiguration protects Polo: with neither tokens nor OIDC, everything stays open (as before).
+// Secret values may be written as ${ENV_VAR}.
+type AuthConfiguration struct {
+	// Tokens are API keys (CI): "Authorization: Bearer <token>", or pasted in the sign-in page
+	Tokens []AuthToken `yaml:"tokens"`
+	// OIDC signs people in with an identity provider (Google, Keycloak, GitLab…)
+	OIDC *OIDCConfiguration `yaml:"oidc"`
+	// CookieSecret signs the sign-in cookie (default: random, so a restart signs everybody out)
+	CookieSecret string `yaml:"cookie_secret"`
+	// CookieDomain shares the sign-in between hosts (example.com covers polo.example.com
+	// and the session subdomains)
+	CookieDomain string `yaml:"cookie_domain"`
+	// SessionTTL is how long a sign-in lasts, in hours (default 12)
+	SessionTTL int `yaml:"session_ttl"`
+	// PublicSessions leaves the sessions (the proxied applications) open: only the manager,
+	// the API and the builds need a sign-in
+	PublicSessions bool `yaml:"public_sessions"`
+}
+
+type AuthToken struct {
+	Name  string `yaml:"name"`
+	Token string `yaml:"token"`
+	// Role is builder (the default: may create and delete sessions) or viewer
+	Role string `yaml:"role"`
+}
+
+type OIDCConfiguration struct {
+	Issuer       string `yaml:"issuer"`
+	ClientID     string `yaml:"client_id"`
+	ClientSecret string `yaml:"client_secret"`
+	// RedirectURL is <public URL of Polo>/_polo_/auth/callback
+	RedirectURL string   `yaml:"redirect_url"`
+	Scopes      []string `yaml:"scopes"`
+	// Who may sign in: e-mail addresses, or domains written @acme.dev (empty: anyone the provider accepts)
+	Allowed []string `yaml:"allowed"`
+	// Who of them is a builder, same format (empty: all of them); the others are viewers
+	Builders []string `yaml:"builders"`
+	// ProviderName is shown on the sign-in button
+	ProviderName string `yaml:"provider_name"`
+}
+
+// Enabled tells whether Polo asks for a sign-in
+func (a *AuthConfiguration) Enabled() bool {
+	return len(a.Tokens) > 0 || a.OIDC != nil
 }
 
 // SubdomainsConfiguration routes requests by their host: with a domain set,

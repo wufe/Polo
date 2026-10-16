@@ -6,6 +6,7 @@ import (
 	"io/ioutil"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 
 	"github.com/wufe/polo/pkg/logging"
@@ -77,7 +78,7 @@ func unmarshalConfigurations(files []string, applicationBuilder *models.Applicat
 		if err != nil {
 			continue
 		}
-		if root.Global != (models.GlobalConfiguration{}) {
+		if !reflect.DeepEqual(root.Global, models.GlobalConfiguration{}) {
 			rootConfiguration.Global = root.Global
 		}
 		if root.ApplicationConfigurations != nil {

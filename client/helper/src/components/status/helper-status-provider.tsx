@@ -1,4 +1,4 @@
-import { APIRequestResult } from '@polo/common/api/common';
+import { APIRequestFailReason, APIRequestResult } from '@polo/common/api/common';
 import { IAPISession, retrieveSessionStatusAPI } from '@polo/common/api/session';
 import { SessionStatus, SessionKillReason } from '@polo/common/state/session-enums';
 import React, { memo, useEffect, useMemo, useRef, useState } from 'react';
@@ -27,6 +27,8 @@ const useStatusRetrieval = (uuid: string, initial: TInitialSessionStatus) => {
             const status = await retrieveSessionStatusAPI(uuid);
             if (cancelled) return;
             if (status.result === APIRequestResult.FAILED) {
+                // Not signed in (a public session, with global.auth): the status is unknown, not expired
+                if (status.reason === APIRequestFailReason.UNAUTHORIZED) return;
                 setStatus(s => ({ ...s, age: 0 }));
             } else {
                 setStatus(() => status.payload);

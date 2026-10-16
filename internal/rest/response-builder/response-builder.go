@@ -36,6 +36,14 @@ func (b *ResponseBuilder) NotFound() ([]byte, int) {
 	}, 404)
 }
 
+// Forbidden answers a request whose sender may not do what it asks (a viewer creating a session)
+func (b *ResponseBuilder) Forbidden(reason string) ([]byte, int) {
+	return b.BuildResponse(ResponseObjectWithFailingReason{
+		ResponseObject{"Forbidden"},
+		reason,
+	}, 403)
+}
+
 func (b *ResponseBuilder) Ok(obj interface{}) ([]byte, int) {
 	return b.BuildResponse(ResponseObjectWithResult{
 		ResponseObject{"Ok"},

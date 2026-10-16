@@ -276,7 +276,7 @@ func (s *Startup) newServer(address string, handler http.Handler) *http.Server {
 func (s *Startup) startServer() {
 	address := fmt.Sprintf("%s:%d", s.configuration.Global.Host, s.configuration.Global.Port)
 
-	server := s.newServer(address, s.handler.Router)
+	server := s.newServer(address, s.handler.Handler)
 
 	s.log.Infof("Server started on address %s", address)
 	var err error

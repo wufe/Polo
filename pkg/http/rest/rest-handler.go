@@ -14,6 +14,7 @@ import (
 	"github.com/gorilla/websocket"
 	"github.com/julienschmidt/httprouter"
 	response_builder "github.com/wufe/polo/internal/rest/response-builder"
+	"github.com/wufe/polo/pkg/auth"
 	"github.com/wufe/polo/pkg/events"
 	"github.com/wufe/polo/pkg/http/proxy"
 	"github.com/wufe/polo/pkg/http/routing"
@@ -27,7 +28,9 @@ import (
 type Handler struct {
 	isDev  bool
 	Router *httprouter.Router
-	r      *response_builder.ResponseBuilder
+	// Handler is the router behind the authentication
+	Handler http.Handler
+	r       *response_builder.ResponseBuilder
 }
 
 func NewHandler(
@@ -39,6 +42,7 @@ func NewHandler(
 	request *services.RequestService,
 	hub *events.Hub,
 	health *services.Health,
+	authenticator *auth.Authenticator,
 	logger logging.Logger,
 ) *Handler {
 	router := httprouter.New()
@@ -76,6 +80,7 @@ func NewHandler(
 	}
 
 	router.NotFound = routing.RouteReverseProxyRequests()
+	h.Handler = authenticator.Middleware(router)
 
 	return h
 }
@@ -387,6 +392,10 @@ func (h *Handler) addSession(req *services.RequestService) httprouter.Handle {
 	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
 
 		write := h.r.Write(w)
+		if !auth.CanBuild(r) {
+			write(h.r.Forbidden("only builders may create sessions"))
+			return
+		}
 
 		// Decoding body
 		input := &struct {
@@ -418,6 +427,10 @@ func (h *Handler) deleteSession(req *services.RequestService) httprouter.Handle 
 		uuid := p.ByName("uuid")
 
 		write := h.r.Write(w)
+		if !auth.CanBuild(r) {
+			write(h.r.Forbidden("only builders may delete sessions"))
+			return
+		}
 
 		err := req.SessionDeletion(uuid)
 		if err != nil {

@@ -71,6 +71,8 @@ type env struct {
 	polo    *polotest.Instance
 	repo    *polotest.Repository
 	testapp string
+	// auth are the headers the helpers send (with global.auth configured)
+	auth []string
 }
 
 type envOptions struct {
@@ -80,6 +82,8 @@ type envOptions struct {
 	apps         func(remote string) []polotest.App
 	globalExtra  []string
 	integrations int // port of the integrations server, 0 when disabled
+	// auth are the headers the helpers send (Authorization: Bearer …)
+	auth []string
 }
 
 // startEnv creates a repository holding build.sh (plus files) and starts Polo with the
@@ -103,9 +107,14 @@ func startEnv(t *testing.T, opts envOptions) *env {
 	}
 	apps := opts.apps(repo.Path)
 	polo := polotest.Start(t, func(port int, home string) string {
-		return polotest.Configuration(port, home, testapp, opts.globalExtra, apps...)
+		// POLO_PORT in the global lines is the port of the instance
+		global := make([]string, len(opts.globalExtra))
+		for i, line := range opts.globalExtra {
+			global[i] = strings.ReplaceAll(line, "POLO_PORT", fmt.Sprint(port))
+		}
+		return polotest.Configuration(port, home, testapp, global, apps...)
 	})
-	e := &env{t: t, polo: polo, repo: repo, testapp: testapp}
+	e := &env{t: t, polo: polo, repo: repo, testapp: testapp, auth: opts.auth}
 	for _, app := range apps {
 		e.waitForApp(app.Name)
 	}
@@ -115,7 +124,7 @@ func startEnv(t *testing.T, opts envOptions) *env {
 // status returns the result of GET /_polo_/api/status
 func (e *env) status() object {
 	e.t.Helper()
-	r := e.polo.Get("/_polo_/api/status")
+	r := e.polo.Get("/_polo_/api/status", e.auth...)
 	if r.StatusCode != 200 {
 		e.t.Fatalf("GET /_polo_/api/status = %d", r.StatusCode)
 	}
@@ -149,7 +158,7 @@ func (e *env) waitForApp(name string) {
 // sessionStatus returns the result of GET /_polo_/api/session/<uuid>/status, nil on 404
 func (e *env) sessionStatus(uuid string) object {
 	e.t.Helper()
-	r := e.polo.Get("/_polo_/api/session/" + uuid + "/status")
+	r := e.polo.Get("/_polo_/api/session/"+uuid+"/status", e.auth...)
 	if r.StatusCode == 404 {
 		return nil
 	}
@@ -173,7 +182,7 @@ func (e *env) waitForStatus(uuid string, status string) object {
 // createSession asks for a session of checkout through the REST API and returns it
 func (e *env) createSession(checkout string, app string) object {
 	e.t.Helper()
-	r := e.polo.Do(nil, http.MethodPost, "/_polo_/api/session/", map[string]string{"checkout": checkout, "applicationName": app})
+	r := e.polo.Do(nil, http.MethodPost, "/_polo_/api/session/", map[string]string{"checkout": checkout, "applicationName": app}, e.auth...)
 	if r.StatusCode != 200 {
 		e.t.Fatalf("POST /_polo_/api/session/ %s = %d: %s", checkout, r.StatusCode, r.Body)
 	}

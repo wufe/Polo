@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/wufe/polo/pkg/auth"
 	"github.com/wufe/polo/pkg/http/proxy"
 	"github.com/wufe/polo/pkg/logging"
 	"github.com/wufe/polo/pkg/models"
@@ -83,7 +84,11 @@ func (h *Handler) RouteReverseProxyRequests() http.Handler {
 			var builder proxy.Builder
 
 			// Here the smart url detection is performed
-			session, path, redirect := h.tryGetSessionByRequestURL(r)
+			session, path, redirect, denied := h.tryGetSessionByRequestURL(r)
+			if denied {
+				forbidden(w)
+				return
+			}
 			if session != nil {
 				usingSmartURL = true
 			}
@@ -320,47 +325,86 @@ func tryZipBody(body string) (io.Reader, int, error) {
 	return &zipBuffer, zipBuffer.Len(), nil
 }
 
-func (h *Handler) tryGetSessionByRequestURL(req *http.Request) (foundSession *models.Session, path string, redirect bool) {
+func (h *Handler) tryGetSessionByRequestURL(req *http.Request) (foundSession *models.Session, path string, redirect bool, forbidden bool) {
+	withQuery := func(path string) string {
+		if req.URL.RawQuery != "" {
+			return path + "?" + req.URL.RawQuery
+		}
+		return path
+	}
+	// Signed-in viewers (auth enabled) get the sessions running already, never new ones
+	canBuild := auth.CanBuild(req)
 	if strings.HasPrefix(req.URL.Path, "/s/") {
 		if checkout, application, path, found, foundSession := h.query.GetMatchingCheckoutBySmartUrl(req.URL.Path[3:]); found {
 			if foundSession != nil {
-				return foundSession, path, true
+				return foundSession, path, true, false
+			}
+			if !canBuild {
+				return nil, "", false, true
 			}
 			result, err := h.request.NewSession(checkout, application, false)
 			if err != nil {
-				return nil, "", false
+				return nil, "", false, false
 			}
-			if req.URL.RawQuery != "" {
-				path = path + "?" + req.URL.RawQuery
-			}
-			return result.Session, path, true
+			return result.Session, withQuery(path), true, false
 		}
 	} else if strings.HasPrefix(req.URL.Path, "/p/") {
 		if checkout, application, path, found := h.query.GetMatchingCheckoutByPermalink(req.URL.Path[3:]); found {
+			if !canBuild {
+				if session := h.aliveSession(checkout, application); session != nil {
+					return session, withQuery(path), true, false
+				}
+				return nil, "", false, true
+			}
 			result, err := h.request.NewSession(checkout, application, true)
 			if err != nil {
-				return nil, "", false
+				return nil, "", false, false
 			}
-			if req.URL.RawQuery != "" {
-				path = path + "?" + req.URL.RawQuery
-			}
-			return result.Session, path, true
+			return result.Session, withQuery(path), true, false
 		}
 	} else if strings.HasPrefix(req.URL.Path, "/f/") {
 		if checkout, application, path, found := h.query.GetMatchingCheckoutByForwardLink(req.URL.Path[3:]); found {
-			result, err := h.request.NewSession(checkout, application, false)
-			if err != nil {
-				return nil, "", false
+			var session *models.Session
+			if canBuild {
+				result, err := h.request.NewSession(checkout, application, false)
+				if err != nil {
+					return nil, "", false, false
+				}
+				session = result.Session
+			} else if session = h.aliveSession(checkout, application); session == nil {
+				return nil, "", false, true
 			}
 			// Override request path, in order to hide proxy segment
 			req.URL.Path = path
-			if req.URL.RawQuery != "" {
-				path = path + "?" + req.URL.RawQuery
-			}
-			return result.Session, path, false
+			return session, withQuery(path), false, false
 		}
 	}
-	return nil, "", false
+	return nil, "", false, false
+}
+
+// aliveSession returns the alive session of a checkout (a branch, a tag or a commit)
+func (h *Handler) aliveSession(checkout string, applicationName string) *models.Session {
+	application := h.applicationStorage.Get(applicationName)
+	if application == nil {
+		return nil
+	}
+	if session := h.sessionStorage.GetAliveApplicationSessionByCheckout(checkout, application); session != nil {
+		return session
+	}
+	commitID := checkout
+	application.WithRLock(func(a *models.Application) {
+		if hash, ok := a.ObjectsToHashMap[checkout]; ok {
+			commitID = hash
+		}
+	})
+	return h.sessionStorage.GetAliveApplicationSessionByCommitID(commitID, application)
+}
+
+// forbidden answers a viewer asking for a session nobody started
+func forbidden(w http.ResponseWriter) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusForbidden)
+	fmt.Fprint(w, `<!doctype html><title>Not started</title><p>This session is not running, and only builders may start sessions.</p><p><a href="/_polo_/">Polo</a></p>`)
 }
 
 // findForwardRules returns the rules of the first forward matching the request,
