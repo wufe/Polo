@@ -15,6 +15,9 @@ import (
 // without PATH, HOME or SSH_AUTH_SOCK (K1)
 func TestGitCommandInheritsTheEnvironment(t *testing.T) {
 	t.Setenv("POLO_TEST_MARKER", "present")
+	// The go command may export it to tests: the test needs an environment without it
+	t.Setenv("GIT_TERMINAL_PROMPT", "")
+	os.Unsetenv("GIT_TERMINAL_PROMPT")
 
 	cmd := gitCommand(t.TempDir(), true, "status")
 	if !slices.Contains(cmd.Env, "POLO_TEST_MARKER=present") {

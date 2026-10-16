@@ -128,11 +128,11 @@ func Test_SessionShouldBeReplacedAfterPreviousFailingBuild(t *testing.T) {
 
 	if len(aliveSessions) > 1 {
 
-		t.Errorf(aurora.Sprintf(aurora.Red("expected number of alive sessions to be 1, but found %d"), len(aliveSessions)))
+		t.Error(aurora.Sprintf(aurora.Red("expected number of alive sessions to be 1, but found %d"), len(aliveSessions)))
 		for i, s := range aliveSessions {
 			statusOutput, _ := json.MarshalIndent(s.ToOutput(), "", "    ")
 
-			t.Errorf(aurora.Sprintf(aurora.Red("session #%d:\n%s"), i, aurora.Cyan((statusOutput))))
+			t.Error(aurora.Sprintf(aurora.Red("session #%d:\n%s"), i, aurora.Cyan((statusOutput))))
 		}
 		return
 	}
@@ -183,11 +183,11 @@ func Test_SessionShouldBeReplacedAfterPreviousFailingBuild(t *testing.T) {
 
 	if len(aliveSessions) > 1 {
 
-		t.Errorf(aurora.Sprintf(aurora.Red("expected number of alive sessions to be 1, but found %d"), len(aliveSessions)))
+		t.Error(aurora.Sprintf(aurora.Red("expected number of alive sessions to be 1, but found %d"), len(aliveSessions)))
 		for i, s := range aliveSessions {
 			statusOutput, _ := json.MarshalIndent(s.ToOutput(), "", "    ")
 
-			t.Errorf(aurora.Sprintf(aurora.Red("session #%d:\n%s"), i, aurora.Cyan((statusOutput))))
+			t.Error(aurora.Sprintf(aurora.Red("session #%d:\n%s"), i, aurora.Cyan((statusOutput))))
 		}
 		return
 	}
