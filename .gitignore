@@ -564,6 +564,7 @@ MigrationBackup/
 
 /packages/server/pkg/services/statik.go
 !/examples/example-configuration.yml
+!/.github/workflows/*.yml
 !/testserver.yml
 /.host
 /release

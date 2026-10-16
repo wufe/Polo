@@ -1,3 +1,4 @@
+//go:build !pro
 // +build !pro
 
 package dependency_injection_adapter

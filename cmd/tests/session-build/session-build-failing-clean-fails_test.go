@@ -14,9 +14,13 @@ import (
 // the build process fails
 // the clean process starts
 // the first command of the clean process fails
-// 		since it is set "ContinueOnError: true", the clean process continues
+//
+//	since it is set "ContinueOnError: true", the clean process continues
+//
 // the second command of the clean process fails
-// 		the clean process does not continue because "ContinueOnError: false"
+//
+//	the clean process does not continue because "ContinueOnError: false"
+//
 // the third command doesn't get executed
 // the clean process ends with folder deletion
 func Test_SessionBuildFailingCleanFails(t *testing.T) {

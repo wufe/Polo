@@ -18,7 +18,7 @@
     </EXTENSION>
     <kind value="FILE" />
     <directory value="$PROJECT_DIR$" />
-    <filePath value="$PROJECT_DIR$/packages/server/cmd/server/main.go" />
+    <filePath value="$PROJECT_DIR$/cmd/server/main.go" />
     <method v="2">
       <option name="ToolBeforeRunTask" enabled="true" actionId="Tool_External Tools_zx scripts/prestart.mjs" />
     </method>

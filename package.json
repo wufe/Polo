@@ -25,7 +25,7 @@
     "build:prod": "run-s clean build:client:prod build:server:prod",
     "build:server:prod": "go build -o dist/polo cmd/server/main.go",
     "clean": "run-p clean:root",
-    "clean:root": "rimraf dist pkg/services/static release",
+    "clean:root": "rimraf dist release \"pkg/services/static/*\"",
     "pro:link": "zx scripts/link-pro.mjs",
     "pro:unlink": "zx scripts/unlink-pro.mjs",
     "serve": "cross-env TAILWIND_MODE=watch node --max-old-space-size=8192 node_modules/webpack/bin/webpack.js serve",

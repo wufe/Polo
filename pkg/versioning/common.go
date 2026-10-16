@@ -13,7 +13,7 @@ func GetGitClient(commandRunner execution.CommandRunner) GitClient {
 	return NewCLIGitClient(commandRunner)
 }
 
-//region Clone
+// region Clone
 type GitCloneConfig struct {
 	disableTerminalPrompt bool
 	recurseSubmodules     bool
@@ -35,7 +35,7 @@ func WithCloneRecurseSubmodules(value bool) GitCloneOpt {
 
 //endregion
 
-//region FetchAll
+// region FetchAll
 type GitFetchAllConfig struct {
 	disableTerminalPrompt bool
 }
@@ -50,7 +50,7 @@ func WithFetchAllDisableTerminalPrompt(value bool) GitFetchAllOpt {
 
 //endregion
 
-//region HardReset
+// region HardReset
 type GitHardResetConfig struct {
 	disableTerminalPrompt bool
 }
