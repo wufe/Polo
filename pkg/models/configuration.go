@@ -29,6 +29,21 @@ type GlobalConfiguration struct {
 	MaxConcurrentSessions int                          `yaml:"max_concurrent_sessions" json:"maxConcurrentSessions"`
 	FeaturesPreview       FeaturesPreviewConfiguration `yaml:"features_preview" json:"featuresPreview"`
 	Integrations          IntegrationsConfiguration    `yaml:"integrations" json:"integrations"`
+	Subdomains            SubdomainsConfiguration      `yaml:"subdomains" json:"subdomains"`
+}
+
+// SubdomainsConfiguration routes requests by their host: with a domain set,
+// <alias>.<domain> is a session (brave-turing.preview.example.com), and
+// <branch or tag>.<domain> the session of that checkout (feature-login.preview…),
+// built on demand like a smart URL. Two sessions open side by side in one browser,
+// without the tracking cookie. DNS needs a wildcard record (and a wildcard certificate).
+type SubdomainsConfiguration struct {
+	Domain string `yaml:"domain" json:"domain"`
+}
+
+// SessionsDomain returns the domain of the session subdomains, normalised ("" when off)
+func (g *GlobalConfiguration) SessionsDomain() string {
+	return strings.Trim(strings.ToLower(g.Subdomains.Domain), ".")
 }
 
 type IntegrationsConfiguration struct {

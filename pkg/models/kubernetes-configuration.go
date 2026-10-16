@@ -103,18 +103,23 @@ func (configuration *ApplicationConfiguration) validateKubernetes() error {
 	return nil
 }
 
-// DNSName turns a session alias (brave_turing) into a DNS label (brave-turing)
-func DNSName(alias string) string {
-	name := strings.ToLower(strings.ReplaceAll(alias, "_", "-"))
+// DNSName turns a session alias (brave_turing) or a branch (feature/login) into a
+// DNS label (brave-turing, feature-login): lowercase letters, digits and single dashes
+func DNSName(name string) string {
 	var b strings.Builder
-	for _, r := range name {
-		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') || r == '-' {
+	dash := false
+	for _, r := range strings.ToLower(name) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
 			b.WriteRune(r)
+			dash = false
+		} else if !dash && b.Len() > 0 {
+			b.WriteByte('-')
+			dash = true
 		}
 	}
-	label := strings.Trim(b.String(), "-")
+	label := strings.TrimRight(b.String(), "-")
 	if len(label) > 63 {
-		label = strings.Trim(label[:63], "-")
+		label = strings.TrimRight(label[:63], "-")
 	}
 	return label
 }

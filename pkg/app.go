@@ -136,7 +136,7 @@ func NewApp(options AppOptions) *App {
 
 	// HTTP
 	proxyHandler := proxy.NewHandler(environment, logger, configuration, devServer)
-	routingHandler := routing.NewHandler(environment, proxyHandler, sessionStorage, applicationStorage, queryService, requestService, staticService, logger)
+	routingHandler := routing.NewHandler(environment, &configuration.Global, proxyHandler, sessionStorage, applicationStorage, queryService, requestService, staticService, logger)
 	health := services.NewHealth()
 	restHandler := rest.NewHandler(environment, staticService, routingHandler, proxyHandler, queryService, requestService, hub, health, logger)
 	integrationsHandler := integrations.NewHandler(configuration, queryService, environment, logger)

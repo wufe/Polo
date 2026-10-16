@@ -24,7 +24,9 @@ import (
 )
 
 type Handler struct {
-	isDev              bool
+	isDev bool
+	// domain of the session subdomains (empty when off)
+	domain             string
 	proxy              *proxy.Handler
 	sessionStorage     *storage.Session
 	applicationStorage *storage.Application
@@ -35,8 +37,9 @@ type Handler struct {
 }
 
 // NewHandler creates new routing handler
-func NewHandler(environment utils.Environment, proxy *proxy.Handler, sessionStorage *storage.Session, applicationStorage *storage.Application, query *services.QueryService, request *services.RequestService, static *services.StaticService, logger logging.Logger) *Handler {
+func NewHandler(environment utils.Environment, global *models.GlobalConfiguration, proxy *proxy.Handler, sessionStorage *storage.Session, applicationStorage *storage.Application, query *services.QueryService, request *services.RequestService, static *services.StaticService, logger logging.Logger) *Handler {
 	return &Handler{
+		domain:             global.SessionsDomain(),
 		isDev:              environment.IsDev(),
 		proxy:              proxy,
 		sessionStorage:     sessionStorage,
@@ -71,6 +74,9 @@ func (h *Handler) RouteReverseProxyRequests() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if h.isDev && strings.HasPrefix(r.URL.Path, "/_polo_") {
 			h.proxy.ServeDevServer(w, r)
+		} else if label, ok := subdomainLabel(r.Host, h.domain); ok && !strings.HasPrefix(r.URL.Path, "/_polo_") {
+			// FEATURE: Subdomains: the host names the session
+			h.serveSubdomain(w, r, label)
 		} else {
 			usingSmartURL := false
 

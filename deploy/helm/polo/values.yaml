@@ -55,6 +55,7 @@ httpRoute:
   #    namespace: gateway
   hostnames: []
   #  - polo.example.com
+  #  - "*.preview.example.com"   # with config.global.subdomains.domain: preview.example.com
 
 rbac:
   # Lets Polo create namespaces and install releases in them (kubernetes runtime)

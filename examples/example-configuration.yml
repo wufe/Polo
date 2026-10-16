@@ -12,6 +12,10 @@ global:
       public_url: https://integrations.testserver.polo.bembi.dev
     tilt:
       enabled: true
+  # Sessions answer at <alias>.<domain> and <branch or tag>.<domain> (feature-login.preview.example.com),
+  # side by side in one browser; needs a wildcard DNS record and certificate
+  # subdomains:
+  #   domain: preview.example.com
 applications:
   - name: hello-world # Mandatory
     is_default: true # Useful for reaching it via /<branch-name>

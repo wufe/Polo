@@ -84,9 +84,11 @@ func TestDNSName(t *testing.T) {
 	for alias, want := range map[string]string{
 		"brave_turing":            "brave-turing",
 		"Brave_Turing2":           "brave-turing2",
-		"_odd__name_":             "odd--name",
+		"_odd__name_":             "odd-name",
+		"feature/login":           "feature-login",
+		"v1.2.3":                  "v1-2-3",
 		strings.Repeat("a", 70):   strings.Repeat("a", 63),
-		"feature/new-header.v2!!": "featurenew-headerv2",
+		"feature/new-header.v2!!": "feature-new-header-v2",
 	} {
 		if got := DNSName(alias); got != want {
 			t.Errorf("DNSName(%q) = %q, want %q", alias, got, want)
