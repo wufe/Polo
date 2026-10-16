@@ -1,0 +1,82 @@
+# Polo in a cluster: one replica (sessions and its SQLite database live on a volume),
+# its configuration from a ConfigMap, and the right to run sessions with the
+# kubernetes runtime in namespaces named polo-*.
+
+image:
+  repository: ghcr.io/wufe/polo
+  # Defaults to the appVersion of the chart
+  tag: ""
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+
+# The content of polo.yml (global.host and global.port are set by the chart).
+# Sessions with `runtime: kubernetes` reach their service by its cluster DNS name.
+config:
+  global:
+    max_concurrent_sessions: 20
+  applications: []
+  #  - name: shop
+  #    remote: git@github.com:acme/shop.git
+  #    runtime: kubernetes
+  #    kubernetes:
+  #      helm:
+  #        chart: ./deploy/chart
+  #        set:
+  #          image.tag: "{{commit}}"
+  #          host: "{{dns_name}}.preview.acme.dev"
+  #      expose: { service: web, port: 80 }
+
+# A Secret with the SSH key (and known_hosts) git uses for private remotes,
+# mounted at /root/.ssh: kubectl create secret generic polo-git-ssh \
+#   --from-file=id_ed25519 --from-file=known_hosts
+gitSSHSecret: ""
+
+# More environment variables for Polo (POLO_LOG_FORMAT: json, for example)
+env:
+  - name: POLO_LOG_FORMAT
+    value: json
+
+persistence:
+  enabled: true
+  size: 20Gi
+  storageClass: ""
+  accessModes: [ReadWriteOnce]
+
+service:
+  type: ClusterIP
+  port: 8888
+
+# Gateway API route to Polo (ingress-nginx is retired: any conformant Gateway works)
+httpRoute:
+  enabled: false
+  parentRefs: []
+  #  - name: public
+  #    namespace: gateway
+  hostnames: []
+  #  - polo.example.com
+
+rbac:
+  # Lets Polo create namespaces and install releases in them (kubernetes runtime)
+  create: true
+  # Polo may only touch namespaces named polo-* (a ValidatingAdmissionPolicy,
+  # Kubernetes 1.30 and later; skipped on older clusters)
+  namespacePrefix: polo-
+  restrictToPrefix: true
+
+serviceAccount:
+  create: true
+  name: ""
+
+resources:
+  requests:
+    cpu: 100m
+    memory: 128Mi
+  limits:
+    memory: 1Gi
+
+podSecurityContext: {}
+securityContext: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

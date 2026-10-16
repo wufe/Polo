@@ -1,0 +1,10 @@
+Polo is starting in {{ .Release.Namespace }}.
+
+{{- if .Values.httpRoute.enabled }}
+Open {{ range .Values.httpRoute.hostnames }}https://{{ . }}/_polo_/ {{ end }}
+{{- else }}
+  kubectl --namespace {{ .Release.Namespace }} port-forward service/{{ include "polo.fullname" . }} {{ .Values.service.port }}
+  open http://127.0.0.1:{{ .Values.service.port }}/_polo_/
+{{- end }}
+
+Applications are configured in values.config (the content of polo.yml).

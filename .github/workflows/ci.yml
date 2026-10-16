@@ -83,6 +83,7 @@ jobs:
         with:
           go-version: "1.27"
       # kind, kubectl and helm come with the runner image
+      - run: helm lint deploy/helm/polo
       - run: kind create cluster --name polo --kubeconfig "$RUNNER_TEMP/kubeconfig" --wait 180s
       - run: go test -count=1 -v -run 'Kubernetes' ./cmd/tests/blackbox/
         env:

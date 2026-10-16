@@ -11,7 +11,8 @@
 #
 # Configuration files are read from /etc/polo; sessions and the database
 # live in /var/lib/polo. The image ships git, ssh and the docker CLI, which is
-# what most start commands use (mount the host socket to let them reach it).
+# what most start commands use (mount the host socket to let them reach it), plus
+# helm and kubectl for the kubernetes runtime. deploy/helm/polo installs it in a cluster.
 
 FROM node:24.22.0-bookworm-slim AS client
 WORKDIR /src
@@ -43,7 +44,8 @@ LABEL org.opencontainers.image.title="Polo" \
       org.opencontainers.image.description="Git-based reverse proxy: every branch, tag or commit as a running preview" \
       org.opencontainers.image.source="https://github.com/wufe/polo" \
       org.opencontainers.image.licenses="MIT"
-RUN apk add --no-cache git openssh-client ca-certificates tini
+# helm and kubectl: the kubernetes runtime drives them
+RUN apk add --no-cache git openssh-client ca-certificates tini helm kubectl
 COPY --from=server /out/polo /usr/local/bin/polo
 RUN mkdir -p /etc/polo /var/lib/polo
 ENV POLO_CWD=/var/lib/polo

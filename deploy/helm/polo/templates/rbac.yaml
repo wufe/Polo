@@ -1,0 +1,72 @@
+{{- if .Values.rbac.create }}
+{{- $sa := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "polo.serviceAccountName" .) }}
+# The kubernetes runtime creates a namespace per session and installs a release in it:
+# whatever the charts of the applications contain. Kubernetes RBAC cannot limit that
+# to the polo-* namespaces; the admission policy below does (Kubernetes 1.30+).
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "polo.fullname" . }}
+  labels:
+    {{- include "polo.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources: [namespaces]
+    verbs: [get, list, watch, create, update, patch, delete]
+  - apiGroups: ["*"]
+    resources: ["*"]
+    verbs: ["*"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: {{ include "polo.fullname" . }}
+  labels:
+    {{- include "polo.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: {{ include "polo.fullname" . }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ include "polo.serviceAccountName" . }}
+    namespace: {{ .Release.Namespace }}
+{{- if and .Values.rbac.restrictToPrefix (.Capabilities.APIVersions.Has "admissionregistration.k8s.io/v1/ValidatingAdmissionPolicy") }}
+---
+# Polo's service account may only write to namespaces named {{ .Values.rbac.namespacePrefix }}*
+# (and those namespaces themselves); reading stays allowed
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ include "polo.fullname" . }}-namespaces
+  labels:
+    {{- include "polo.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["*"]
+        apiVersions: ["*"]
+        operations: [CREATE, UPDATE, DELETE]
+        resources: ["*"]
+  matchConditions:
+    - name: polo
+      expression: request.userInfo.username == {{ $sa | quote }}
+  validations:
+    - expression: >-
+        request.resource.resource == 'namespaces'
+        ? request.name.startsWith({{ .Values.rbac.namespacePrefix | quote }})
+        : request.namespace.startsWith({{ .Values.rbac.namespacePrefix | quote }})
+      message: Polo may only change namespaces named {{ .Values.rbac.namespacePrefix }}*
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ include "polo.fullname" . }}-namespaces
+  labels:
+    {{- include "polo.labels" . | nindent 4 }}
+spec:
+  policyName: {{ include "polo.fullname" . }}-namespaces
+  validationActions: [Deny]
+{{- end }}
+{{- end }}

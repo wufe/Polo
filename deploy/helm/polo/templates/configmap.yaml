@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ include "polo.fullname" . }}
+  labels:
+    {{- include "polo.labels" . | nindent 4 }}
+data:
+  polo.yml: |
+    {{- $config := deepCopy .Values.config }}
+    {{- $global := default dict $config.global }}
+    {{- $_ := set $global "host" "0.0.0.0" }}
+    {{- $_ := set $global "port" (int .Values.service.port) }}
+    {{- $_ := set $config "global" $global }}
+    {{- toYaml $config | nindent 4 }}

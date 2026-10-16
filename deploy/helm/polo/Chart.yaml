@@ -1,0 +1,9 @@
+apiVersion: v2
+name: polo
+description: Git-based reverse proxy that turns every branch, tag or commit into a running preview
+type: application
+version: 0.1.0
+appVersion: "1.5.0-alpha.2"
+home: https://github.com/wufe/polo
+sources:
+  - https://github.com/wufe/polo
