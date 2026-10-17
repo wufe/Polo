@@ -59,6 +59,8 @@ export interface ISession {
     forwardLink      : string;
     integrations     : ISessionIntegrations;
     variables?       : Record<string, string>;
+    /** How long each step of the build took (ms) */
+    metrics?         : { object: string; duration: number }[];
 }
 
 export interface ICheckoutObject {

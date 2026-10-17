@@ -83,7 +83,6 @@ button {
     box-shadow: 0 18px 44px rgba(0, 0, 0, 0.4);
     overflow: hidden;
 }
-.panel.--logs { width: min(560px, calc(100vw - 32px)); }
 
 .icon-button {
     width: 30px;
@@ -168,28 +167,6 @@ button {
 .danger-button { padding: 9px 16px; background: var(--danger); color: #fff; font-weight: 600; }
 .danger-button:hover { background: var(--danger-hover); }
 .danger-button .icon { font-size: 16px; }
-
-/* Logs */
-.logs-head { display: flex; align-items: center; gap: 8px; padding: 10px 10px 10px 8px; border-bottom: 1px solid var(--line-soft); }
-.logs-head .title { font-size: 15px; font-weight: 600; }
-.logs-head .branch { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 500; color: var(--faint); min-width: 0; }
-.logs-head .branch span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 220px; }
-.logs-head .time { margin-left: auto; font-family: var(--mono); font-size: 12px; }
-.logs {
-    height: 320px;
-    max-height: calc(100vh - 120px);
-    overflow: auto;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    padding: 12px 16px;
-    background: var(--bg-logs);
-}
-.log { display: grid; grid-template-columns: 76px 58px minmax(0, 1fr); gap: 12px; align-items: baseline; padding: 2px 0; }
-.log .when { font-family: var(--mono); font-size: 11px; color: var(--fainter); }
-.log .level { font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
-.log .message { font-family: var(--mono); font-size: 12px; color: var(--text-2); overflow-wrap: anywhere; white-space: pre-wrap; }
-.logs .empty { font-family: var(--mono); font-size: 12px; color: var(--fainter); }
 
 /* The session is gone: the page behind is blurred */
 .overlay {

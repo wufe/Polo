@@ -1,50 +1,50 @@
+import React, { useEffect, useRef } from 'react';
 import { getLogsWSURL } from '@polo/common/api/session';
-import { useEffect } from "react";
 import { ITheme, Terminal } from '@xterm/xterm';
 import { AttachAddon } from '@xterm/addon-attach';
 import { FitAddon } from '@xterm/addon-fit';
 import { SerializeAddon } from '@xterm/addon-serialize';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
 import { WebLinksAddon } from '@xterm/addon-web-links';
+import '@xterm/xterm/css/xterm.css';
 
-const lightTheme: ITheme = {
-    background: 'rgba(255, 255, 255, 0)',
-    foreground: 'rgb(107, 114, 128)',
-    selectionBackground: '#D8DEE9',
-    selectionForeground: '#2E3440',
-    brightBlue: '#5E81AC',
-    brightCyan: '#D8DEE9',
-    brightGreen: '#7B8B6F',
-    brightMagenta: '#B48EAD',
-    brightYellow: '#CDAE7A',
-    brightRed: '#BF616A',
-    brightBlack: 'rgba(46, 52, 64, .3)',
+// The colors of the build log (design system v2)
+const theme: ITheme = {
+    background: '#121114',
+    foreground: '#dcd7dc',
+    cursor: '#121114',
+    selectionBackground: '#7e2a2f',
+    selectionForeground: '#ffffff',
+    red: '#e07a6c',
+    brightRed: '#f2a39a',
+    green: '#8fc79c',
+    brightGreen: '#b2e0bc',
+    yellow: '#cfa86e',
+    brightYellow: '#d6bd92',
+    blue: '#8fa3c9',
+    brightBlue: '#a796c4',
+    magenta: '#c79bb4',
+    brightMagenta: '#c79bb4',
+    cyan: '#7fb5bf',
+    brightCyan: '#7fb5bf',
+    black: '#36323a',
+    brightBlack: '#756c75',
+    white: '#dcd7dc',
+    brightWhite: '#f2f0f2',
 };
 
-const darkTheme: ITheme = {
-    background: 'rgba(255, 255, 255, 0)',
-    foreground: 'rgb(229, 231, 235)',
-    blue: '#81A1C1',
-    black: '#D8DEE9',
-    cyan: '#5E81AC',
-    brightBlue: '#5E81AC',
-    brightCyan: '#5E81AC',
-    brightGreen: '#F4F8E8',
-    brightMagenta: '#B48EAD',
-    brightYellow: '#EBCB8B',
-    brightRed: '#BF616A',
-    selectionBackground: '#2E3440',
-    selectionForeground: '#D8DEE9',
-    brightBlack: 'rgba(229, 233, 240, .35)'
+/** Terminal is the raw output of the session in xterm (with advanced_terminal_output), from its logs socket */
+export const SessionTerminal = ({ uuid }: { uuid: string }) => {
+    const container = useRef<HTMLDivElement>(null);
+    useSessionTerminal(uuid, container);
+    return <div ref={container} className="pb-terminal" />;
 };
 
 /** useSessionTerminal shows the output of the session in an xterm attached to its logs socket */
-export const useSessionTerminal = (uuid: string, container: React.RefObject<HTMLDivElement | null>) => {
+const useSessionTerminal = (uuid: string, container: React.RefObject<HTMLDivElement | null>) => {
     useEffect(() => {
         if (!container.current)
             return;
-
-        const darkMode = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
 
         const terminal = new Terminal({
             cursorBlink: false,
@@ -52,8 +52,8 @@ export const useSessionTerminal = (uuid: string, container: React.RefObject<HTML
             cols: 128,
             allowProposedApi: true,
             allowTransparency: true,
-            theme: darkMode ? darkTheme : lightTheme,
-            fontFamily: 'Source Code Pro, monospace',
+            theme,
+            fontFamily: "'IBM Plex Mono', ui-monospace, monospace",
             fontWeight: '400',
             fontSize: 13,
             lineHeight: 1.15,

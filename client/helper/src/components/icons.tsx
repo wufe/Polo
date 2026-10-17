@@ -6,6 +6,7 @@ const paths: Record<string, string[]> = {
     up: ['M6 15l6 -6l6 6'],
     down: ['M6 9l6 6l6 -6'],
     right: ['M9 6l6 6l-6 6'],
+    arrow: ['M5 12h14', 'M13 18l6 -6', 'M13 6l6 6'],
     back: ['M5 12h14', 'M5 12l6 6', 'M5 12l6 -6'],
     clipboard: ['M9 5h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-12a2 2 0 0 0 -2 -2h-2', 'M9 3m0 2a2 2 0 0 1 2 -2h2a2 2 0 0 1 2 2v0a2 2 0 0 1 -2 2h-2a2 2 0 0 1 -2 -2z'],
     check: ['M5 12l5 5l10 -10'],

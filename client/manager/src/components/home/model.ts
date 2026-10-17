@@ -168,14 +168,24 @@ export function laneColor(ref: IGraphRef, branchIndex: number) {
 
 const rank = (name: string) => name.startsWith('hotfix') ? 1 : /^dev/.test(name) ? 2 : name.startsWith('feature') ? 3 : 4;
 
+/** The branches in the order of the board: main, hotfix/, dev, feature/, the others */
+export const sortedBranches = (graph: IGraph) => graph.refs.filter(r => r.kind === 'branch')
+    .sort((a, b) => Number(b.main) - Number(a.main) || rank(a.name) - rank(b.name) || a.name.localeCompare(b.name));
+
+/** laneOf is the color of a ref on the board, so other pages can use the same */
+export function laneOf(graph: IGraph, name: string) {
+    const ref = graph.refs.find(r => r.name === name);
+    if (!ref) return colors.main;
+    return laneColor(ref, sortedBranches(graph).filter(r => !r.main).indexOf(ref));
+}
+
 /** refModels places the commits in time and gives each session (and failure) to one ref */
 export function refModels({ graph, sessions, failures, view, now }: IAssignInput): IRefModel[] {
     const commit = (c: IGraphCommit): IBoardCommit => {
         const hours = hoursAgo(c.committedAt || c.date, now);
         return { ...c, hours, x: X(hours) };
     };
-    const branches = graph.refs.filter(r => r.kind === 'branch')
-        .sort((a, b) => Number(b.main) - Number(a.main) || rank(a.name) - rank(b.name) || a.name.localeCompare(b.name));
+    const branches = sortedBranches(graph);
     const tags = graph.refs.filter(r => r.kind === 'tag');
     const refs = view === 'Tags' ? tags : branches;
     const main = branches.find(r => r.main);

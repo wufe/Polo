@@ -51,3 +51,16 @@ export interface IAPISessionMetric {
 export function retrieveSessionMetricsAPI(uuid: string) {
     return request<IAPISessionMetric[]>('GET', `/_polo_/api/session/${uuid}/metrics`);
 }
+
+export interface IAPISessionHealthcheck {
+    enabled      : boolean;
+    method       : string;
+    url          : string;
+    status       : number;
+    maxRetries   : number;
+    retryInterval: number;
+}
+
+export function retrieveSessionHealthcheckAPI(uuid: string) {
+    return request<IAPISessionHealthcheck>('GET', `/_polo_/api/session/${uuid}/healthcheck`);
+}

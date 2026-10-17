@@ -4,7 +4,8 @@ import {
     IconGitBranch, IconGitCommit, IconGitCompare, IconGitFork, IconGitMerge, IconHistory, IconLink, IconLoader2,
     IconLogin, IconLogout, IconMessage, IconMoodEmpty, IconRefresh, IconSelector, IconShare2, IconTag, IconTrash, IconX,
     IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLayoutGrid, IconChartDots, IconPlug, IconSettings,
-    IconUsers, IconKey, IconShield, IconHelpCircle, type Icon,
+    IconUsers, IconKey, IconShield, IconHelpCircle, IconArrowDown, IconArrowLeft, IconChevronRight, IconClock, IconFold,
+    IconSearch, IconTextWrap, IconPlayerPause, IconExternalLink, type Icon,
 } from '@tabler/icons-react';
 import React from 'react';
 
@@ -16,7 +17,8 @@ export {
     IconGitBranch, IconGitCommit, IconGitCompare, IconGitFork, IconGitMerge, IconHistory, IconLink, IconLoader2,
     IconLogin, IconLogout, IconMessage, IconMoodEmpty, IconRefresh, IconSelector, IconShare2, IconTag, IconTrash, IconX,
     IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLayoutGrid, IconChartDots, IconPlug, IconSettings,
-    IconUsers, IconKey, IconShield, IconHelpCircle,
+    IconUsers, IconKey, IconShield, IconHelpCircle, IconArrowDown, IconArrowLeft, IconChevronRight, IconClock, IconFold,
+    IconSearch, IconTextWrap, IconPlayerPause, IconExternalLink,
 };
 
 /** The Polo mark: a mountain line */

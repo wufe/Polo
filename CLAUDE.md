@@ -122,8 +122,13 @@ TanStack Query (`client/common/state/queries.ts`), refreshed by the event stream
 The manager home (`client/manager/src/components/home/`, design system v2, dark only) is a board of the branches
 over the last seven days: it reads `GET /_polo_/api/application/:name/graph` (recent commits of each ref, fork and
 merge points, built by `pkg/versioning/graph.go`), looks commits up with `.../commit/:id` and fetches on demand with
-`POST .../fetch`. Its sidebar is not ready: it shows only with `/_polo_/?sidebar`. The session and failure pages
-still use the v1 layout (`Shell` in `app.tsx`).
+`POST .../fetch`. Its sidebar is not ready: it shows only with `/_polo_/?sidebar`.
+
+The build page (`client/manager/src/components/build/`) follows a session at `/_polo_/session/<uuid>/<path>`
+until it opens `<path>` (after a 5 s countdown when the build was watched); `/_polo_/session/<uuid>/logs/<path>`
+is the same page that never redirects (the helper's "View logs" opens it), and
+`/_polo_/session/failing/<uuid>` shows a failed session the same way. It groups the log by command and reads the
+phase from the log, the session's metrics (nanoseconds) and `GET .../session/:uuid/healthcheck`.
 
 `vite build` writes into `pkg/services/static/`, which is embedded and served by `StaticService`. Keep `pkg/services/static/.gitkeep` committed: `//go:embed static/*` needs at least one file to compile on a fresh clone (the build writes it back after emptying the folder).
 

@@ -74,13 +74,14 @@ export function useStatus() {
     });
 }
 
-/** useSession loads a session once; the event stream refreshes it when it changes */
-export function useSession(uuid: string) {
+/** useSession loads a session once (every interval ms, if given); the event stream refreshes it when it changes */
+export function useSession(uuid: string, interval: number | false = false) {
     return useQuery({
         queryKey: keys.session(uuid),
         queryFn: () => unwrap(retrieveSessionAPI(uuid)),
         enabled: !!uuid,
         refetchOnWindowFocus: false,
+        refetchInterval: query => query.state.status === 'error' ? false : interval,
     });
 }
 
@@ -141,13 +142,14 @@ export function useFailedSessionLogs(uuid: string, enabled = true) {
  * ones after the last it got (the server sends them all again when that one is gone),
  * and keeps them in order by UUID. failed is set once the session is not alive anymore.
  */
-export function useSessionLogs(uuid: string) {
+export function useSessionLogs(uuid: string, enabled = true) {
     const [logs, setLogs] = useState<ISessionLog[]>([]);
     const [status, setStatus] = useState<SessionStatus | null>(null);
     const [failed, setFailed] = useState(false);
     const known = useRef(new Map<string, ISessionLog>());
 
     useEffect(() => {
+        if (!enabled) return;
         let cancelled = false;
         let timeout: ReturnType<typeof setTimeout> | undefined;
         known.current = new Map();
@@ -178,7 +180,7 @@ export function useSessionLogs(uuid: string) {
             cancelled = true;
             clearTimeout(timeout);
         };
-    }, [uuid]);
+    }, [uuid, enabled]);
 
     return { logs, status, failed };
 }

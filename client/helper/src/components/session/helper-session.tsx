@@ -1,13 +1,12 @@
 import { APIRequestResult } from '@polo/common/api/common';
-import { IAPISession, retrieveLogsAndStatusAPI, untrackSessionAPI } from '@polo/common/api/session';
-import { ISessionLog } from '@polo/common/state/types';
+import { IAPISession, untrackSessionAPI } from '@polo/common/api/session';
 import { useClipboard } from '@polo/common/components/hooks/use-clipboard';
 import React, { useContext, useEffect, useRef, useState } from 'react';
 import { HelperStatusContext } from '../contexts';
 import { expiredAgeValue, noExpirationAgeValue } from '../status/helper-status-provider';
 import { Icon, PoloMark } from '../icons';
 
-type TView = 'collapsed' | 'menu' | 'confirm' | 'logs';
+type TView = 'collapsed' | 'menu' | 'confirm';
 
 type TProps = {
     session: IAPISession;
@@ -21,13 +20,6 @@ const formatTime = (seconds: number) => {
     const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60), s = seconds % 60;
     return (h ? `${h}:${String(m).padStart(2, '0')}` : `${m}`) + ':' + String(s).padStart(2, '0');
 };
-
-const levelColors: Record<string, string> = {
-    info: 'var(--ok)', warn: 'var(--ok)', stderr: 'var(--warn)', error: 'var(--warn)', critical: 'var(--warn)',
-    stdin: 'var(--faint)', stdout: 'var(--faint)', debug: 'var(--fainter)', trace: 'var(--fainter)',
-};
-
-const ansi = /\x1b\[[0-9;?]*[A-Za-z]/g;
 
 export const HelperSession = ({ session, right }: TProps) => {
     const [view, setView] = useState<TView>('collapsed');
@@ -54,6 +46,10 @@ export const HelperSession = ({ session, right }: TProps) => {
         clearTimeout(copyTimeout.current);
         setCopied(which);
         copyTimeout.current = setTimeout(() => setCopied(null), 1600);
+    };
+    // The log opens on the build page (its logs view), which leads back to this page
+    const viewLogs = () => {
+        location.href = `/_polo_/session/${session.uuid}/logs${pathSuffix()}`;
     };
     const leave = async () => {
         const untrack = await untrackSessionAPI();
@@ -112,79 +108,12 @@ export const HelperSession = ({ session, right }: TProps) => {
                     <Icon name={copied === 'perma' ? 'check' : 'link'} className={copied === 'perma' ? '--done' : ''} />
                     {copied === 'perma' ? 'Permalink copied' : 'Copy permalink'}
                 </button>
-                <button className="action" onClick={() => setView('logs')}>
-                    <Icon name="logs" /><span className="grow">View logs</span><Icon name="right" className="chevron" />
+                <button className="action" onClick={viewLogs}>
+                    <Icon name="logs" /><span className="grow">View logs</span><Icon name="arrow" className="chevron" />
                 </button>
                 <div className="separator" />
                 <button className="action --exit" onClick={() => setView('confirm')}><Icon name="exit" />Exit session</button>
             </div>}
         </div>}
-
-        {view === 'logs' && <div className="panel --logs" role="dialog" aria-label="Build logs">
-            <div className="logs-head">
-                <button className="icon-button" onClick={() => setView('menu')} aria-label="Back"><Icon name="back" /></button>
-                <span className="title">Build logs</span>
-                <span className="branch"><Icon name="branch" /><span>{session.displayName}</span></span>
-                {timer || <span className="time" />}
-                <button className="icon-button" onClick={collapse} aria-label="Close"><Icon name="down" /></button>
-            </div>
-            <HelperLogs uuid={session.uuid} />
-        </div>}
-    </div>;
-};
-
-/** HelperLogs follows the logs of the session while it is shown, newest at the bottom */
-const HelperLogs = ({ uuid }: { uuid: string }) => {
-    const [logs, setLogs] = useState<ISessionLog[] | null>(null);
-    const container = useRef<HTMLDivElement>(null);
-    const stick = useRef(true);
-
-    useEffect(() => {
-        let cancelled = false;
-        let timeout: ReturnType<typeof setTimeout> | undefined;
-        const known = new Map<string, ISessionLog>();
-        const poll = async () => {
-            const last = Array.from(known.keys()).pop();
-            const response = await retrieveLogsAndStatusAPI(uuid, last);
-            if (cancelled) return;
-            if (response.result === APIRequestResult.SUCCEEDED) {
-                let changed = known.size === 0;
-                for (const log of response.payload.logs) {
-                    if (!known.has(log.uuid)) {
-                        known.set(log.uuid, log);
-                        changed = true;
-                    }
-                }
-                if (changed) setLogs(Array.from(known.values()));
-            } else {
-                setLogs(logs => logs ?? []);
-            }
-            timeout = setTimeout(poll, 2000);
-        };
-        poll();
-        return () => {
-            cancelled = true;
-            clearTimeout(timeout);
-        };
-    }, [uuid]);
-
-    // Follows the end, unless the reader scrolled up
-    useEffect(() => {
-        const el = container.current;
-        if (el && stick.current) el.scrollTop = el.scrollHeight;
-    }, [logs]);
-
-    return <div className="logs" ref={container}
-        onScroll={e => {
-            const el = e.currentTarget;
-            stick.current = el.scrollTop + el.clientHeight >= el.scrollHeight - 24;
-        }}>
-        {logs === null && <span className="empty">Loading…</span>}
-        {logs !== null && logs.length === 0 && <span className="empty">No logs.</span>}
-        {logs?.map(log => <div className="log" key={log.uuid}>
-            <span className="when">{new Date(log.when).toLocaleTimeString([], { hour12: false })}</span>
-            <span className="level" style={{ color: levelColors[log.type] ?? 'var(--faint)' }}>{log.type}</span>
-            <span className="message">{log.message.replace(ansi, '')}</span>
-        </div>)}
     </div>;
 };

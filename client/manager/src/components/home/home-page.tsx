@@ -3,7 +3,6 @@ import { useNavigate } from 'react-router-dom';
 import { APIError, APIRequestResult } from '@polo/common/api/common';
 import { retrieveCommitAPI } from '@polo/common/api/applications';
 import { useClipboard } from '@polo/common/components/hooks/use-clipboard';
-import { onSessionFailure } from '@polo/common/state/failures';
 import { useMe } from '@polo/common/state/me';
 import { useFetchApplication, useGraph, useSessionActions, useStatus } from '@polo/common/state/queries';
 import { IGraphCommit, ISession } from '@polo/common/state/types';
@@ -87,7 +86,7 @@ export const HomePage = () => {
         : models, [graph, models, view]);
     const board = useMemo(() => boardRows({ models, view, liveOnly, prefix, showOld }), [models, view, liveOnly, prefix, showOld]);
 
-    useSessionToasts(name, sessions, unacknowledged);
+    useSessionToasts(name, sessions, unacknowledged, uuid => navigate(`/_polo_/session/failing/${uuid}`));
     useApplicationToasts(application);
 
     // The fetch button spins until the graph says the remote was fetched again
@@ -142,10 +141,6 @@ export const HomePage = () => {
             return;
         }
         showToast({ icon: IconBox, color: '#dcd7dc', text: `Building ${label} at ${short(hash)}…` });
-        onSessionFailure(session.uuid, failed => showToast({
-            icon: IconAlertTriangle, color: '#e07a6c', text: `The build of ${failed.displayName} failed. See the error`,
-            onClick: () => navigate(`/_polo_/session/failing/${failed.uuid}`),
-        }));
     }, [actions, name, navigate]);
     const fetchNow = () => {
         if (!name || fetching) return;
@@ -309,7 +304,7 @@ export const HomePage = () => {
 const deleted = new Set<string>();
 
 /** useSessionToasts tells what happened to the sessions of the application while the page is open */
-function useSessionToasts(application: string | undefined, sessions: ISession[], failures: ISession[]) {
+function useSessionToasts(application: string | undefined, sessions: ISession[], failures: ISession[], onFailure: (uuid: string) => void) {
     const previous = useRef<{ application?: string; sessions: Map<string, ISession> } | null>(null);
     // Old session → its replacement, as long as the hot swap lasts
     const replacements = useRef(new Map<string, ISession>());
@@ -343,7 +338,10 @@ function useSessionToasts(application: string | undefined, sessions: ISession[],
                 continue;
             }
             if (failures.some(f => f.uuid === uuid)) {
-                showToast({ icon: IconAlertTriangle, color: '#e07a6c', text: `${was.displayName} failed to start.` });
+                showToast({
+                    icon: IconAlertTriangle, color: '#e07a6c', text: `${was.displayName} failed to start. See the error`,
+                    onClick: () => onFailure(uuid),
+                });
             } else if (was.status === 'started' && was.age >= 0 && was.age <= 20) {
                 showToast({ icon: IconClockOff, color: '#e07a6c', text: `${was.displayName} expired after a while without visits.` });
             } else if (was.status === 'started') {

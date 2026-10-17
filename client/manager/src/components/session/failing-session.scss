@@ -1,9 +1,0 @@
-@use "@polo/common/styles/index" as *;
-
-.xterm-rows {
-    @apply m-3;
-}
-
-.xterm-cursor {
-    display: none !important;
-}
