@@ -233,12 +233,13 @@ func (w *SessionBuildWorker) acceptSessionBuild(input *queues.SessionBuildInput)
 		session.DisplayName = input.Checkout
 	}
 
-	session.LogInfo([]byte(fmt.Sprintf("Session target is %s", session.GetTarget())))
-
 	session.SetVariable("uuid", session.UUID)
 	session.SetVariable("name", session.Alias)
 	session.SetVariable("port", fmt.Sprint(session.Port))
 	session.SetVariable("commit", session.CommitID)
+
+	// After the variables: the target used to be logged as http://127.0.0.1:{{port}}
+	session.LogInfo([]byte(fmt.Sprintf("Session target is %s", session.GetTarget())))
 
 	w.sessionStorage.Add(session)
 
