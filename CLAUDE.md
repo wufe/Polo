@@ -128,7 +128,10 @@ The build page (`client/manager/src/components/build/`) follows a session at `/_
 until it opens `<path>` (after a 5 s countdown when the build was watched); `/_polo_/session/<uuid>/logs/<path>`
 is the same page that never redirects (the helper's "View logs" opens it), and
 `/_polo_/session/failing/<uuid>` shows a failed session the same way. It groups the log by command and reads the
-phase from the log, the session's metrics (nanoseconds) and `GET .../session/:uuid/healthcheck`.
+phase from the log, the session's metrics (nanoseconds) and `GET .../session/:uuid/healthcheck`. The log is
+virtualized (`@tanstack/react-virtual`, rows measured once drawn): only the rows in view are in the page, so keep
+it that way. Polo keeps the last 10,000 lines of a session (`maxSessionLogs`); a page open during the build keeps
+all it receives.
 
 `vite build` writes into `pkg/services/static/`, which is embedded and served by `StaticService`. Keep `pkg/services/static/.gitkeep` committed: `//go:embed static/*` needs at least one file to compile on a fresh clone (the build writes it back after emptying the folder).
 

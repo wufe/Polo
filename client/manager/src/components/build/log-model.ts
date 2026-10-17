@@ -15,7 +15,7 @@ export interface ILogLine {
 /** A block of the log: a line of Polo, or a command with its output */
 export type TBlock =
     | { kind: 'polo'; uuid: string; when: number; text: string; tone: TTone }
-    | { kind: 'cmd'; uuid: string; when: number; cmd: string; lines: ILogLine[]; end: number | null };
+    | { kind: 'cmd'; uuid: string; when: number; cmd: string; lines: ILogLine[]; end: number | null; cut?: boolean };
 
 const toneOf = (log: ISessionLog, text: string): TTone => {
     if (log.type === 'error' || log.type === 'critical' || /fail|error|abort|halting|exceeded/i.test(text)) return 'bad';
@@ -24,20 +24,36 @@ const toneOf = (log: ISessionLog, text: string): TTone => {
     return '';
 };
 
+// Each log is read once: the poller keeps its objects, and blocksOf runs again on every new line
+const read = new WeakMap<ISessionLog, ILogLine>();
+const lineOf = (log: ISessionLog) => {
+    let line = read.get(log);
+    if (!line) {
+        line = { uuid: log.uuid, when: Date.parse(log.when), text: clean(log.message), stream: log.type === 'stderr' ? 'stderr' : 'stdout' };
+        read.set(log, line);
+    }
+    return line;
+};
+
 /** blocksOf groups the output of each command under it; a line of Polo ends the command before it */
 export function blocksOf(logs: ISessionLog[]): TBlock[] {
     const blocks: TBlock[] = [];
     let current: Extract<TBlock, { kind: 'cmd' }> | null = null;
     for (const log of logs) {
-        const when = Date.parse(log.when);
-        const text = clean(log.message);
+        const line = lineOf(log);
+        const { when, text } = line;
         if (log.type === 'stdin') {
             if (current) current.end = when;
             current = { kind: 'cmd', uuid: log.uuid, when, cmd: text, lines: [], end: null };
             blocks.push(current);
         } else if (log.type === 'stdout' || log.type === 'stderr') {
+            if (!current && !blocks.length) {
+                // Polo keeps the last lines of a session: the command this output comes from is gone
+                current = { kind: 'cmd', uuid: `cut:${log.uuid}`, when, cmd: '', lines: [], end: null, cut: true };
+                blocks.push(current);
+            }
             if (current) {
-                current.lines.push({ uuid: log.uuid, when, text, stream: log.type });
+                current.lines.push(line);
             } else {
                 blocks.push({ kind: 'polo', uuid: log.uuid, when, text, tone: '' });
             }
@@ -68,14 +84,13 @@ export interface IBuildProgress {
 export function progressOf(logs: ISessionLog[], metrics: { object: string; duration: number }[], status: SessionStatus | undefined, createdAt: number): IBuildProgress {
     let failures = 0, firstCommand: number | null = null, readyAt: number | null = null, firstHealth: number | null = null;
     for (const log of logs) {
-        const when = Date.parse(log.when);
-        if (log.type === 'stdin' && firstCommand == null) firstCommand = when;
+        if (log.type === 'stdin' && firstCommand == null) firstCommand = lineOf(log).when;
         const m = log.message.match(healthFailure);
         if (m) {
             failures = Math.max(failures, Number(m[1]));
-            firstHealth ??= when;
+            firstHealth ??= lineOf(log).when;
         }
-        if (log.message === 'Session available' || log.message === 'Session started') readyAt = when;
+        if (log.message === 'Session available' || log.message === 'Session started') readyAt = lineOf(log).when;
     }
     // The metrics of the session object are in nanoseconds (those of .../metrics in milliseconds)
     const metric = (name: string) => {
@@ -89,7 +104,7 @@ export function progressOf(logs: ISessionLog[], metrics: { object: string; durat
     const phase = started || readyAt != null ? 3
         : commandsEnd != null || firstHealth != null ? 2
         : checkoutEnd != null ? 1 : 0;
-    const lastAt = logs.length ? Date.parse(logs[logs.length - 1].when) : null;
+    const lastAt = logs.length ? lineOf(logs[logs.length - 1]).when : null;
     return { phase, failures, checkoutEnd, commandsEnd, readyAt, lastAt };
 }
 

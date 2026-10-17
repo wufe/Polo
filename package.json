@@ -33,6 +33,7 @@
   "dependencies": {
     "@tabler/icons-react": "3.19.0",
     "@tanstack/react-query": "5.104.0",
+    "@tanstack/react-virtual": "3.14.13",
     "@xterm/addon-attach": "0.12.0",
     "@xterm/addon-fit": "0.11.0",
     "@xterm/addon-serialize": "0.14.0",

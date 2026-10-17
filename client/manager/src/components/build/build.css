@@ -58,24 +58,26 @@
 .pb-toggle { display: flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
 .pb-toggle:hover { border-color: var(--line-hover); color: var(--text); }
 .pb-toggle.--on { border-color: var(--line-hover); background: var(--wash); color: var(--text); }
-.pb-log-body { height: max(320px, calc(100vh - 470px)); min-height: 320px; overflow: auto; padding: 10px 14px 18px; }
+.pb-log-body { height: max(320px, calc(100vh - 470px)); min-height: 320px; overflow: auto; padding: 0 14px; }
 .pb-log-body.--terminal { padding: 8px; overflow: hidden; }
+/* The rows are virtual: the virtualizer places the ones in view (padding 10px above, 18px below) */
+.pb-rows { position: relative; }
+.pb-row { position: absolute; top: 0; left: 0; width: 100%; }
 .pb-terminal { width: 100%; height: 100%; }
 .pb-log-body .ts { font-family: var(--mono); font-size: 11px; color: var(--ghost); overflow: hidden; }
 .pb-polo { display: grid; grid-template-columns: var(--ts) 16px minmax(0, 1fr); gap: 8px; align-items: baseline; padding: 3px 0; }
 .pb-polo .dot { text-align: center; font-size: 9px; }
 .pb-polo .text { font-size: 13px; font-weight: 600; white-space: var(--ws); overflow: hidden; text-overflow: ellipsis; overflow-wrap: anywhere; }
-.pb-cmd { display: flex; flex-direction: column; margin: 8px 0 4px; }
-.pb-cmd-head { display: grid; grid-template-columns: var(--ts) 16px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 6px 8px 6px 0; border-radius: 6px; background: #1f1d22; text-align: left; }
+.pb-cmd-head { width: 100%; display: grid; grid-template-columns: var(--ts) 16px minmax(0, 1fr) auto; gap: 8px; align-items: center; padding: 6px 8px 6px 0; border-radius: 6px; background: #1f1d22; text-align: left; }
 .pb-cmd-head:hover { background: #26232a; }
 .pb-cmd-head .ts { padding-left: 6px; }
 .pb-cmd-head .chev { color: var(--faint); }
 .pb-cmd-head .cmd { min-width: 0; font-family: var(--mono); font-size: 13px; font-weight: 500; white-space: var(--ws); overflow: hidden; text-overflow: ellipsis; overflow-wrap: anywhere; }
 .pb-cmd-head .prompt { color: var(--faint); }
+.pb-cmd-head .cmd.--cut { font-family: inherit; font-style: italic; color: var(--faint); }
 .pb-cmd-head .meta { display: flex; align-items: center; gap: 7px; font-family: var(--mono); font-size: 11px; color: var(--fainter); white-space: nowrap; }
 .pb-cmd-head .meta.--running { color: var(--text-2); }
 .pb-cmd-head .spin { width: 10px; height: 10px; border-radius: 50%; border: 1.5px dashed var(--text-2); animation: ph-spin-self 2s linear infinite; }
-.pb-cmd-lines { display: flex; flex-direction: column; padding: 4px 0 2px; }
 .pb-line { display: grid; grid-template-columns: var(--ts) minmax(0, 1fr); gap: 8px; align-items: baseline; }
 .pb-line .ts { color: #4a444d; }
 .pb-line .text { margin-left: 22px; padding: 1px 0 1px 12px; border-left: 2px solid var(--wash); font-family: var(--mono); font-size: 12px; line-height: 1.55; color: var(--muted-2); white-space: var(--ws); overflow: hidden; text-overflow: ellipsis; overflow-wrap: anywhere; }

@@ -155,9 +155,9 @@ export function useSessionLogs(uuid: string, enabled = true) {
         known.current = new Map();
         setLogs([]);
         setFailed(false);
+        let last: string | undefined;
 
         const poll = async () => {
-            const last = Array.from(known.current.keys()).pop();
             const response = await retrieveLogsAndStatusAPI(uuid, last);
             if (cancelled) return;
             if (response.result !== APIRequestResult.SUCCEEDED) {
@@ -168,6 +168,7 @@ export function useSessionLogs(uuid: string, enabled = true) {
             for (const log of response.payload.logs) {
                 if (!known.current.has(log.uuid)) {
                     known.current.set(log.uuid, log);
+                    last = log.uuid;
                     changed = true;
                 }
             }
