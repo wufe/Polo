@@ -38,8 +38,10 @@ type Application struct {
 	CompiledHelperInjectionPatterns []*regexp.Regexp                        `json:"-"`
 	L4Forwards                      []applicationL4Forward                  `json:"-"`
 	notifications                   []ApplicationNotification
-	bus                             *ApplicationEventBus
-	log                             logging.Logger
+	// fetchedAt is when the remote was last fetched
+	fetchedAt time.Time
+	bus       *ApplicationEventBus
+	log       logging.Logger
 }
 
 type ApplicationStatus string
@@ -199,6 +201,18 @@ func (a *Application) SetBaseFolder(baseFolder string) {
 	a.Lock()
 	defer a.Unlock()
 	a.BaseFolder = baseFolder
+}
+
+func (a *Application) GetFetchedAt() time.Time {
+	a.RLock()
+	defer a.RUnlock()
+	return a.fetchedAt
+}
+
+func (a *Application) SetFetchedAt(at time.Time) {
+	a.Lock()
+	defer a.Unlock()
+	a.fetchedAt = at
 }
 
 func (a *Application) GetStatus() ApplicationStatus {

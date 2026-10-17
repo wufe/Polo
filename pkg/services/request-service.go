@@ -47,6 +47,16 @@ func (s *RequestService) NewSession(checkout string, app string, detectBranchOrT
 	return response, nil
 }
 
+// Fetch asks for the remote of an application to be fetched now (the fetch runs in the background)
+func (s *RequestService) Fetch(app string) error {
+	a := s.applicationStorage.Get(app)
+	if a == nil {
+		return ErrApplicationNotFound
+	}
+	go s.mediator.ApplicationFetch.Enqueue(a, true)
+	return nil
+}
+
 func (s *RequestService) SessionDeletion(uuid string) error {
 	session := s.sessionStorage.GetByUUID(uuid)
 	if session == nil {

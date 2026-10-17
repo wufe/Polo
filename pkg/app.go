@@ -135,6 +135,7 @@ func NewApp(options AppOptions) *App {
 	staticService := services.NewStaticService(environment, logger, configuration, devServer)
 	queryService := services.NewQueryService(environment, sessionStorage, applicationStorage, logger)
 	requestService := services.NewRequestService(environment, sessionStorage, applicationStorage, mediator)
+	graphService := services.NewGraphService(applicationStorage, logger)
 
 	// HTTP
 	proxyHandler := proxy.NewHandler(environment, logger, configuration, devServer)
@@ -145,7 +146,7 @@ func NewApp(options AppOptions) *App {
 	if err != nil {
 		logger.Fatalf("Authentication: %s", err)
 	}
-	restHandler := rest.NewHandler(environment, staticService, routingHandler, proxyHandler, queryService, requestService, hub, health, authenticator, logger)
+	restHandler := rest.NewHandler(environment, staticService, routingHandler, proxyHandler, queryService, requestService, graphService, hub, health, authenticator, logger)
 	webhooks.NewHandler(configuration.Global.Webhooks, applicationStorage, sessionStorage, mediator, logger).Register(restHandler.Router)
 	integrationsHandler := integrations.NewHandler(configuration, queryService, environment, logger)
 

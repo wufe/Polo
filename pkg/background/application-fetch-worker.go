@@ -1,6 +1,8 @@
 package background
 
 import (
+	"time"
+
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/wufe/polo/pkg/logging"
 	"github.com/wufe/polo/pkg/models"
@@ -96,6 +98,7 @@ func (w *ApplicationFetchWorker) FetchApplicationRemote(application *models.Appl
 			return w.repositoryFetcher.Commit(baseFolder, id)
 		}
 	})
+	application.SetFetchedAt(time.Now())
 
 	if newCommitsCount > lastCommitsCount {
 		w.log.Infof("[APP:%s] Found %d new commits", appName, newCommitsCount-lastCommitsCount)

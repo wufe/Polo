@@ -1,0 +1,28 @@
+{
+  "message": string
+  "result": {
+    "application": string
+    "fetchedAt": string
+    "main": string
+    "refs": [{
+      "commits": [{
+        "author": string
+        "authorEmail": string
+        "committedAt": string
+        "date": string
+        "hash": string
+        "merge": bool
+        "message": string
+      }]
+      "fork": string
+      "head": string
+      "kind": string
+      "main": bool
+      "merged": bool
+      "mergedAt": string
+      "more": bool
+      "name": string
+      "watched": bool
+    }]
+  }
+}

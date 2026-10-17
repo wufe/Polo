@@ -1,0 +1,12 @@
+{
+  "message": string
+  "result": {
+    "author": string
+    "authorEmail": string
+    "committedAt": string
+    "date": string
+    "hash": string
+    "merge": bool
+    "message": string
+  }
+}

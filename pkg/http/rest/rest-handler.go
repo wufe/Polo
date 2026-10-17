@@ -40,6 +40,7 @@ func NewHandler(
 	proxy *proxy.Handler,
 	query *services.QueryService,
 	request *services.RequestService,
+	graph *services.GraphService,
 	hub *events.Hub,
 	health *services.Health,
 	authenticator *auth.Authenticator,
@@ -71,6 +72,10 @@ func NewHandler(
 	router.GET("/_polo_/api/session/:uuid/logs/:last_log", h.getSessionLogsAndStatus(query))
 	router.GET("/_polo_/api/session/:uuid/logs", h.getSessionPTY(query, logger))
 	router.GET("/_polo_/api/session/:uuid/metrics", h.getSessionMetrics(query))
+	// The manager's board: the history of the refs, a fetch on demand, any commit by its ID
+	router.GET("/_polo_/api/application/:name/graph", h.getApplicationGraph(graph))
+	router.GET("/_polo_/api/application/:name/commit/:id", h.getApplicationCommit(graph))
+	router.POST("/_polo_/api/application/:name/fetch", h.fetchApplication(request))
 	router.GET("/_polo_/api/events", h.streamEvents(hub))
 	router.GET("/_polo_/api/ping", h.ping())
 	router.GET("/_polo_/api/healthz", h.ping())
@@ -419,6 +424,48 @@ func (h *Handler) addSession(req *services.RequestService) httprouter.Handle {
 			return
 		}
 		write(h.r.Ok(response.Session.ToOutput()))
+	}
+}
+
+func (h *Handler) getApplicationGraph(graph *services.GraphService) httprouter.Handle {
+	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
+		write := h.r.Write(w)
+		result, err := graph.Graph(p.ByName("name"))
+		switch {
+		case err == services.ErrApplicationNotFound:
+			write(h.r.NotFound())
+		case err != nil:
+			write(h.r.ServerError(err.Error()))
+		default:
+			write(h.r.Ok(result))
+		}
+	}
+}
+
+func (h *Handler) getApplicationCommit(graph *services.GraphService) httprouter.Handle {
+	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
+		write := h.r.Write(w)
+		commit, err := graph.Commit(p.ByName("name"), p.ByName("id"))
+		if err != nil {
+			write(h.r.NotFound())
+			return
+		}
+		write(h.r.Ok(commit))
+	}
+}
+
+func (h *Handler) fetchApplication(req *services.RequestService) httprouter.Handle {
+	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
+		write := h.r.Write(w)
+		if !auth.CanBuild(r) {
+			write(h.r.Forbidden("only builders may fetch applications"))
+			return
+		}
+		if err := req.Fetch(p.ByName("name")); err != nil {
+			write(h.r.NotFound())
+			return
+		}
+		write(h.r.Ok(nil))
 	}
 }
 
