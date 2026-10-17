@@ -42,3 +42,12 @@ export function retrieveLogsAndStatusAPI(uuid: string, lastUUID: string = "<none
 export function getLogsWSURL(uuid: string) {
     return `/_polo_/api/session/${uuid}/logs`;
 }
+
+export interface IAPISessionMetric {
+    object  : string;
+    duration: number;
+}
+
+export function retrieveSessionMetricsAPI(uuid: string) {
+    return request<IAPISessionMetric[]>('GET', `/_polo_/api/session/${uuid}/metrics`);
+}

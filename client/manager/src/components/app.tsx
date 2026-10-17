@@ -5,19 +5,32 @@ import './app.scss';
 import whiteLogo from '@/assets/white-logo.png';
 import blackLogo from '@/assets/black-logo.png';
 import { useEventStream } from '@polo/common/state/events';
-import { useUIStore } from '@polo/common/state/ui-store';
 import { useMe } from '@polo/common/state/me';
 import { Notifications } from './notifications/notifications';
 
-const Dashboard = React.lazy(() => import('@/components/dashboard/dashboard-page'));
+
+const Home = React.lazy(() => import('@/components/home/home-page'));
 const Session = React.lazy(() => import('@/components/session/session-page'));
 const FailingSessionPage = React.lazy(() => import('@/components/session/failing-session-page'));
 
 export const App = () => {
     // Server-Sent Events refresh the status and the sessions as they change
     useEventStream();
-    const modalVisible = useUIStore(state => state.modal.visible);
-    // Who is signed in, when Polo asks for a sign-in (404 otherwise: nothing shown)
+
+    return <BrowserRouter>
+        <React.Suspense fallback="">
+            <Routes>
+                {/* The home has its own layout (design v2); the session pages keep the v1 one for now */}
+                <Route path="/_polo_/" element={<Home />} />
+                <Route path="/_polo_/session/failing/:uuid" element={<Shell><FailingSessionPage /></Shell>} />
+                <Route path="/_polo_/session/:uuid/*" element={<Shell><Session /></Shell>} />
+            </Routes>
+        </React.Suspense>
+    </BrowserRouter>;
+};
+
+const Shell = ({ children }: React.PropsWithChildren) => {
+    // Who is signed in, when Polo asks for a sign-in (nothing shown otherwise)
     const { data: me } = useMe();
 
     return <>
@@ -39,7 +52,6 @@ export const App = () => {
             dark:bg-gray-800
             dark:text-gray-300
             manager-app
-            ${modalVisible ? '--blurred' : ''}
             `}>
             <div className="flex pt-10 pb-8 z-10">
                 <div className="w-full mx-auto lg:max-w-1500 lg:px-20 text-center lg:text-left">
@@ -51,15 +63,7 @@ export const App = () => {
                     </a>
                 </div>
             </div>
-            <BrowserRouter>
-                <React.Suspense fallback="">
-                    <Routes>
-                        <Route path="/_polo_/" element={<Dashboard />} />
-                        <Route path="/_polo_/session/failing/:uuid" element={<FailingSessionPage />} />
-                        <Route path="/_polo_/session/:uuid/*" element={<Session />} />
-                    </Routes>
-                </React.Suspense>
-            </BrowserRouter>
+            {children}
             {me && <div className="absolute right-5 top-5 z-10 text-xs flex items-center gap-3 text-gray-500 dark:text-gray-400">
                 <span title={me.role}>{me.name}{me.role === 'viewer' ? ' (viewer)' : ''}</span>
                 <a className="underline" href="/_polo_/auth/logout">Sign out</a>

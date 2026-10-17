@@ -41,6 +41,9 @@ export function useEventStream(onEvent?: (event: IPoloEvent) => void) {
             if (event.kind === 'session' && event.session) {
                 client.invalidateQueries({ queryKey: keys.session(event.session) });
             }
+            if (event.kind === 'application' && event.type === 'fetch_completed' && event.application) {
+                client.invalidateQueries({ queryKey: keys.graph(event.application) });
+            }
             onEvent?.(event);
         };
         return () => {

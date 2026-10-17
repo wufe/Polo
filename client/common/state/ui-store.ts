@@ -26,10 +26,6 @@ export type TNotificationProps = {
 };
 
 interface IUIState {
-    modal: { visible: boolean; name: string };
-    showModal: (name: string) => void;
-    hideModal: () => void;
-
     notifications: INotification[];
     addNotification: (props: TNotificationProps) => { notification: INotification; remove: () => void };
     removeNotification: (uuid: string) => void;
@@ -37,12 +33,8 @@ interface IUIState {
 
 let notificationCounter = 0;
 
-/** What only the browser knows: the open modal and the notifications */
+/** What only the browser knows: the notifications */
 export const useUIStore = create<IUIState>((set, get) => ({
-    modal: { visible: false, name: '' },
-    showModal: name => set({ modal: { visible: true, name } }),
-    hideModal: () => set({ modal: { visible: false, name: '' } }),
-
     notifications: [],
     addNotification: ({ text, type = NotificationType.INFO, title = '', expiration = 10, onClick }) => {
         const notification: INotification = {

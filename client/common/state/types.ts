@@ -51,7 +51,7 @@ export interface ISession {
     replacesSessions?: string[];
     /** Set by the client: the alive session replacing this one, if any */
     beingReplacedBy? : ISession;
-    configuration    : { isDefault: boolean };
+    configuration    : { isDefault: boolean; watch?: boolean };
     killReason       : SessionKillReason;
     replacedBy       : string;
     permalink        : string;
@@ -98,6 +98,40 @@ export interface IApplication {
     branchesMap  : Record<string, ICheckoutObject>;
     tagsMap      : Record<string, ICheckoutObject>;
     notifications: IApplicationNotification[];
+}
+
+/** A commit of the graph: committedAt places it in time */
+export interface IGraphCommit {
+    hash       : string;
+    message    : string;
+    author     : string;
+    authorEmail: string;
+    date       : string;
+    committedAt: string;
+    merge      : boolean;
+}
+
+/** A branch or a tag with its recent commits, oldest first (GET .../graph) */
+export interface IGraphRef {
+    name    : string;
+    kind    : 'branch' | 'tag';
+    head    : string;
+    main    : boolean;
+    watched : boolean;
+    /** The main branch contains the head (a tag: it is on main) */
+    merged  : boolean;
+    mergedAt: string;
+    /** The commit of main the branch started from, when found */
+    fork    : string;
+    more    : boolean;
+    commits : IGraphCommit[];
+}
+
+export interface IGraph {
+    application: string;
+    main       : string;
+    fetchedAt  : string | null;
+    refs       : IGraphRef[];
 }
 
 export interface IStatusData {

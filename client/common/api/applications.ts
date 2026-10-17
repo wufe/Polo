@@ -1,4 +1,4 @@
-import { ISession, ISessionLog, IStatusData } from '../state/types';
+import { IGraph, IGraphCommit, ISession, ISessionLog, IStatusData } from '../state/types';
 import { request } from './common';
 
 export type IAPIStatusData = IStatusData;
@@ -21,4 +21,16 @@ export function markFailedSessionAsAcknowledgedAPI(uuid: string) {
 
 export function retrieveFailedSessionLogsAPI(uuid: string) {
     return request<ISessionLog[]>('GET', `/_polo_/api/failed/${uuid}/logs`);
+}
+
+export function retrieveGraphAPI(applicationName: string) {
+    return request<IGraph>('GET', `/_polo_/api/application/${encodeURIComponent(applicationName)}/graph`);
+}
+
+export function retrieveCommitAPI(applicationName: string, id: string) {
+    return request<IGraphCommit>('GET', `/_polo_/api/application/${encodeURIComponent(applicationName)}/commit/${encodeURIComponent(id)}`);
+}
+
+export function fetchApplicationAPI(applicationName: string) {
+    return request<void>('POST', `/_polo_/api/application/${encodeURIComponent(applicationName)}/fetch`);
 }

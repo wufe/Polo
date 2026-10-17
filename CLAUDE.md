@@ -117,7 +117,13 @@ The client is one Vite project (`vite.config.ts`, root `client/`, base `/_polo_/
 `client/manager.html` (the manager, React 19 + TanStack Query + Zustand) and `client/session-helper.html`
 (a fragment Polo injects into the HTML pages of the sessions). Server state comes from the REST API through
 TanStack Query (`client/common/state/queries.ts`), refreshed by the event stream `GET /_polo_/api/events`
-(`client/common/state/events.ts`); only UI state (modals, notifications) is in Zustand.
+(`client/common/state/events.ts`); only UI state (notifications, toasts) is in Zustand.
+
+The manager home (`client/manager/src/components/home/`, design system v2, dark only) is a board of the branches
+over the last seven days: it reads `GET /_polo_/api/application/:name/graph` (recent commits of each ref, fork and
+merge points, built by `pkg/versioning/graph.go`), looks commits up with `.../commit/:id` and fetches on demand with
+`POST .../fetch`. Its sidebar is not ready: it shows only with `/_polo_/?sidebar`. The session and failure pages
+still use the v1 layout (`Shell` in `app.tsx`).
 
 `vite build` writes into `pkg/services/static/`, which is embedded and served by `StaticService`. Keep `pkg/services/static/.gitkeep` committed: `//go:embed static/*` needs at least one file to compile on a fresh clone (the build writes it back after emptying the folder).
 

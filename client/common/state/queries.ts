@@ -1,8 +1,8 @@
 import { QueryClient, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-    createNewSessionAPI, markFailedSessionAsAcknowledgedAPI, retrieveFailedSessionAPI,
-    retrieveFailedSessionLogsAPI, retrieveStatusDataAPI,
+    createNewSessionAPI, fetchApplicationAPI, markFailedSessionAsAcknowledgedAPI, retrieveFailedSessionAPI,
+    retrieveFailedSessionLogsAPI, retrieveGraphAPI, retrieveStatusDataAPI,
 } from '../api/applications';
 import { APIPayload, APIRequestResult, unwrap } from '../api/common';
 import {
@@ -27,6 +27,7 @@ export const keys = {
     integrations  : (uuid: string) => ['session', uuid, 'integrations'] as const,
     failed        : (uuid: string) => ['failed', uuid] as const,
     failedLogs    : (uuid: string) => ['failed', uuid, 'logs'] as const,
+    graph         : (application: string) => ['graph', application] as const,
 };
 
 // The event stream drives refreshes; polling is only the fallback when it is down
@@ -90,6 +91,23 @@ export function useSessionStatus(uuid: string, interval = 1000, enabled = true) 
         queryFn: () => unwrap(retrieveSessionStatusAPI(uuid)),
         refetchInterval: query => query.state.status === 'error' ? false : interval,
         enabled,
+    });
+}
+
+/** useGraph loads the recent history of an application; the event stream refreshes it after each fetch */
+export function useGraph(applicationName: string | undefined) {
+    return useQuery({
+        queryKey: keys.graph(applicationName ?? ''),
+        queryFn: () => unwrap(retrieveGraphAPI(applicationName!)),
+        enabled: !!applicationName,
+        refetchInterval: 60_000,
+    });
+}
+
+/** useFetchApplication asks Polo to fetch the remote now */
+export function useFetchApplication() {
+    return useMutation({
+        mutationFn: (applicationName: string) => unwrap(fetchApplicationAPI(applicationName)),
     });
 }
 
