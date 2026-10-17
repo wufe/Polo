@@ -40,3 +40,14 @@ type GraphCommit struct {
 	CommittedAt time.Time `json:"committedAt"`
 	Merge       bool      `json:"merge"`
 }
+
+// SessionHealthcheck is how the health of a session is checked (GET .../session/:uuid/healthcheck),
+// for the build page to show the attempts
+type SessionHealthcheck struct {
+	Enabled       bool    `json:"enabled"`
+	Method        string  `json:"method"`
+	URL           string  `json:"url"`
+	Status        int     `json:"status"`
+	MaxRetries    int     `json:"maxRetries"`
+	RetryInterval float32 `json:"retryInterval"`
+}

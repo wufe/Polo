@@ -359,3 +359,16 @@ func (s *QueryService) MarkFailedSessionAsSeen(uuid string) {
 		s.sessionStorage.AddSessionToCategory(storage.SessionCategoryFailedToStartAcknowledged, session)
 	}
 }
+
+// GetSessionHealthcheck returns how the health of a session (alive or not) is checked
+func (s *QueryService) GetSessionHealthcheck(uuid string) (*output.SessionHealthcheck, error) {
+	session := s.GetSession(uuid)
+	if session == nil {
+		return nil, ErrSessionNotFound
+	}
+	h := session.GetConfiguration().Healthcheck
+	return &output.SessionHealthcheck{
+		Enabled: h.IsEnabled(), Method: h.Method, URL: h.URL, Status: h.Status,
+		MaxRetries: h.MaxRetries, RetryInterval: h.RetryInterval,
+	}, nil
+}

@@ -1,0 +1,11 @@
+{
+  "message": string
+  "result": {
+    "enabled": bool
+    "maxRetries": number
+    "method": string
+    "retryInterval": number
+    "status": number
+    "url": string
+  }
+}
