@@ -49,10 +49,11 @@ const availableDeployments = `{"items": [{"metadata": {"name": "web", "generatio
   "spec": {"replicas": 1},
   "status": {"observedGeneration": 2, "replicas": 1, "updatedReplicas": 1, "availableReplicas": 1}}]}`
 
-// runtime: kubernetes, with helm and kubectl faked: what Polo asks the cluster, in order
-func TestKubernetesRuntimeInstallsAReleasePerSession(t *testing.T) {
-	t.Parallel()
-	fixedSince(t, "the kubernetes runtime is new in v2")
+// fakeCluster starts Polo with helm and kubectl faked; applications is the applications
+// section of its configuration, for a repository holding a chart. It returns the file
+// where helm and kubectl write what they are asked.
+func fakeCluster(t *testing.T, applications func(remote string) string) (*env, string) {
+	t.Helper()
 	_, testapp := polotest.Binaries(t)
 	tools := t.TempDir()
 	for name, script := range map[string]string{"kubectl": fakeKubectl, "helm": fakeHelm} {
@@ -73,7 +74,17 @@ func TestKubernetesRuntimeInstallsAReleasePerSession(t *testing.T) {
 		"TESTAPP=" + testapp,
 		fmt.Sprintf("TEST_PID=%d", os.Getpid()),
 	}, func(port int, home string) string {
-		return polotest.GlobalConfiguration(port, home) + fmt.Sprintf(`applications:
+		return polotest.GlobalConfiguration(port, home) + applications(repo.Path)
+	})
+	return &env{t: t, polo: polo, repo: repo, testapp: testapp}, calls
+}
+
+// runtime: kubernetes, with helm and kubectl faked: what Polo asks the cluster, in order
+func TestKubernetesRuntimeInstallsAReleasePerSession(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "the kubernetes runtime is new in v2")
+	e, calls := fakeCluster(t, func(remote string) string {
+		return fmt.Sprintf(`applications:
   - name: app
     remote: %s
     is_default: true
@@ -101,9 +112,8 @@ func TestKubernetesRuntimeInstallsAReleasePerSession(t *testing.T) {
       url: /health
       retry_interval: 0.5
       max_retries: 30
-`, repo.Path)
+`, remote)
 	})
-	e := &env{t: t, polo: polo, repo: repo, testapp: testapp}
 	e.waitForApp("app")
 	session := e.createSession("main", "app")
 	uuid := session["uuid"].(string)
@@ -163,6 +173,43 @@ func TestKubernetesRuntimeInstallsAReleasePerSession(t *testing.T) {
 		}
 		return true
 	})
+}
+
+// In the cluster, the target names the service in the namespace of the session: the log
+// shows it once the namespace has its name (it showed {{kubernetes_namespace}})
+func TestKubernetesClusterTargetIsLoggedWithItsNamespace(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "the kubernetes runtime is new in v2")
+	e, _ := fakeCluster(t, func(remote string) string {
+		return fmt.Sprintf(`applications:
+  - name: app
+    remote: %s
+    is_default: true
+    runtime: kubernetes
+    kubernetes:
+      helm:
+        chart: ./chart
+      expose:
+        service: web
+        port: 80
+        mode: cluster
+    healthcheck:
+      retry_interval: 0.5
+      max_retries: 120
+`, remote)
+	})
+	e.waitForApp("app")
+	uuid := e.createSession("main", "app")["uuid"].(string)
+	ns := "polo-" + strings.ReplaceAll(e.sessionByCheckout("main")["alias"].(string), "_", "-")
+	// Nothing answers at the service: the session keeps checking its health meanwhile
+	target := "Session target is http://web." + ns + ".svc.cluster.local:80"
+	polotest.Eventually(t, 15*time.Second, "the target in the logs", func() bool {
+		return e.logsContain(uuid, target)
+	})
+	if e.logsContain(uuid, "{{") {
+		t.Fatalf("a placeholder in the logs:\n%s", strings.Join(e.sessionLogs(uuid), "\n"))
+	}
+	e.polo.Do(nil, http.MethodDelete, "/_polo_/api/session/"+uuid, nil)
 }
 
 // assertInOrder checks that log contains the lines starting with expected, in that order

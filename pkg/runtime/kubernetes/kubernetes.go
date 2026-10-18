@@ -99,6 +99,16 @@ func namespace(session *models.Session) string {
 	return ns
 }
 
+// namesTheSession tells whether text has the placeholders this runtime sets when it starts
+func namesTheSession(text string) bool {
+	for _, variable := range []string{"dns_name", "kubernetes_namespace", "kubernetes_release"} {
+		if strings.Contains(text, "{{"+variable+"}}") {
+			return true
+		}
+	}
+	return false
+}
+
 // run runs a command line into the session logs, from the folder of the session;
 // with continueOnError a failure is logged only
 func (r *Runtime) run(ctx context.Context, session *models.Session, args []string, continueOnError bool) error {
@@ -123,6 +133,10 @@ func (r *Runtime) Start(ctx context.Context, session *models.Session, hooks runt
 	release := session.ApplyVariables(k.Helm.Release)
 	session.SetVariable("kubernetes_release", release)
 	r.uninstalled.Delete(session.UUID)
+	// A target naming the namespace (the service in the cluster) was not logged by the build
+	if namesTheSession(conf.Target) {
+		session.LogInfo([]byte(fmt.Sprintf("Session target is %s", session.GetTarget())))
+	}
 	session.LogInfo([]byte(fmt.Sprintf("Installing release %s in namespace %s", release, ns)))
 
 	kubectl := append([]string{r.kubectl}, clusterFlags(k, false)...)

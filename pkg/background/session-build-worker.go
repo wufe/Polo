@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -238,8 +239,11 @@ func (w *SessionBuildWorker) acceptSessionBuild(input *queues.SessionBuildInput)
 	session.SetVariable("port", fmt.Sprint(session.Port))
 	session.SetVariable("commit", session.CommitID)
 
-	// After the variables: the target used to be logged as http://127.0.0.1:{{port}}
-	session.LogInfo([]byte(fmt.Sprintf("Session target is %s", session.GetTarget())))
+	// After the variables: the target used to be logged as http://127.0.0.1:{{port}}.
+	// A runtime may fill in the rest later (kubernetes: the namespace) and log it then.
+	if target := session.GetTarget(); !strings.Contains(target, "{{") {
+		session.LogInfo([]byte(fmt.Sprintf("Session target is %s", target)))
+	}
 
 	w.sessionStorage.Add(session)
 

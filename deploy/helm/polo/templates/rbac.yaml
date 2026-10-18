@@ -56,7 +56,7 @@ spec:
     - expression: >-
         request.resource.resource == 'namespaces'
         ? request.name.startsWith({{ .Values.rbac.namespacePrefix | quote }})
-        : request.namespace.startsWith({{ .Values.rbac.namespacePrefix | quote }})
+        : has(request.namespace) && request.namespace.startsWith({{ .Values.rbac.namespacePrefix | quote }})
       message: Polo may only change namespaces named {{ .Values.rbac.namespacePrefix }}*
 ---
 apiVersion: admissionregistration.k8s.io/v1
