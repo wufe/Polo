@@ -89,6 +89,13 @@ func TestSmartURLBuildsTracksAndProxies(t *testing.T) {
 	if r.StatusCode != 307 || r.Header.Get("Location") != "/_polo_/" {
 		t.Fatalf("unknown smart URL = %d, Location %q", r.StatusCode, r.Header.Get("Location"))
 	}
+
+	// The query string goes along to a started session too
+	fixedSince(t, "v1 drops the query string of a smart URL once its session runs")
+	r = e.polo.Do(client, http.MethodGet, "/s/feature/x/echo?a=b", nil)
+	if r.StatusCode != 307 || r.Header.Get("Location") != "/echo?a=b" {
+		t.Fatalf("smart URL with a query = %d, Location %q", r.StatusCode, r.Header.Get("Location"))
+	}
 }
 
 func TestLongestCheckoutWinsInSmartURLs(t *testing.T) {

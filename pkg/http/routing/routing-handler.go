@@ -337,7 +337,7 @@ func (h *Handler) tryGetSessionByRequestURL(req *http.Request) (foundSession *mo
 	if strings.HasPrefix(req.URL.Path, "/s/") {
 		if checkout, application, path, found, foundSession := h.query.GetMatchingCheckoutBySmartUrl(req.URL.Path[3:]); found {
 			if foundSession != nil {
-				return foundSession, path, true, false
+				return foundSession, withQuery(path), true, false
 			}
 			if !canBuild {
 				return nil, "", false, true
