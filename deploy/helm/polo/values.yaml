@@ -58,7 +58,8 @@ httpRoute:
   #  - "*.preview.example.com"   # with config.global.subdomains.domain: preview.example.com
 
 rbac:
-  # Lets Polo create namespaces and install releases in them (kubernetes runtime)
+  # Lets Polo create namespaces and install releases in them (kubernetes runtime): it binds
+  # itself a role in each namespace it creates, and reads nothing outside them
   create: true
   # Polo may only touch namespaces named polo-* (a ValidatingAdmissionPolicy,
   # Kubernetes 1.30 and later; skipped on older clusters)

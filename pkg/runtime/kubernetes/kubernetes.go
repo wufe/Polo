@@ -19,6 +19,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/wufe/polo/pkg/execution"
 	"github.com/wufe/polo/pkg/models"
@@ -40,6 +41,10 @@ type Runtime struct {
 	runner   execution.CommandRunner
 	kubectl  string
 	helm     string
+	// sessionRole is the ClusterRole Polo binds to serviceAccount (namespace:name) in the
+	// namespace of each session: in the cluster (the chart sets both), it may do nothing else
+	sessionRole    string
+	serviceAccount string
 	// uninstalled are the sessions stopped already: cleaning them does not uninstall again
 	uninstalled sync.Map
 }
@@ -55,6 +60,9 @@ func New(shell runtime.Runtime, commands runtime.Commands, runner execution.Comm
 		runner:   runner,
 		kubectl:  envOr("POLO_KUBECTL", "kubectl"),
 		helm:     envOr("POLO_HELM", "helm"),
+
+		sessionRole:    os.Getenv("POLO_KUBERNETES_SESSION_ROLE"),
+		serviceAccount: os.Getenv("POLO_KUBERNETES_SERVICE_ACCOUNT"),
 	}
 }
 
@@ -162,6 +170,9 @@ func (r *Runtime) Start(ctx context.Context, session *models.Session, hooks runt
 	if err := r.run(ctx, session, label, false); err != nil {
 		return err
 	}
+	if err := r.bind(ctx, session, k, ns); err != nil {
+		return err
+	}
 	hooks.Done()
 
 	helm := append([]string{r.helm}, clusterFlags(k, true)...)
@@ -195,6 +206,20 @@ func (r *Runtime) Start(ctx context.Context, session *models.Session, hooks runt
 	// Readiness is the healthcheck's job (Probe)
 	hooks.Healthcheck()
 	return nil
+}
+
+// bind gives Polo the session role in the namespace of the session (nothing to do when
+// no role is set: outside the cluster, with the credentials of a kubeconfig). Applied
+// server-side, it needs no right to read role bindings, and a retried session finds it there.
+func (r *Runtime) bind(ctx context.Context, session *models.Session, k *models.KubernetesConfiguration, ns string) error {
+	if r.sessionRole == "" || r.serviceAccount == "" {
+		return nil
+	}
+	kubectl := append([]string{r.kubectl}, clusterFlags(k, false)...)
+	create := append(append([]string{}, kubectl...), "create", "rolebinding", "polo", "--namespace", ns,
+		"--clusterrole", r.sessionRole, "--serviceaccount", r.serviceAccount, "--dry-run=client", "--output", "yaml")
+	apply := append(append([]string{}, kubectl...), "apply", "--filename", "-", "--server-side")
+	return r.commands.ExecCommand(ctx, &models.Command{Command: shellJoin(create) + " | " + shellJoin(apply)}, session)
 }
 
 // inlineValuesDelimiter ends the here-document writing the inline values
@@ -329,8 +354,17 @@ func (r *Runtime) Clean(ctx context.Context, session *models.Session) error {
 	return r.shell.Clean(ctx, session)
 }
 
-// Resume follows the port-forward again (and whatever the start commands left running)
+// Resume binds the session role again (a Polo installed by an older chart had rights in
+// every namespace, and bound none), then follows the port-forward again (and whatever the
+// start commands left running)
 func (r *Runtime) Resume(session *models.Session) {
+	if ns, ok := session.GetVariable("kubernetes_namespace"); ok && ns != "" {
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		if err := r.bind(ctx, session, configuration(session), ns); err != nil {
+			session.LogWarn([]byte(fmt.Sprintf("Polo could not bind its role in namespace %s: %s", ns, err)))
+		}
+		cancel()
+	}
 	r.shell.Resume(session)
 }
 

@@ -73,6 +73,9 @@ func fakeCluster(t *testing.T, applications func(remote string) string) (*env, s
 		"FAKE_DEPLOYMENTS=" + deployments,
 		"TESTAPP=" + testapp,
 		fmt.Sprintf("TEST_PID=%d", os.Getpid()),
+		// As the chart sets them in the cluster
+		"POLO_KUBERNETES_SESSION_ROLE=polo-session",
+		"POLO_KUBERNETES_SERVICE_ACCOUNT=polo-system:polo",
 	}, func(port int, home string) string {
 		return polotest.GlobalConfiguration(port, home) + applications(repo.Path)
 	})
@@ -134,9 +137,13 @@ func TestKubernetesRuntimeInstallsAReleasePerSession(t *testing.T) {
 		data, _ := os.ReadFile(calls)
 		return string(data)
 	}
+	// Polo binds itself the session role in the namespace, and nowhere else
+	bind := "kubectl --context preview create rolebinding polo --namespace " + ns + " --clusterrole polo-session --serviceaccount polo-system:polo --dry-run=client --output yaml"
 	expected := []string{
 		"kubectl --context preview create namespace " + ns + " --dry-run=client --output yaml",
 		"kubectl --context preview label namespace " + ns + " --overwrite app.kubernetes.io/managed-by=polo polo.dev/application=app polo.dev/commit=" + commit + " polo.dev/session=" + uuid + " team=web",
+		bind,
+		"kubectl --context preview apply --filename - --server-side",
 		"helm --kube-context preview upgrade --install app ./chart --namespace " + ns + " --values ",
 		" --set host=" + dns + ".preview.test --set image.tag=" + commit,
 		"game:\n  namespace: \"" + ns + "\"\n  ports: [",
@@ -149,9 +156,17 @@ func TestKubernetesRuntimeInstallsAReleasePerSession(t *testing.T) {
 		t.Fatalf("inline values without ports:\n%s", read())
 	}
 	// The other end of the pipe creating the namespace (the two run together)
-	if !strings.Contains(read(), "kubectl --context preview apply --filename -") {
+	if !strings.Contains(read(), "kubectl --context preview apply --filename -\n") {
 		t.Fatalf("the namespace was not applied:\n%s", read())
 	}
+
+	// A restarted Polo binds the role again (one installed by an older chart had bound none)
+	e.polo.Restart()
+	e.waitForApp("app")
+	e.waitForStatus(uuid, "started")
+	polotest.Eventually(t, 10*time.Second, "the role to be bound again", func() bool {
+		return strings.Count(read(), bind) == 2
+	})
 
 	// Deleting the session removes the release and the namespace, and stops the forward
 	if r := e.polo.Do(nil, http.MethodDelete, "/_polo_/api/session/"+uuid, nil); r.StatusCode != http.StatusOK {

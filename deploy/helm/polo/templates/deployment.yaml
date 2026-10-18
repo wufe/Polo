@@ -44,6 +44,13 @@ spec:
           env:
             - name: POLO_CWD
               value: /var/lib/polo
+            {{- if .Values.rbac.create }}
+            # The kubernetes runtime binds this role to Polo in the namespace of each session
+            - name: POLO_KUBERNETES_SESSION_ROLE
+              value: {{ include "polo.fullname" . }}-session
+            - name: POLO_KUBERNETES_SERVICE_ACCOUNT
+              value: {{ .Release.Namespace }}:{{ include "polo.serviceAccountName" . }}
+            {{- end }}
             {{- with .Values.env }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

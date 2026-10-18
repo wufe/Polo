@@ -1,8 +1,9 @@
 {{- if .Values.rbac.create }}
 {{- $sa := printf "system:serviceaccount:%s:%s" .Release.Namespace (include "polo.serviceAccountName" .) }}
-# The kubernetes runtime creates a namespace per session and installs a release in it:
-# whatever the charts of the applications contain. Kubernetes RBAC cannot limit that
-# to the polo-* namespaces; the admission policy below does (Kubernetes 1.30+).
+# The kubernetes runtime creates a namespace per session, binds itself the session role
+# below in it, and installs a release there: whatever the charts of the applications
+# contain. Outside those namespaces Polo reads nothing. Kubernetes RBAC cannot limit the
+# namespaces it creates to polo-*; the admission policy below does (Kubernetes 1.30+).
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -12,7 +13,24 @@ metadata:
 rules:
   - apiGroups: [""]
     resources: [namespaces]
-    verbs: [get, list, watch, create, update, patch, delete]
+    verbs: [get, create, update, patch, delete]
+  # The binding of the session role in each namespace (applied server-side: no reads)
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [rolebindings]
+    verbs: [create, patch]
+  - apiGroups: [rbac.authorization.k8s.io]
+    resources: [clusterroles]
+    verbs: [bind]
+    resourceNames: [{{ include "polo.fullname" . }}-session]
+---
+# What Polo may do in the namespace of a session, where it binds this role: anything
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: {{ include "polo.fullname" . }}-session
+  labels:
+    {{- include "polo.labels" . | nindent 4 }}
+rules:
   - apiGroups: ["*"]
     resources: ["*"]
     verbs: ["*"]
