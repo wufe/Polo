@@ -56,7 +56,7 @@ Key insight: building the app runs nothing. `Startup.Start()` (`pkg/startup-serv
 
 **Session** represents a temporary running instance of an application at a specific git commit.
 
-**State Machine** (visible in README): Sessions flow through the phases `build` → `healthcheck` → `start` → `running` → `destroy` → `clean`, each handled by a worker consuming its queue. The persisted `SessionStatus` values (`pkg/models/session.go`) are `starting`, `started`, `degraded`, `stopping`, `stopped`, `start_failed` and `stop_failed`; a `KillReason` (`stopped`, `build_failed`, `healthcheck_failed`, `replaced`) decides whether a failed session gets retried.
+**State Machine** (visible in README): Sessions flow through the phases `build` → `healthcheck` → `start` → `running` → `destroy` → `clean`, each handled by a worker consuming its queue. The persisted `SessionStatus` values (`pkg/models/session.go`) are `starting`, `started`, `degraded`, `stopping`, `stopped`, `start_failed` and `stop_failed`; a `KillReason` (`stopped`, `build_failed`, `healthcheck_failed`, `replaced`) decides whether a failed session gets retried. A new commit of a watched branch replaces its session ("hot swap"): with `recycle.replace: overlap` (default) the old one stops once the new one is ready, with `stop_first` it stops right before the new one's server starts (`BeforeServing` hook of the runtimes).
 
 **Application** represents the configured application with metadata about git remote, build commands, and other settings.
 
@@ -102,7 +102,8 @@ Black-box tests (`cmd/tests/blackbox`, harness in `internal/polotest`) run the c
 
 ### HTTP Handling
 
-- `pkg/http/routing/` - Router setup with REST endpoints
+- `pkg/auth/` - Sign-in (`global.auth`: tokens, OIDC), builder/viewer roles, and what visitors may see with `public_sessions` (`visitors.go`: hardcoded for now, see TD-001)
+- `pkg/http/routing/` - Router setup with REST endpoints; `forwarded.go` sets `X-Forwarded-*` (`global.trusted_proxies`), the forward rules keep the client's `Host` with `preserve_host`
 - `pkg/http/rest/` - REST handler implementation (query, integrations)
 - `pkg/http/proxy/` - HTTP reverse proxy logic for forwarding requests to running sessions
 - `pkg/http/net/` - Network utilities (port retrieval)
@@ -134,6 +135,10 @@ it that way. Polo keeps the last 10,000 lines of a session (`maxSessionLogs`); a
 all it receives.
 
 `vite build` writes into `pkg/services/static/`, which is embedded and served by `StaticService`. Keep `pkg/services/static/.gitkeep` committed: `//go:embed static/*` needs at least one file to compile on a fresh clone (the build writes it back after emptying the folder).
+
+## Tech Debt
+
+Known compromises and deferred work live in `docs/tech-debt/`: `README.md` is the register (one row per item), `TD-NNN-*.md` explains the items that need it. Read the register before changing the code an item names (each such place says `see TD-NNN`), and add an item whenever you take a shortcut on purpose. Never delete rows: mark them fixed.
 
 ## Important Patterns
 
