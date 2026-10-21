@@ -32,6 +32,10 @@ type GlobalConfiguration struct {
 	Subdomains            SubdomainsConfiguration      `yaml:"subdomains" json:"subdomains"`
 	Auth                  AuthConfiguration            `yaml:"auth" json:"-"`
 	Webhooks              WebhooksConfiguration        `yaml:"webhooks" json:"-"`
+	// TrustedProxies are the addresses (CIDRs, IPs, or private_ranges) whose X-Forwarded-*
+	// headers the sessions get as they are: those of anybody else are replaced by what
+	// Polo sees. Unset, the private ranges (loopback included) are trusted.
+	TrustedProxies []string `yaml:"trusted_proxies" json:"-"`
 }
 
 // WebhooksConfiguration receives the push and pull request events of git hosts at

@@ -348,6 +348,58 @@ forwards:
 	}
 }
 
+// preserve_host gives the session the Host the client asked for; every session learns where
+// the request came from (X-Forwarded-*): a proxy in front of Polo on this host is trusted
+func TestPreserveHostAndForwardedHeaders(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "preserve_host and the X-Forwarded-Host/-Proto headers are new in v2")
+	e := startEnv(t, envOptions{apps: func(remote string) []polotest.App {
+		return []polotest.App{
+			{Name: "app", Remote: remote, IsDefault: true, Extra: "preserve_host: true"},
+			{Name: "plain", Remote: remote},
+		}
+	}})
+	preserving := e.createSession("main", "app")["uuid"].(string)
+	plain := e.createSession("main", "plain")["uuid"].(string)
+	e.waitForStatus(preserving, "started")
+	e.waitForStatus(plain, "started")
+
+	// Caddy in front: its headers reach the session, X-Forwarded-For gets Polo's client appended
+	got := decodeEcho(t, e.polo.Get("/echo", "Cookie", "PoloSession="+preserving, "Host", "ibis.example.test",
+		"X-Forwarded-For", "198.51.100.4", "X-Forwarded-Proto", "https", "X-Forwarded-Host", "ibis.example.test"))
+	if got.Host != "ibis.example.test" {
+		t.Fatalf("preserve_host: Host = %q", got.Host)
+	}
+	if got.Headers["X-Forwarded-Proto"] != "https" || got.Headers["X-Forwarded-Host"] != "ibis.example.test" ||
+		got.Headers["X-Forwarded-For"] != "198.51.100.4, 127.0.0.1" {
+		t.Fatalf("headers of a trusted proxy: %v", got.Headers)
+	}
+
+	// Without preserve_host: the host of the target, as before; the forwarded headers say
+	// what the client asked for
+	got = decodeEcho(t, e.polo.Get("/echo", "Cookie", "PoloSession="+plain, "Host", "ibis.example.test"))
+	if !strings.HasPrefix(got.Host, "127.0.0.1:") {
+		t.Fatalf("default: Host = %q", got.Host)
+	}
+	if got.Headers["X-Forwarded-Proto"] != "http" || got.Headers["X-Forwarded-Host"] != "ibis.example.test" || got.Headers["X-Forwarded-For"] != "127.0.0.1" {
+		t.Fatalf("forwarded headers filled in: %v", got.Headers)
+	}
+}
+
+// The X-Forwarded-* headers of a client that is not a trusted proxy are replaced
+func TestUntrustedForwardedHeadersAreReplaced(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "global.trusted_proxies is new in v2")
+	e := startEnv(t, envOptions{globalExtra: []string{"trusted_proxies:", "  - 10.0.0.0/8"}})
+	uuid := e.createSession("main", "app")["uuid"].(string)
+	e.waitForStatus(uuid, "started")
+	got := decodeEcho(t, e.polo.Get("/echo", "Cookie", "PoloSession="+uuid, "Host", "polo.example.test",
+		"X-Forwarded-For", "10.9.9.9", "X-Forwarded-Proto", "https", "X-Forwarded-Host", "admin.example.test"))
+	if got.Headers["X-Forwarded-Proto"] != "http" || got.Headers["X-Forwarded-Host"] != "polo.example.test" || got.Headers["X-Forwarded-For"] != "127.0.0.1" {
+		t.Fatalf("headers of an untrusted client: %v", got.Headers)
+	}
+}
+
 func TestHelperSessionSurvivesQuotesAndUnicode(t *testing.T) {
 	t.Parallel()
 	fixedSince(t, "S5: backslashes in the session given to the helper were doubled")

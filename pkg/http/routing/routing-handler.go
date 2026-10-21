@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httputil"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -27,7 +28,9 @@ import (
 type Handler struct {
 	isDev bool
 	// domain of the session subdomains (empty when off)
-	domain             string
+	domain string
+	// trusted are the proxies whose X-Forwarded-* headers reach the sessions
+	trusted            []netip.Prefix
 	proxy              *proxy.Handler
 	sessionStorage     *storage.Session
 	applicationStorage *storage.Application
@@ -41,6 +44,7 @@ type Handler struct {
 func NewHandler(environment utils.Environment, global *models.GlobalConfiguration, proxy *proxy.Handler, sessionStorage *storage.Session, applicationStorage *storage.Application, query *services.QueryService, request *services.RequestService, static *services.StaticService, logger logging.Logger) *Handler {
 	return &Handler{
 		domain:             global.SessionsDomain(),
+		trusted:            trustedProxies(global.TrustedProxies, logger),
 		isDev:              environment.IsDev(),
 		proxy:              proxy,
 		sessionStorage:     sessionStorage,
@@ -151,6 +155,7 @@ func (h *Handler) RouteReverseProxyRequests() http.Handler {
 
 func (h *Handler) serveRev(forward ForwardRules, builder proxy.Builder) func(w http.ResponseWriter, r *http.Request) {
 	return func(w http.ResponseWriter, r *http.Request) {
+		setForwardedHeaders(r, h.trusted)
 		w, r = forward(w, r)
 		proxy := builder(getHostURL(r.URL))
 		h.proxy.Serve(proxy)(w, r)

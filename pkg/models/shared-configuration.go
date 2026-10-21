@@ -15,6 +15,14 @@ type SharedConfiguration struct {
 	Startup               Startup           `json:"startup"`
 	Target                string            `json:"target"`
 	Warmup                Warmups           `yaml:"warmup"`
+	// PreserveHost sends the session the Host the client asked for (ibis.example.com)
+	// instead of the host of its target (127.0.0.1:{{port}}); host, when set, still wins
+	PreserveHost *bool `yaml:"preserve_host" json:"preserveHost,omitempty"`
+}
+
+// KeepsHost tells whether the session gets the Host of the client (preserve_host)
+func (c SharedConfiguration) KeepsHost() bool {
+	return c.PreserveHost != nil && *c.PreserveHost
 }
 
 type Warmups struct {

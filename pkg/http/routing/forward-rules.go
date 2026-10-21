@@ -27,7 +27,9 @@ func BuildDefaultForwardRules(conf *models.ApplicationConfiguration, variables m
 	return (func(w http.ResponseWriter, r *http.Request) (http.ResponseWriter, *http.Request) {
 		r.URL.Host = url.Host
 		r.URL.Scheme = url.Scheme
-		r.Host = url.Host
+		if !conf.KeepsHost() {
+			r.Host = url.Host
+		}
 
 		if conf.Host != "" {
 			r.Header.Add("Host", conf.Host)
@@ -71,6 +73,7 @@ func BuildForwardRules(r *http.Request, pattern models.CompiledForwardPattern, c
 	}
 
 	return func(w http.ResponseWriter, r *http.Request) (http.ResponseWriter, *http.Request) {
+		host := r.Host
 
 		if to.IsAbs() {
 			r.URL = to
@@ -87,6 +90,8 @@ func BuildForwardRules(r *http.Request, pattern models.CompiledForwardPattern, c
 		if pattern.Forward.Host != "" {
 			r.Header.Add("Host", pattern.Forward.Host)
 			r.Host = pattern.Forward.Host
+		} else if conf.KeepsHost() {
+			r.Host = host
 		}
 
 		err := pattern.Forward.Headers.ApplyTo(r)

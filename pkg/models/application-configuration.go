@@ -214,6 +214,9 @@ func (a *ApplicationConfiguration) OverrideWith(override SharedConfiguration) {
 	if override.Target != "" {
 		a.Target = override.Target
 	}
+	if override.PreserveHost != nil {
+		a.PreserveHost = override.PreserveHost
+	}
 	if override.Helper.Position != "" {
 		a.Helper.Position = override.Helper.Position
 	}

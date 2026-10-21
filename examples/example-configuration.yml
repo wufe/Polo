@@ -34,6 +34,11 @@ global:
   #     provider_name: Google
   #     allowed: ["@example.com"]
   #     builders: [lead@example.com]
+  # Proxies in front of Polo whose X-Forwarded-For/-Host/-Proto reach the sessions as they are
+  # (CIDRs, addresses, or private_ranges: the default); anybody else's are replaced by what Polo sees
+  # trusted_proxies:
+  #   - private_ranges
+  #   - 203.0.113.0/24
   # Git hosts announce pushes (fetch right away) and closed pull requests (their sessions stop)
   # at /_polo_/webhooks/github (payloads signed with the secret) and /_polo_/webhooks/gitlab (secret token)
   # webhooks:
@@ -67,7 +72,8 @@ applications:
             - Origin=host2.example.com
           del:
             - X-Powered-By
-    host: "hello-world.dev"
+    host: "hello-world.dev" # The Host header the session gets (default: the host of the target)
+    # preserve_host: true   # The session gets the Host the client asked for instead (host still wins)
     port:
       except: [9876]
     headers:
