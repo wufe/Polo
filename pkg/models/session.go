@@ -746,6 +746,13 @@ func (session *Session) ApplyVariables(str string) string {
 }
 
 // ResetVariables thread-safely resets the session variables dictionary
+// ResetMetrics forgets the metrics of a previous attempt: a retried session measures its new one
+func (session *Session) ResetMetrics() {
+	session.Lock()
+	defer session.Unlock()
+	session.Metrics = []Metric{}
+}
+
 func (session *Session) ResetVariables() {
 	session.log.Trace("Resetting variables")
 	session.Lock()

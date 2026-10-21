@@ -151,6 +151,8 @@ func (w *SessionBuildWorker) acceptSessionBuild(input *queues.SessionBuildInput)
 	if recyclingPreviousSession {
 		session = w.sessionBuilder.Build(input.PreviousSession)
 		session.ResetVariables()
+		// Its metrics are those of the attempt that starts (the build page reads them)
+		session.ResetMetrics()
 		session.IncStartupRetriesCount()
 	} else {
 		sessionUUID := uuid.NewString()

@@ -85,8 +85,8 @@ export interface IBuildProgress {
 
 export function progressOf(logs: ISessionLog[], metrics: { object: string; duration: number }[], status: SessionStatus | undefined, createdAt: number): IBuildProgress {
     // A retried session (startup.retries) builds again in the same session, its log going on:
-    // only the current attempt counts, from its "Creating session" line. Its metrics are the
-    // attempt-th of each kind (they pile up, one per attempt that got that far)
+    // only the current attempt counts, from its last "Creating session" line (the log may hold
+    // fewer attempts than there were: it restarts with Polo). Polo starts the metrics over too
     let attempt = -1, from = 0;
     logs.forEach((log, i) => {
         if (log.message.startsWith('Creating session ')) {
@@ -95,7 +95,7 @@ export function progressOf(logs: ISessionLog[], metrics: { object: string; durat
         }
     });
     const current = logs.slice(from);
-    const startedAt = attempt > 0 ? lineOf(logs[from]).when : createdAt;
+    const startedAt = attempt >= 0 ? lineOf(logs[from]).when : createdAt;
     let failures = 0, firstCommand: number | null = null, readyAt: number | null = null, firstHealth: number | null = null;
     for (const log of current) {
         if (log.type === 'stdin' && firstCommand == null) firstCommand = lineOf(log).when;
@@ -108,7 +108,7 @@ export function progressOf(logs: ISessionLog[], metrics: { object: string; durat
     }
     // The metrics of the session object are in nanoseconds (those of .../metrics in milliseconds)
     const metric = (name: string) => {
-        const ns = metrics.filter(m => m.object === name)[Math.max(attempt, 0)]?.duration;
+        const ns = metrics.find(m => m.object === name)?.duration;
         return ns == null ? undefined : ns / 1e6;
     };
     const prepare = metric('Prepare folder'), commands = metric('Startup commands');

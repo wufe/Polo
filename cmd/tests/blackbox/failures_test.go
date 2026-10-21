@@ -5,6 +5,7 @@ package blackbox
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -112,4 +113,38 @@ func TestFailingHealthcheckKillsTheSession(t *testing.T) {
 	r := e.polo.Get("/_polo_/api/failed/" + uuid + "/logs")
 	encoded, _ := json.Marshal(result(t, r))
 	mustContain(t, "the failure logs", string(encoded), "[1/2] Session healthcheck failed", "Session healthcheck failed. Destroying session")
+}
+
+// A retried session (startup.retries) measures its new attempt only: its metrics used to pile up,
+// and the build page took those of the first attempt for the current one
+func TestARetriedSessionStartsItsMetricsOver(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "the metrics of a retried session piled up")
+	e := startEnv(t, envOptions{apps: func(remote string) []polotest.App {
+		return []polotest.App{{Name: "app", Remote: remote, IsDefault: true, TestappFlags: "-unhealthy",
+			Extra: "healthcheck:\n  retry_interval: 0.5\n  max_retries: 2\nstartup:\n  retries: 1"}}
+	}})
+	uuid := e.createSession("main", "app")["uuid"].(string)
+	var failed object
+	polotest.Eventually(t, 60*time.Second, "both attempts to fail", func() bool {
+		r := e.polo.Get("/_polo_/api/failed/" + uuid)
+		if r.StatusCode != 200 {
+			return false
+		}
+		failed = asObject(t, result(t, r))
+		return true
+	})
+	prepares := 0
+	for _, m := range asArray(t, failed["metrics"]) {
+		if asObject(t, m)["object"] == "Prepare folder" {
+			prepares++
+		}
+	}
+	if !e.logsOfFailedContain(uuid, "Retrying session startup") || prepares != 1 {
+		t.Fatalf("after a retry: %d \"Prepare folder\" metrics (want 1), metrics %v", prepares, failed["metrics"])
+	}
+}
+
+func (e *env) logsOfFailedContain(uuid string, text string) bool {
+	return strings.Contains(string(e.polo.Get("/_polo_/api/failed/"+uuid+"/logs").Body), text)
 }
