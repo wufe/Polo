@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/wufe/polo/pkg/background/queues"
+	"github.com/wufe/polo/pkg/execution"
 	"github.com/wufe/polo/pkg/logging"
 	"github.com/wufe/polo/pkg/models"
 	"github.com/wufe/polo/pkg/runtime"
@@ -98,13 +99,22 @@ func (w *SessionHealthcheckWorker) startHealthchecking(session *models.Session) 
 			if !healthy {
 				retryCount++
 
+				// Its server is gone (it crashed, or did not survive a restart of the machine):
+				// no attempt left can pass, waiting for all of them only delays the restart
+				if pid, gone := serverGone(session); gone {
+					session.LogError([]byte(fmt.Sprintf("The server of the session (pid %d) is not running: not waiting for the healthcheck", pid)))
+					retryCount = maxRetries
+				}
+
 				if session.GetStatus() == models.SessionStatusStarted {
 					session.LogWarn([]byte("Session health degraded"))
 					session.SetStatus(models.SessionStatusDegraded)
 				}
 				if retryCount >= maxRetries {
 
-					if session.GetStatus() == models.SessionStatusStarting {
+					// A session that ran, then stopped answering, failed as well: startup.retries
+					// starts it again (it used to stay stopped until a new commit)
+					if status := session.GetStatus(); status == models.SessionStatusStarting || status == models.SessionStatusDegraded {
 						session.SetKillReason(models.KillReasonHealthcheckFailed)
 					}
 
@@ -136,6 +146,21 @@ func (w *SessionHealthcheckWorker) startHealthchecking(session *models.Session) 
 
 		}
 	}()
+}
+
+// serverGone tells whether the session runs background processes (fire_and_forget: its server)
+// and none of them is alive any more; pid is one of them
+func serverGone(session *models.Session) (pid int, gone bool) {
+	processes := session.GetBackgroundProcesses()
+	if len(processes) == 0 {
+		return 0, false
+	}
+	for _, process := range processes {
+		if execution.ProcessTreeAlive(process.PID) {
+			return 0, false
+		}
+	}
+	return processes[0].PID, true
 }
 
 // minProbeInterval keeps a misconfigured (zero or tiny) interval from

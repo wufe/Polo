@@ -102,3 +102,79 @@ func TestFireAndForgetCommandsRunInTheBackground(t *testing.T) {
 		return syscall.Kill(pid, 0) != nil
 	})
 }
+
+// A session whose server is gone (it crashed, or died while Polo was stopped) starts again at
+// once: Polo used to wait for every healthcheck attempt to fail, then left it stopped until a
+// new commit
+func TestASessionWhoseServerIsGoneStartsAgain(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "a dead server waited for max_retries, then stayed down")
+	_, testapp := polotest.Binaries(t)
+	repo := polotest.NewRepository(t, map[string]string{"build.sh": polotest.BuildScript})
+	polo := polotest.Start(t, func(port int, home string) string {
+		return polotest.GlobalConfiguration(port, home) + fmt.Sprintf(`applications:
+  - name: app
+    remote: %s
+    is_default: true
+    target: http://127.0.0.1:{{port}}
+    healthcheck:
+      url: /health
+      retry_interval: 1
+      max_retries: 100
+    startup:
+      timeout: 60
+      retries: 2
+    commands:
+      start:
+        - command: ./build.sh
+        - command: %s -port {{port}} -label {{name}} -ppid %d
+          fire_and_forget: true
+`, repo.Path, testapp, os.Getpid())
+	})
+	e := &env{t: t, polo: polo, repo: repo, testapp: testapp}
+	e.waitForApp("app")
+	uuid := e.createSession("main", "app")["uuid"].(string)
+	e.waitForStatus(uuid, "started")
+
+	// The pid of the server, once it is not the one given
+	serverPID := func(not int) int {
+		pid := 0
+		polotest.Eventually(t, 30*time.Second, "a running server", func() bool {
+			s := e.sessionByCheckout("main")
+			if s == nil || s["status"] != "started" {
+				return false
+			}
+			pid = 0
+			for _, message := range e.sessionLogs(s["uuid"].(string)) {
+				if match := backgroundPID.FindStringSubmatch(message); match != nil {
+					pid, _ = strconv.Atoi(match[1])
+				}
+			}
+			return pid != 0 && pid != not && syscall.Kill(pid, 0) == nil
+		})
+		return pid
+	}
+
+	// It crashes: started again in seconds (100 attempts would take 100)
+	pid := serverPID(0)
+	syscall.Kill(-pid, syscall.SIGKILL)
+	started := time.Now()
+	pid = serverPID(pid)
+	if elapsed := time.Since(started); elapsed > 20*time.Second {
+		t.Fatalf("started again after %s", elapsed)
+	}
+
+	// It dies while Polo is stopped: the next Polo starts it again in seconds
+	polo.Stop()
+	syscall.Kill(-pid, syscall.SIGKILL)
+	polo.Restart()
+	e.waitForApp("app")
+	started = time.Now()
+	serverPID(pid)
+	if elapsed := time.Since(started); elapsed > 20*time.Second {
+		t.Fatalf("started again after a restart in %s", elapsed)
+	}
+	if alive := e.aliveSessions(); len(alive) != 1 {
+		t.Fatalf("alive sessions = %v", alive)
+	}
+}
