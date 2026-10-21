@@ -60,7 +60,7 @@ func (s *Handler) ServeDevServer(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "Invalid dev server URL", http.StatusInternalServerError)
 		return
 	}
-	proxy := DefaultReverseProxy(u)
+	proxy := HandleErrors(DefaultReverseProxy(u), s.log, "vite")
 	if strings.HasSuffix(r.URL.Path, "/manager.html") {
 		// The configuration goes into the page: a cached copy would not have it
 		r.Header.Del("If-None-Match")

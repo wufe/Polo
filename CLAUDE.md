@@ -145,7 +145,7 @@ Known compromises and deferred work live in `docs/tech-debt/`: `README.md` is th
 1. **Thread Safety**: Use `utils.RWLocker` (either `sync.RWMutex` or deadlock-detecting version based on environment)
 2. **Events**: Application and session changes emit events on EventBus for reactive updates
 3. **Queues**: All long-running work (builds, health checks, cleanup) goes through queues + workers, not direct execution
-4. **Diagnostics**: Set `POLO_DIAGNOSTICS=true` env var to enable detailed logging for debugging
+4. **Logging and diagnostics**: Polo's own log (`pkg/logging`) is a line per record, for people: `13:47:13 INFO  [ibis 3f6cd9c1] Session available` (the first line of each day has the date; ANSI colours removed, line breaks written `\n`); `POLO_LOG_FORMAT=json` writes JSON lines. Info goes to stdout, warnings and errors to stderr. Levels: info by default, debug with `global.debug: true` or `GO_ENV=development`, trace with `POLO_DIAGNOSTICS=true` (or `GO_DEBUG=race`). The `session.Log*` methods write `[<app> <short uuid>] message` at their level; the output of the commands (`LogStdout`/`LogStderr`) is at debug only, since it is in the session logs already (kept exactly as printed, for the UI and the REST API). Reverse proxies get `proxy.HandleErrors` (errors through the logger, a request the client cancelled at debug, same answers as httputil's default), and the standard `log` package goes through Polo's logger (`logging.RedirectStandardLog`, in `NewApp`): don't use `log.Printf` in Polo's code.
 5. **Git Operations**: Abstracted through `GitClient` and `RepositoryFetcher` interfaces for testability
 
 ## Code Generation and Build Steps

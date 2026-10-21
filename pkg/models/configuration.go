@@ -19,9 +19,10 @@ type RootConfiguration struct {
 }
 
 type GlobalConfiguration struct {
-	Host                  string
-	Port                  int
-	PublicURL             string                       `yaml:"public_url,omitempty"`
+	Host      string
+	Port      int
+	PublicURL string `yaml:"public_url,omitempty"`
+	// Debug serves pprof on 127.0.0.1:7779, and logs the debug lines too (the output of the commands)
 	Debug                 bool                         `yaml:"debug,omitempty"`
 	TLSCertFile           string                       `yaml:"tls_cert,omitempty"`
 	TLSKeyFile            string                       `yaml:"tls_key,omitempty"`

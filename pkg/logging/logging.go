@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"os"
 	"strings"
@@ -42,18 +43,20 @@ type Logger interface {
 const LevelTrace = slog.Level(-8)
 
 // NewLogger returns Polo's logger: trace, debug and info lines go to stdout,
-// warnings and errors to stderr. The level depends on the environment
-// (trace with POLO_DIAGNOSTICS=true, debug in development, info otherwise);
-// POLO_LOG_FORMAT=json writes JSON lines instead of text.
+// warnings and errors to stderr, a line per record (see consoleHandler).
+// The level depends on the environment: trace with POLO_DIAGNOSTICS=true (or GO_DEBUG=race),
+// debug in development (GO_ENV=development), info otherwise; global.debug lowers it to
+// debug once the configuration is read (EnableDebug). The output of the commands of the
+// sessions is logged at debug level. POLO_LOG_FORMAT=json writes JSON lines instead.
 func NewLogger(environment utils.Environment) Logger {
-	level := slog.LevelInfo
+	level := &slog.LevelVar{}
 	if environment.IsDiagnostics() || environment.IsDebugRace() {
-		level = LevelTrace
+		level.Set(LevelTrace)
 	} else if environment.IsDev() {
-		level = slog.LevelDebug
+		level.Set(slog.LevelDebug)
 	}
 	json := strings.EqualFold(os.Getenv("POLO_LOG_FORMAT"), "json")
-	return &logger{log: slog.New(&splitHandler{
+	return &logger{level: level, log: slog.New(&splitHandler{
 		low:  newHandler(os.Stdout, level, json),
 		high: newHandler(os.Stderr, level, json),
 	})}
@@ -61,7 +64,9 @@ func NewLogger(environment utils.Environment) Logger {
 
 // New returns a logger writing text to w from level on (tests use it)
 func New(w io.Writer, level slog.Level) Logger {
-	return &logger{log: slog.New(newHandler(w, level, false))}
+	levelVar := &slog.LevelVar{}
+	levelVar.Set(level)
+	return &logger{level: levelVar, log: slog.New(newHandler(w, levelVar, false))}
 }
 
 // Discard returns a logger writing nothing
@@ -69,20 +74,72 @@ func Discard() Logger {
 	return New(io.Discard, slog.LevelError+100)
 }
 
-func newHandler(w io.Writer, level slog.Level, json bool) slog.Handler {
-	options := &slog.HandlerOptions{
+// EnableDebug lowers the level of a logger of this package to debug (global.debug: true),
+// unless it is lower already
+func EnableDebug(l Logger) {
+	if impl, ok := l.(*logger); ok && impl.level.Level() > slog.LevelDebug {
+		impl.level.Set(slog.LevelDebug)
+	}
+}
+
+// RedirectStandardLog makes l the logger of what is not Polo's: the lines of the log package
+// of the standard library (net/http's servers, for one) go through l as warnings, and l
+// becomes the default slog logger. Without it, those lines would have a format of their own.
+func RedirectStandardLog(l Logger) {
+	impl, ok := l.(*logger)
+	if !ok {
+		return
+	}
+	slog.SetDefault(impl.log)
+	slog.SetLogLoggerLevel(slog.LevelWarn)
+}
+
+// NewStandardLogger returns a logger of the standard library (the ErrorLog of net/http types)
+// writing each of its lines through l at level, after prefix
+func NewStandardLogger(l Logger, level slog.Level, prefix string) *log.Logger {
+	return log.New(&lineLogger{log: l, level: level, prefix: prefix}, "", 0)
+}
+
+// lineLogger logs each write, a line of a *log.Logger
+type lineLogger struct {
+	log    Logger
+	level  slog.Level
+	prefix string
+}
+
+func (w *lineLogger) Write(p []byte) (int, error) {
+	message := w.prefix + strings.TrimRight(string(p), "\n")
+	switch {
+	case w.level >= slog.LevelError:
+		w.log.Error(message)
+	case w.level >= slog.LevelWarn:
+		w.log.Warn(message)
+	case w.level >= slog.LevelInfo:
+		w.log.Info(message)
+	case w.level >= slog.LevelDebug:
+		w.log.Debug(message)
+	default:
+		w.log.Trace(message)
+	}
+	return len(p), nil
+}
+
+func newHandler(w io.Writer, level slog.Leveler, json bool) slog.Handler {
+	if !json {
+		return newConsoleHandler(w, level)
+	}
+	return slog.NewJSONHandler(w, &slog.HandlerOptions{
 		Level: level,
 		ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
 			if a.Key == slog.LevelKey && a.Value.Any() == LevelTrace {
 				a.Value = slog.StringValue("TRACE")
+			} else if a.Value.Kind() == slog.KindString {
+				// The colours of the output of the commands
+				a.Value = slog.StringValue(StripANSI(a.Value.String()))
 			}
 			return a
 		},
-	}
-	if json {
-		return slog.NewJSONHandler(w, options)
-	}
-	return slog.NewTextHandler(w, options)
+	})
 }
 
 // splitHandler sends records below warning to low, the others to high
@@ -116,11 +173,20 @@ func (h *splitHandler) WithGroup(name string) slog.Handler {
 
 // logger implements Logger, the logrus-style interface used throughout Polo, on slog
 type logger struct {
-	log *slog.Logger
+	log   *slog.Logger
+	level *slog.LevelVar
 }
 
 func (l *logger) emit(level slog.Level, message string) {
 	l.log.Log(context.Background(), level, message)
+}
+
+// emitf formats the message only when its level is enabled: the output of the
+// commands of the sessions goes through Debugf, a line at a time
+func (l *logger) emitf(level slog.Level, format string, args ...interface{}) {
+	if l.log.Enabled(context.Background(), level) {
+		l.emit(level, fmt.Sprintf(format, args...))
+	}
 }
 
 func sprintln(args ...interface{}) string {
@@ -144,22 +210,22 @@ func (l *logger) Fatal(args ...interface{}) {
 }
 
 func (l *logger) Tracef(format string, args ...interface{}) {
-	l.emit(LevelTrace, fmt.Sprintf(format, args...))
+	l.emitf(LevelTrace, format, args...)
 }
 func (l *logger) Debugf(format string, args ...interface{}) {
-	l.emit(slog.LevelDebug, fmt.Sprintf(format, args...))
+	l.emitf(slog.LevelDebug, format, args...)
 }
 func (l *logger) Printf(format string, args ...interface{}) {
-	l.emit(slog.LevelInfo, fmt.Sprintf(format, args...))
+	l.emitf(slog.LevelInfo, format, args...)
 }
 func (l *logger) Infof(format string, args ...interface{}) {
-	l.emit(slog.LevelInfo, fmt.Sprintf(format, args...))
+	l.emitf(slog.LevelInfo, format, args...)
 }
 func (l *logger) Warnf(format string, args ...interface{}) {
-	l.emit(slog.LevelWarn, fmt.Sprintf(format, args...))
+	l.emitf(slog.LevelWarn, format, args...)
 }
 func (l *logger) Errorf(format string, args ...interface{}) {
-	l.emit(slog.LevelError, fmt.Sprintf(format, args...))
+	l.emitf(slog.LevelError, format, args...)
 }
 func (l *logger) Panicf(format string, args ...interface{}) {
 	message := fmt.Sprintf(format, args...)
@@ -167,7 +233,7 @@ func (l *logger) Panicf(format string, args ...interface{}) {
 	panic(message)
 }
 func (l *logger) Fatalf(format string, args ...interface{}) {
-	l.emit(slog.LevelError, fmt.Sprintf(format, args...))
+	l.emitf(slog.LevelError, format, args...)
 	os.Exit(1)
 }
 

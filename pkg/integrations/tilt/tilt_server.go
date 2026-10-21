@@ -10,6 +10,7 @@ import (
 	"github.com/julienschmidt/httprouter"
 
 	response_builder "github.com/wufe/polo/internal/rest/response-builder"
+	polo_proxy "github.com/wufe/polo/pkg/http/proxy"
 	output_models "github.com/wufe/polo/pkg/integrations/tilt/models/output"
 	"github.com/wufe/polo/pkg/logging"
 )
@@ -94,7 +95,7 @@ func GetDefaultCatchAllHandler(query GetTiltSessionsIntegrationsStatus, logger l
 
 			u, _ := url.Parse(foundDashboard.URL)
 
-			proxy := httputil.NewSingleHostReverseProxy(u)
+			proxy := polo_proxy.HandleErrors(httputil.NewSingleHostReverseProxy(u), logger, "tilt "+sessionUUID)
 			// TODO: Detect 502 and serve a service message page instead
 			proxy.ServeHTTP(w, r)
 		})

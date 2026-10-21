@@ -65,6 +65,8 @@ func NewApp(options AppOptions) *App {
 	logger := options.Logger
 	if logger == nil {
 		logger = logging.NewLogger(environment)
+		// What the standard library logs (net/http's servers) gets Polo's format too
+		logging.RedirectStandardLog(logger)
 	}
 	mutexBuilder := utils.MutexBuilder(func() utils.RWLocker {
 		return utils.GetMutex(environment)
@@ -98,6 +100,10 @@ func NewApp(options AppOptions) *App {
 		loadConfiguration = storage.LoadConfigurations
 	}
 	configuration, applications := loadConfiguration(environment, applicationBuilder, logger)
+	if configuration.Global.Debug {
+		// global.debug: the debug lines too (the output of the commands of the sessions)
+		logging.EnableDebug(logger)
+	}
 	sessionBuilder := models.NewSessionBuilder(mutexBuilder, logger, configuration).WithClock(clock).WithEvents(hub)
 
 	// Storage

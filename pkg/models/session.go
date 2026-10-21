@@ -419,12 +419,23 @@ func (session *Session) getMatchingConfiguration() ApplicationConfiguration {
 	return baseConfig
 }
 
+// LogTag names the session in Polo's log: its application and the first part
+// of its UUID ("ibis 3f6cd9c1"). Both are set once, when the session is built.
+func (session *Session) LogTag() string {
+	return session.ApplicationName + " " + session.shortUUID
+}
+
+// The Log* methods store a line in the session logs (the build page shows them, the REST API
+// serves them as they are) and write it in Polo's log too, as "[<LogTag>] message", at its
+// level. The output of the commands goes to Polo's log at debug level only: it is in the
+// session logs already, and it would flood Polo's log.
+
 // LogCritical logs a message to stdout and stores it in the session logs slice
 func (session *Session) LogCritical(message []byte) {
 	session.Lock()
 	defer session.Unlock()
 
-	session.log.Errorf("\t[%s]: %s", session.shortUUID, string(message))
+	session.log.Errorf("[%s] %s", session.LogTag(), message)
 
 	if session.advancedTerminalOutput {
 		session.logFormattedOutput(criticalColor.Sprint(string(message)))
@@ -438,7 +449,7 @@ func (session *Session) LogError(message []byte) {
 	session.Lock()
 	defer session.Unlock()
 
-	session.log.Errorf("\t[%s]: %s", session.shortUUID, string(message))
+	session.log.Errorf("[%s] %s", session.LogTag(), message)
 
 	if session.advancedTerminalOutput {
 		session.logFormattedOutput(errorColor.Sprint(string(message)))
@@ -452,7 +463,7 @@ func (session *Session) LogWarn(message []byte) {
 	session.Lock()
 	defer session.Unlock()
 
-	session.log.Warnf("\t[%s]: %s", session.shortUUID, string(message))
+	session.log.Warnf("[%s] %s", session.LogTag(), message)
 
 	if session.advancedTerminalOutput {
 		session.logFormattedOutput(warnColor.Sprint(string(message)))
@@ -466,7 +477,7 @@ func (session *Session) LogInfo(message []byte) {
 	session.Lock()
 	defer session.Unlock()
 
-	session.log.Infof("\t[%s]: %s", session.shortUUID, string(message))
+	session.log.Infof("[%s] %s", session.LogTag(), message)
 
 	if session.advancedTerminalOutput {
 		session.logFormattedOutput(infoColor.Sprint(string(message)))
@@ -480,7 +491,7 @@ func (session *Session) LogDebug(message []byte) {
 	session.Lock()
 	defer session.Unlock()
 
-	session.log.Debugf("\t[%s]: %s", session.shortUUID, string(message))
+	session.log.Debugf("[%s] %s", session.LogTag(), message)
 
 	if session.advancedTerminalOutput {
 		session.logFormattedOutput(debugColor.Sprint(string(message)))
@@ -494,7 +505,7 @@ func (session *Session) LogTrace(message []byte) {
 	session.Lock()
 	defer session.Unlock()
 
-	session.log.Tracef("\t[%s]: %s", session.shortUUID, string(message))
+	session.log.Tracef("[%s] %s", session.LogTag(), message)
 
 	if session.advancedTerminalOutput {
 		session.logFormattedOutput(traceColor.Sprint(string(message)))
@@ -503,11 +514,11 @@ func (session *Session) LogTrace(message []byte) {
 	}
 }
 
-// LogStdin logs a message to stdout and stores it in the session logs slice
+// LogStdin logs a command being started ("[ibis 3f6cd9c1] $ make build") and stores it in the session logs slice
 func (session *Session) LogStdin(message []byte) {
 	session.Lock()
 	defer session.Unlock()
-	session.log.Infof("\t\t[%s (stdin)>]: %s", session.shortUUID, string(message))
+	session.log.Infof("[%s] $ %s", session.LogTag(), message)
 
 	if session.advancedTerminalOutput {
 		session.logFormattedOutput(stdinColor.Sprint(string(message)))
@@ -530,11 +541,12 @@ func (session *Session) logFormattedOutput(message string) error {
 	return err
 }
 
-// LogStdout logs a message to stdout and stores it in the session logs slice
+// LogStdout stores a line printed by a command in the session logs slice,
+// and logs it at debug level ("[ibis 3f6cd9c1 stdout] line")
 func (session *Session) LogStdout(message []byte) {
 	session.Lock()
 	defer session.Unlock()
-	session.log.Infof("\t\t[%s (stdout)>]: %s", session.shortUUID, string(message))
+	session.log.Debugf("[%s stdout] %s", session.LogTag(), message)
 
 	if session.advancedTerminalOutput {
 		session.tty.Write(append(message, '\r', '\n'))
@@ -543,11 +555,12 @@ func (session *Session) LogStdout(message []byte) {
 	}
 }
 
-// LogStderr logs a message to stdout and stores it in the session logs slice
+// LogStderr stores a line a command printed on its stderr in the session logs slice,
+// and logs it at debug level ("[ibis 3f6cd9c1 stderr] line")
 func (session *Session) LogStderr(message []byte) {
 	session.Lock()
 	defer session.Unlock()
-	session.log.Infof("\t\t[%s (stderr)>]: %s", session.shortUUID, string(message))
+	session.log.Debugf("[%s stderr] %s", session.LogTag(), message)
 
 	if session.advancedTerminalOutput {
 		session.tty.Write(append(message, '\r', '\n'))
@@ -619,10 +632,10 @@ func (session *Session) MarkAsBeingRequested() {
 // SetStatus allows to set the session status thread-safely
 func (session *Session) SetStatus(status SessionStatus) {
 	session.Lock()
-	session.log.Tracef("[%s]: Updated status from %s to %s", session.shortUUID, session.Status, status)
+	session.log.Tracef("[%s] Updated status from %s to %s", session.LogTag(), session.Status, status)
 	defer session.Unlock()
 	if !IsSessionTransitionAllowed(session.Status, status) {
-		session.log.Debugf("[%s]: Unexpected status transition from %s to %s", session.shortUUID, session.Status, status)
+		session.log.Debugf("[%s] Unexpected status transition from %s to %s", session.LogTag(), session.Status, status)
 	}
 	previousStatus := session.Status
 	session.Status = status

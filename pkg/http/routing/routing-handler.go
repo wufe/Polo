@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
 	"net/http"
 	"net/http/httputil"
 	"net/netip"
@@ -299,8 +298,8 @@ var bodyTagPattern = regexp.MustCompile(`<body([^>]*?)>`)
 
 func (h *Handler) buildSessionEnhancerProxy(session *models.Session) proxy.Builder {
 	return func(url *url.URL) *httputil.ReverseProxy {
-		proxy := httputil.NewSingleHostReverseProxy(url)
-		proxy.ModifyResponse = func(r *http.Response) error {
+		reverseProxy := proxy.HandleErrors(httputil.NewSingleHostReverseProxy(url), h.logger, session.LogTag())
+		reverseProxy.ModifyResponse = func(r *http.Response) error {
 			if !strings.Contains(r.Header.Get("Content-Type"), "text/html") {
 				return nil
 			}
@@ -312,7 +311,7 @@ func (h *Handler) buildSessionEnhancerProxy(session *models.Session) proxy.Build
 			raw, err := io.ReadAll(r.Body)
 			r.Body.Close()
 			if err != nil {
-				log.Printf("Error reading body: %v", err)
+				h.logger.Warnf("[%s] Error reading the body of %s: %v", session.LogTag(), r.Request.URL.Path, err)
 			}
 
 			// A body that says it is gzip but cannot be decoded is passed on as it is
@@ -321,7 +320,7 @@ func (h *Handler) buildSessionEnhancerProxy(session *models.Session) proxy.Build
 			gzipped := false
 			if r.Header.Get("Content-Encoding") == "gzip" {
 				if decoded, err := gunzip(raw); err != nil {
-					log.Printf("Error deflating body: %v", err)
+					h.logger.Warnf("[%s] Error deflating the body of %s: %v", session.LogTag(), r.Request.URL.Path, err)
 					setBody(r, raw)
 					return nil
 				} else {
@@ -337,7 +336,7 @@ func (h *Handler) buildSessionEnhancerProxy(session *models.Session) proxy.Build
 			if gzipped {
 				if zipped, _, err := tryZipBody(page); err != nil {
 					r.Header.Del("Content-Encoding")
-					log.Printf("Cannot deflate body back: %v", err)
+					h.logger.Warnf("[%s] Cannot deflate the body of %s back: %v", session.LogTag(), r.Request.URL.Path, err)
 				} else {
 					zippedBytes, _ := io.ReadAll(zipped)
 					setBody(r, zippedBytes)
@@ -347,7 +346,7 @@ func (h *Handler) buildSessionEnhancerProxy(session *models.Session) proxy.Build
 			setBody(r, []byte(page))
 			return nil
 		}
-		return proxy
+		return reverseProxy
 	}
 }
 
