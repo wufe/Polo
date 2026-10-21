@@ -36,6 +36,7 @@ func mapApplicationConfiguration(model ApplicationConfiguration) output.Applicat
 		Fetch:                 mapFetch(model.Fetch),
 		Helper:                mapHelper(model.Helper),
 		IsDefault:             model.IsDefault,
+		DefaultHosts:          model.DefaultHosts,
 		Forwards:              mapForwards(model.Forwards),
 		Headers:               mapHeaders(model.Headers),
 		Healthcheck:           mapHealthcheck(model.Healthcheck),

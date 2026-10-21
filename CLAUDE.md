@@ -123,7 +123,8 @@ TanStack Query (`client/common/state/queries.ts`), refreshed by the event stream
 The manager home (`client/manager/src/components/home/`, design system v2, dark only) is a board of the branches
 over the last seven days: it reads `GET /_polo_/api/application/:name/graph` (recent commits of each ref, fork and
 merge points, built by `pkg/versioning/graph.go`), looks commits up with `.../commit/:id` and fetches on demand with
-`POST .../fetch`. Its sidebar is not ready: it shows only with `/_polo_/?sidebar`.
+`POST .../fetch`. It opens on the application whose `defaultHosts` lists the page's host (as the proxy does), else
+the one chosen last in that browser, else the `is_default` one. Its sidebar is not ready: it shows only with `/_polo_/?sidebar`.
 
 The build page (`client/manager/src/components/build/`) follows a session at `/_polo_/session/<uuid>/<path>`
 until it opens `<path>` (after a 5 s countdown when the build was watched); `/_polo_/session/<uuid>/logs/<path>`

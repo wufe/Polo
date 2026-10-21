@@ -89,6 +89,8 @@ export interface IApplicationConfiguration {
     target               : string;
     host                 : string;
     isDefault            : boolean;
+    /** The hosts it is the default one on (default_hosts), absent when none */
+    defaultHosts?        : string[];
     maxConcurrentSessions: number;
 }
 

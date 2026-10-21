@@ -261,6 +261,15 @@ func TestDefaultHostsPickTheMainApplication(t *testing.T) {
 	if r.StatusCode != 307 || r.Header.Get("Location") != "/_polo_/" {
 		t.Fatalf("idle host: %d, Location %q", r.StatusCode, r.Header.Get("Location"))
 	}
+	// The manager opens on the host's application: the status says which hosts each one has
+	hosts := map[string]interface{}{}
+	for _, a := range asArray(t, e.status()["applications"]) {
+		conf := asObject(t, asObject(t, a)["configuration"])
+		hosts[conf["name"].(string)] = conf["defaultHosts"]
+	}
+	if dev, _ := hosts["dev"].([]interface{}); len(dev) != 1 || dev[0] != "dev.example.test" || hosts["app"] != nil {
+		t.Fatalf("defaultHosts in the status: %v", hosts)
+	}
 }
 
 // helperSession decodes the session embedded by the helper into a page

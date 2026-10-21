@@ -22,6 +22,8 @@ type ApplicationConfiguration struct {
 	UseFolderCopy         bool              `json:"useFolderCopy"`
 	CleanOnExit           bool              `json:"cleanOnExit"`
 	Warmup                Warmups           `json:"warmups"`
+	// DefaultHosts are the hosts the application is the default one on (absent when none)
+	DefaultHosts []string `json:"defaultHosts,omitempty"`
 }
 
 type Fetch struct {

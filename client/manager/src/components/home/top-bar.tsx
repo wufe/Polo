@@ -9,6 +9,8 @@ type TProps = {
     me                   : IMe | null;
     applications         : IApplication[];
     application          : IApplication | undefined;
+    /** The default one on this host: the one of default_hosts, else is_default */
+    defaultApplication   : IApplication | undefined;
     sessionsByApplication: Record<string, ISession[]>;
     failures             : ISession[];
     unacknowledged       : ISession[];
@@ -62,7 +64,7 @@ export const TopBar = (p: TProps) => {
         {app && <div className="ph-dd">
             <button className="ph-app-btn" onClick={() => setOpen(open === 'apps' ? null : 'apps')} aria-haspopup="listbox" aria-expanded={open === 'apps'}>
                 {app.configuration.name}
-                {app.configuration.isDefault && <span className="ph-tagchip">default</span>}
+                {app === p.defaultApplication && <span className="ph-tagchip">default</span>}
                 <IconSelector size={16} color="#8b828b" />
             </button>
             {open === 'apps' && <div className="ph-pop" role="listbox">

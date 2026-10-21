@@ -49,8 +49,14 @@ export const HomePage = () => {
     const sidebar = useMemo(() => new URLSearchParams(location.search).has('sidebar'), []);
 
     const applications = status?.applications ?? [];
-    const [selectedName, setSelectedName] = useState<string | null>(() => readStorage(selectedApplicationKey));
-    const application = applications.find(a => a.configuration.name === selectedName) ?? applications[0];
+    // The application chosen in this page, else the one of this host (default_hosts: dev.example.com is
+    // its application, as for the proxy), else the one chosen last on this host, else the default one
+    const [chosenName, setChosenName] = useState<string | null>(null);
+    const [storedName] = useState<string | null>(() => readStorage(selectedApplicationKey));
+    const byName = (n: string | null) => applications.find(a => a.configuration.name === n);
+    const hostApplication = applications.find(a => a.configuration.defaultHosts?.includes(location.hostname));
+    const defaultApplication = hostApplication ?? applications.find(a => a.configuration.isDefault);
+    const application = byName(chosenName) ?? hostApplication ?? byName(storedName) ?? defaultApplication ?? applications[0];
     const name = application?.configuration.name;
     const { data: graph, error: graphError } = useGraph(name);
 
@@ -99,7 +105,7 @@ export const HomePage = () => {
     }, [fetching]);
 
     const selectApplication = (appName: string) => {
-        setSelectedName(appName);
+        setChosenName(appName);
         writeStorage(selectedApplicationKey, appName);
         setSheet(null);
         setPrefix(null);
@@ -198,6 +204,7 @@ export const HomePage = () => {
                 me={me ?? null}
                 applications={applications}
                 application={application}
+                defaultApplication={defaultApplication}
                 sessionsByApplication={status.sessionsByApplicationName}
                 failures={allFailures}
                 unacknowledged={unacknowledged}
