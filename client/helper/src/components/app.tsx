@@ -6,10 +6,11 @@ import { HelperSession } from './session/helper-session';
 import { HelperStatusContext } from './contexts';
 import { HelperOverlay } from './overlay/helper-overlay';
 import { HelperStatusProvider } from './status/helper-status-provider';
+import { loadPlacement, placeHost, TPlacement } from './placement';
 
 type TProps = {
     session: IAPISession;
-    right: boolean;
+    placement: TPlacement;
 }
 export const App = (props: TProps) => {
 
@@ -29,21 +30,20 @@ export const App = (props: TProps) => {
         <HelperStatusContext.Consumer>
             {({ helperStatus }) => <HelperOverlay helperStatus={helperStatus} />}
         </HelperStatusContext.Consumer>
-        <HelperSession session={props.session} right={props.right} />
+        <HelperSession session={props.session} placement={props.placement} />
     </HelperStatusProvider>
 };
 
 // The helper lives in a shadow root: the page's CSS cannot break it, and its own CSS
 // cannot leak into the page (F5)
 const mount = (host: HTMLElement) => {
-    const right = host.getAttribute('data-pos-x') === 'right';
-    const top = host.getAttribute('data-pos-y') === 'top';
-    Object.assign(host.style, {
-        position: 'fixed',
-        zIndex: '2147483000',
-        [right ? 'right' : 'left']: '16px',
-        [top ? 'top' : 'bottom']: '16px',
+    // Where it was dropped last on this site, or the configured corner (helper.position)
+    const placement = loadPlacement({
+        x: host.getAttribute('data-pos-x') === 'right' ? 'right' : 'left',
+        y: host.getAttribute('data-pos-y') === 'top' ? 'top' : 'bottom',
     });
+    Object.assign(host.style, { position: 'fixed', zIndex: '2147483000' });
+    placeHost(host, placement);
     const shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
     shadow.replaceChildren();
     const style = document.createElement('style');
@@ -51,7 +51,7 @@ const mount = (host: HTMLElement) => {
     const container = document.createElement('div');
     shadow.append(style, container);
     const root = createRoot(container);
-    root.render(<App session={window.currentSession} right={right} />);
+    root.render(<App session={window.currentSession} placement={placement} />);
     return root;
 };
 
