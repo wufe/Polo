@@ -167,10 +167,23 @@ func TestVisitorsWatchAPublicSessionStart(t *testing.T) {
 		return []polotest.App{{Name: "app", Remote: remote, IsDefault: true, ExtraCommands: []string{"sleep 3"},
 			Extra: "branches:\n  - test: ^main$\n    main: true"}}
 	}})
+	// Nothing runs yet: visitors wait for the application, they never get the sign-in page;
+	// signed in, the manager as before
+	r := e.polo.Get("/", "Accept", "text/html")
+	if r.StatusCode != http.StatusServiceUnavailable || r.Header.Get("Retry-After") == "" || !strings.Contains(string(r.Body), `http-equiv="refresh"`) {
+		t.Fatalf("visitor before any session: %d %s", r.StatusCode, r.Body)
+	}
+	if r := e.polo.Get("/api/users"); r.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("visitor API call before any session: %d", r.StatusCode)
+	}
+	if r := e.polo.Get("/", "Accept", "text/html", "Cookie", signIn(t, e, builderToken)); r.StatusCode != http.StatusTemporaryRedirect || r.Header.Get("Location") != "/_polo_/" {
+		t.Fatalf("builder before any session: %d %s", r.StatusCode, r.Header.Get("Location"))
+	}
+
 	uuid := e.createSession("main", "app")["uuid"].(string)
 
 	// The application is starting: visitors are sent to its build page, and may read it
-	r := e.polo.Get("/", "Accept", "text/html")
+	r = e.polo.Get("/", "Accept", "text/html")
 	if r.StatusCode != http.StatusTemporaryRedirect || r.Header.Get("Location") != "/_polo_/session/"+uuid+"/" {
 		t.Fatalf("visitor while starting: %d %s", r.StatusCode, r.Header.Get("Location"))
 	}

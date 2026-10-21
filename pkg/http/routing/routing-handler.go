@@ -110,7 +110,7 @@ func (h *Handler) RouteReverseProxyRequests() http.Handler {
 
 			if session == nil {
 				UntrackSession(w)
-				temporaryRedirect(w, h.nowhere(r))
+				h.serveNowhere(w, r)
 			} else {
 				builder = h.buildSessionEnhancerProxy(session)
 
@@ -204,16 +204,45 @@ func (h *Handler) getMainSession(req *http.Request) *models.Session {
 	return nil
 }
 
-// nowhere is where a request goes when no session serves it: the manager. Visitors who did
-// not sign in (global.auth) cannot open it: when the main session failed to start, they get
-// its failure page instead, which they may read (see auth/visitors.go and TD-001).
-func (h *Handler) nowhere(r *http.Request) string {
+// serveNowhere answers a request no session serves: it goes to the manager. Visitors who did
+// not sign in (global.auth) cannot open it: they get the failure page of the main session when
+// it failed to start (they may read it, see auth/visitors.go), otherwise a page that waits for
+// the application, never the sign-in (TD-001)
+func (h *Handler) serveNowhere(w http.ResponseWriter, r *http.Request) {
 	if auth.FromRequest(r) == nil {
 		if failed := h.failedMainSession(); failed != nil {
-			return "/_polo_/session/failing/" + failed.UUID
+			temporaryRedirect(w, "/_polo_/session/failing/"+failed.UUID)
+			return
 		}
+		serveWaiting(w, r)
+		return
 	}
-	return "/_polo_/"
+	temporaryRedirect(w, "/_polo_/")
+}
+
+// waitingRetry is how often the waiting page reloads itself, in seconds
+const waitingRetry = 5
+
+// waitingPage says nothing of Polo: a visitor is waiting for the application
+const waitingPage = `<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="refresh" content="%d"><title>Starting</title>
+<style>:root{color-scheme:light dark}body{margin:0;min-height:100vh;display:grid;place-items:center;
+font:16px/1.5 system-ui,sans-serif;background:Canvas;color:CanvasText}main{text-align:center;padding:24px}
+p{opacity:.7;margin:.25em 0 0}</style></head>
+<body><main><h1>Starting…</h1><p>This site is not running yet. This page reloads by itself.</p></main></body></html>`
+
+// serveWaiting answers 503, with a page that reloads itself for browsers
+func serveWaiting(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Retry-After", fmt.Sprint(waitingRetry))
+	w.Header().Set("Cache-Control", "no-store")
+	if !strings.Contains(r.Header.Get("Accept"), "text/html") {
+		http.Error(w, "Starting: not running yet", http.StatusServiceUnavailable)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.WriteHeader(http.StatusServiceUnavailable)
+	fmt.Fprintf(w, waitingPage, waitingRetry)
 }
 
 // failedMainSession returns the last session of the main branches of the default

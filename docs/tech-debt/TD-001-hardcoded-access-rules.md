@@ -28,8 +28,9 @@ A visitor, with `public_sessions: true`:
 - may read, through the API, the session, its health check and its logs **while it is starting, degraded
   or failed to start**, and the failure (`/_polo_/api/failed/:uuid`, `/logs`) of a session that failed;
 - may track (`POST .../track`) a session that is alive: the same as visiting it;
-- when nothing serves the request and the last session of the main branch of the default application
-  failed to start, is sent to that failure page instead of the manager (`nowhere` in the routing handler);
+- when nothing serves the request: is sent to the failure page when the last session of the main
+  branch of the default application failed to start, and otherwise gets a page that waits for the
+  application (503, it reloads itself), never the manager (`serveNowhere` in the routing handler);
 - gets the sign-in page for everything else: the manager, the status, the events, the graph, every action.
 
 The server side lives in `pkg/auth/visitors.go` (the rules) and `pkg/app.go` (the session lookup it uses).
@@ -51,8 +52,9 @@ logs until the session started, and the application once the API says no).
      e-mail. Signed-in users get the same JSON in the helper.
   3. A visitor may follow the start of any session whose UUID they know, of any application and branch,
      not only of the main branch of the default application.
-  4. Before the first session exists (Polo just started, first fetch not done), visitors land on the
-     sign-in page instead of a "starting" page.
+  4. ~~Before the first session exists (Polo just started, first fetch not done), visitors land on the
+     sign-in page instead of a "starting" page.~~ Fixed 2026-10-21: they get the waiting page, and
+     watched branches start as soon as their application is ready (no longer one `fetch.interval` later).
   5. The event stream is closed to visitors: their build page polls (logs every second, the session
      every two).
 
