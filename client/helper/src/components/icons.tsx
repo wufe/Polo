@@ -23,7 +23,8 @@ export const Icon = ({ name, className = '' }: { name: TIconName; className?: st
         {paths[name].map((d, i) => <path key={i} d={d} />)}
     </svg>;
 
-export const PoloMark = ({ width = 22 }: { width?: number }) =>
-    <svg width={width} height={Math.round(width * 28 / 62)} viewBox="0 0 62 28" aria-label="Polo">
+// The viewBox is the drawing itself (x 0-46, y 6-27): with margins, it showed off center
+export const PoloMark = ({ width = 17 }: { width?: number }) =>
+    <svg width={width} height={Math.round(width * 21 / 46)} viewBox="0 6 46 21" aria-label="Polo">
         <polygon points="0,27 10,13 13,17 19,6 24,14 29,9 35,17 39,12 46,22 41,20 35,24 30,18 25,24 19,16 14,26 10,20 5,27" fill="#f6f4f6" />
     </svg>;
