@@ -15,6 +15,7 @@
 //	anything else      an HTML page naming the label and the path
 //
 // With -ppid it exits once that process is gone, so that tests never leave it running.
+// With -single <file> it refuses to run next to another instance (the pid in that file).
 // With -detach it starts itself in a session of its own, with its output in the -log file,
 // and returns: nothing ties it to the shell or the terminal of the command that started it.
 package main
@@ -42,6 +43,7 @@ func main() {
 	startDelay := flag.Duration("start-delay", 0, "wait before listening")
 	detach := flag.Bool("detach", false, "start in the background, in a session of its own, and print its pid")
 	logFile := flag.String("log", "testapp.log", "with -detach, the file receiving the output")
+	single := flag.String("single", "", "a file holding the pid of the instance that runs: like an application owning its data, refuse to run next to another one")
 	flag.Parse()
 
 	if *detach {
@@ -79,6 +81,9 @@ func main() {
 	}
 
 	time.Sleep(*startDelay)
+	if *single != "" {
+		claim(*single)
+	}
 	log.Printf("testapp %s listening on 127.0.0.1:%d (pid %d, parent %d, -ppid %d)", *label, *port, os.Getpid(), os.Getppid(), *ppid)
 
 	page := func(path string) string {
@@ -143,4 +148,24 @@ func main() {
 		mux.ServeHTTP(w, r)
 	})
 	log.Fatal(http.ListenAndServe(fmt.Sprintf("127.0.0.1:%d", *port), handler))
+}
+
+// claim writes this pid into file, waiting up to 3 seconds for the instance named there
+// (if still alive) to go away; it exits with an error when that one keeps running
+func claim(file string) {
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		data, _ := os.ReadFile(file)
+		other, err := strconv.Atoi(strings.TrimSpace(string(data)))
+		if err != nil || other == os.Getpid() || syscall.Kill(other, 0) != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			log.Fatalf("another instance (pid %d) is running", other)
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	if err := os.WriteFile(file, []byte(strconv.Itoa(os.Getpid())), 0644); err != nil {
+		log.Fatal(err)
+	}
 }

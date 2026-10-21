@@ -38,6 +38,11 @@ type StartHooks struct {
 	// StartHealthchecking tells the healthcheck it may begin before Start returns
 	// (start_healthchecking, with the shell runtime)
 	StartHealthchecking func()
+	// BeforeServing is called once, right before the session starts serving: before the
+	// first fire_and_forget or start_healthchecking command with the shell runtime (before
+	// the first command when there is neither), before the release install with kubernetes.
+	// Start fails with its error.
+	BeforeServing func() error
 }
 
 // Done calls StepDone, if set
@@ -52,6 +57,14 @@ func (h StartHooks) Healthcheck() {
 	if h.StartHealthchecking != nil {
 		h.StartHealthchecking()
 	}
+}
+
+// Serving calls BeforeServing, if set
+func (h StartHooks) Serving() error {
+	if h.BeforeServing != nil {
+		return h.BeforeServing()
+	}
+	return nil
 }
 
 // Commands runs commands for a session, logged into its logs (background.SessionCommandExecution)

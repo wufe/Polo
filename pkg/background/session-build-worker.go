@@ -129,7 +129,10 @@ func (w *SessionBuildWorker) acceptSessionBuild(input *queues.SessionBuildInput)
 		}
 	}
 
-	aliveCount := len(w.sessionStorage.GetAllAliveSessions())
+	// The sessions this one replaces stop before it serves (recycle.replace: stop_first):
+	// they don't count, or a single session (max_concurrent_sessions: 1) could never be replaced
+	stopping := stoppingFirst(input.SessionsToBeReplaced)
+	aliveCount := len(w.sessionStorage.GetAllAliveSessions()) - stopping
 	if aliveCount >= w.global.MaxConcurrentSessions {
 		return &queues.SessionBuildResult{
 			Result:        queues.SessionBuildResultFailed,
@@ -137,7 +140,7 @@ func (w *SessionBuildWorker) acceptSessionBuild(input *queues.SessionBuildInput)
 		}
 	}
 
-	if w.sessionStorage.AliveByApplicationCount(input.Application) >= appMaxConcurrentSessions {
+	if w.sessionStorage.AliveByApplicationCount(input.Application)-stopping >= appMaxConcurrentSessions {
 		return &queues.SessionBuildResult{
 			Result:        queues.SessionBuildResultFailed,
 			FailingReason: "Reached maximum concurrent sessions for this application",
@@ -400,8 +403,70 @@ func (w *SessionBuildWorker) execCommands(ctx context.Context, session *models.S
 				healthcheckingStarted = true
 			}
 		},
+		BeforeServing: func() error {
+			if !conf.Recycle.StopsFirst() {
+				return nil
+			}
+			return w.stopReplaced(ctx, session)
+		},
 	})
 	return healthcheckingStarted, err
+}
+
+// stoppingFirst counts the alive sessions among replaced that stop before their replacement
+// serves (recycle.replace: stop_first; they share its branch, and so its configuration)
+func stoppingFirst(replaced []*models.Session) int {
+	count := 0
+	for _, s := range replaced {
+		if s.IsAlive() && s.GetConfiguration().Recycle.StopsFirst() {
+			count++
+		}
+	}
+	return count
+}
+
+// replacedStopPoll is how often stopReplaced looks at the status of a session it stops
+var replacedStopPoll = 200 * time.Millisecond
+
+// stopReplaced stops the sessions that session replaces, and waits for them to stop
+// (recycle.replace: stop_first). Their visitors follow the new session meanwhile: they
+// see it build, then get it. A stop that fails is logged, and the start goes on: the
+// processes Polo started in the background are gone anyway.
+func (w *SessionBuildWorker) stopReplaced(ctx context.Context, session *models.Session) error {
+	for _, replaced := range session.GetReplaces() {
+		if !replaced.IsAlive() {
+			continue
+		}
+		session.LogInfo([]byte(fmt.Sprintf("Stopping session %s, which this one replaces (recycle.replace: stop_first)", replaced.UUID)))
+		replaced.LogInfo([]byte(fmt.Sprintf("Stopping: session %s replaces this one, and starts once this one is stopped", session.UUID)))
+		replaced.SetKillReason(models.KillReasonReplaced)
+		replaced.SetReplacedBy(session)
+		stopped := make(chan struct{})
+		w.mediator.DestroySession.Enqueue(replaced, func(*models.Session) { close(stopped) })
+		ticker := time.NewTicker(replacedStopPoll)
+	wait:
+		for {
+			select {
+			case <-stopped:
+				break wait
+			case <-ticker.C:
+				// Also when somebody else stopped it first (no callback then)
+				switch replaced.GetStatus() {
+				case models.SessionStatusStopped:
+					break wait
+				case models.SessionStatusStopFailed:
+					session.LogWarn([]byte(fmt.Sprintf("Session %s did not stop cleanly: starting anyway", replaced.UUID)))
+					break wait
+				}
+			case <-ctx.Done():
+				ticker.Stop()
+				return ctx.Err()
+			}
+		}
+		ticker.Stop()
+		session.LogInfo([]byte(fmt.Sprintf("Session %s stopped", replaced.UUID)))
+	}
+	return nil
 }
 
 func (w *SessionBuildWorker) execWarmups(ctx context.Context, session *models.Session, conf models.ApplicationConfiguration) error {

@@ -77,6 +77,9 @@ func NewApplicationConfiguration(configuration *ApplicationConfiguration, mutexB
 		if _, err := compilePattern(branch.Test); err != nil {
 			return nil, fmt.Errorf("%s.test is not a valid regex: %s", prefix, err.Error())
 		}
+		if err := validateReplace(branch.Recycle.Replace, prefix); err != nil {
+			return nil, err
+		}
 		if len(branch.Forwards) > 0 {
 			// Branch forwards were ignored before: a broken one is skipped, not fatal
 			valid := []Forward{}
@@ -105,6 +108,9 @@ func NewApplicationConfiguration(configuration *ApplicationConfiguration, mutexB
 	}
 	if configuration.Fetch.Interval <= 0 {
 		configuration.Fetch.Interval = 60
+	}
+	if err := validateReplace(configuration.Recycle.Replace, "application"); err != nil {
+		return nil, err
 	}
 	// The runtime may choose the target
 	switch configuration.Runtime {
@@ -254,6 +260,9 @@ func (a *ApplicationConfiguration) OverrideWith(override SharedConfiguration) {
 	}
 	if override.Recycle.InactivityTimeout != 0 {
 		a.Recycle.InactivityTimeout = override.Recycle.InactivityTimeout
+	}
+	if override.Recycle.Replace != "" {
+		a.Recycle.Replace = override.Recycle.Replace
 	}
 	if len(override.Commands.Start) > 0 {
 		a.Commands.Start = override.Commands.Start

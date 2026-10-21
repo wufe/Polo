@@ -267,6 +267,29 @@ func (h *Healthcheck) overrideWith(override Healthcheck) {
 
 type Recycle struct {
 	InactivityTimeout int `yaml:"inactivity_timeout" json:"inactivityTimeout"`
+	// Replace is how a new commit of a watched branch replaces its running session:
+	// overlap (the default) starts the new session next to the old one and stops the old one
+	// once the new one is ready; stop_first stops the old one right before the new one starts
+	// serving, for applications that cannot run twice at once (one database, one data folder)
+	Replace string `yaml:"replace" json:"replace,omitempty"`
+}
+
+const (
+	ReplaceOverlap   = "overlap"
+	ReplaceStopFirst = "stop_first"
+)
+
+// StopsFirst tells whether the sessions replaced by a new one stop before it starts serving
+func (r Recycle) StopsFirst() bool {
+	return r.Replace == ReplaceStopFirst
+}
+
+func validateReplace(replace string, location string) error {
+	switch replace {
+	case "", ReplaceOverlap, ReplaceStopFirst:
+		return nil
+	}
+	return fmt.Errorf("%s.recycle.replace %q: use overlap (the default) or stop_first", location, replace)
 }
 
 type Commands struct {

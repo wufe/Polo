@@ -145,6 +145,9 @@ func (r *Runtime) Start(ctx context.Context, session *models.Session, hooks runt
 	if namesTheSession(conf.Target) {
 		session.LogInfo([]byte(fmt.Sprintf("Session target is %s", session.GetTarget())))
 	}
+	if err := hooks.Serving(); err != nil {
+		return err
+	}
 	session.LogInfo([]byte(fmt.Sprintf("Installing release %s in namespace %s", release, ns)))
 
 	kubectl := append([]string{r.kubectl}, clusterFlags(k, false)...)

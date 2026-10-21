@@ -4,6 +4,8 @@ package blackbox
 
 import (
 	"net/http"
+	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -94,4 +96,62 @@ func TestStoppedWatchedBranchesAreNotRebuiltUntilANewCommit(t *testing.T) {
 		s := e.sessionByCheckout("dev")
 		return s != nil && s["commitID"] == newCommit
 	})
+}
+
+// recycle.replace: stop_first stops the running session right before its replacement starts
+// its server (after the build, during which the old one still serves): an application that
+// cannot run twice at once never does, even with max_concurrent_sessions: 1
+func TestStopFirstReplacesWithoutOverlap(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "recycle.replace is new in v2")
+	instance := filepath.Join(t.TempDir(), "instance.pid")
+	e := startEnv(t, envOptions{
+		prepare: func(repo *polotest.Repository) {
+			repo.Commit("dev", "Dev branch", map[string]string{"dev.txt": "1"})
+		},
+		apps: func(remote string) []polotest.App {
+			return []polotest.App{{Name: "app", Remote: remote, IsDefault: true,
+				// Like an application owning its data: it refuses to run next to another instance
+				TestappFlags:        "-single " + instance,
+				ExtraCommands:       []string{"sleep 2"},
+				StartHealthchecking: true,
+				Extra:               "max_concurrent_sessions: 1\nrecycle:\n  replace: stop_first\nfetch:\n  interval: 1\nbranches:\n  - test: ^dev$\n    watch: true"}}
+		},
+	})
+	var first object
+	polotest.Eventually(t, 60*time.Second, "the watched branch to start", func() bool {
+		first = e.sessionByCheckout("dev")
+		return first != nil && first["status"] == "started"
+	})
+	firstUUID := first["uuid"].(string)
+
+	// The replacement builds while the old session serves
+	newCommit := e.repo.Commit("dev", "Dev, second commit", map[string]string{"dev.txt": "2"})
+	var second object
+	polotest.Eventually(t, 60*time.Second, "the replacement to be building", func() bool {
+		for _, s := range e.aliveSessions() {
+			if s["checkout"] == "dev" && s["commitID"] == newCommit {
+				second = s
+			}
+		}
+		return second != nil
+	})
+	if old := e.sessionStatus(firstUUID); old == nil || old["status"] != "started" {
+		t.Fatalf("the old session stopped before the build of its replacement: %v", old)
+	}
+	secondUUID := second["uuid"].(string)
+	e.waitForStatus(secondUUID, "started")
+	old := e.sessionStatus(firstUUID)
+	if old["status"] != "stopped" || old["replacedBy"] != secondUUID || old["killReason"] != "replaced" {
+		t.Fatalf("old session = %v", old)
+	}
+	assertInOrder(t, strings.Join(e.sessionLogs(secondUUID), "\n"), []string{
+		"build: done",
+		"Stopping session " + firstUUID + ", which this one replaces",
+		"Session " + firstUUID + " stopped",
+		"-single " + instance,
+	})
+	if alive := e.aliveSessions(); len(alive) != 1 || alive[0]["uuid"] != secondUUID {
+		t.Fatalf("alive sessions = %v", alive)
+	}
 }

@@ -25,7 +25,8 @@ func (r *shellRuntime) Start(ctx context.Context, session *models.Session, hooks
 
 // runCommands runs the start commands of a session, one after the other
 func runCommands(ctx context.Context, commands SessionCommandExecution, session *models.Session, list []models.Command, hooks runtime.StartHooks) error {
-	for _, command := range list {
+	serving := servingCommand(list)
+	for i, command := range list {
 		if ctx.Err() != nil {
 			return context.Canceled
 		}
@@ -33,6 +34,11 @@ func runCommands(ctx context.Context, commands SessionCommandExecution, session 
 		// The command execution is permitted while the session is building or available
 		if status != models.SessionStatusStarting && status != models.SessionStatusStarted {
 			return runtime.ErrWrongSessionState
+		}
+		if i == serving {
+			if err := hooks.Serving(); err != nil {
+				return err
+			}
 		}
 		if err := commands.ExecCommand(ctx, &command, session); err != nil {
 			if !command.ContinueOnError {
@@ -47,6 +53,18 @@ func runCommands(ctx context.Context, commands SessionCommandExecution, session 
 		}
 	}
 	return nil
+}
+
+// servingCommand is the index of the command that starts the server: the first one left
+// running (fire_and_forget) or followed by the healthcheck (start_healthchecking); the
+// first command when no command says so
+func servingCommand(list []models.Command) int {
+	for i, command := range list {
+		if command.FireAndForget || command.StartHealthchecking {
+			return i
+		}
+	}
+	return 0
 }
 
 func (r *shellRuntime) Probe(ctx context.Context, session *models.Session, target *url.URL) (bool, error) {

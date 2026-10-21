@@ -148,3 +148,31 @@ func TestBranchesWithNilLogger(t *testing.T) {
 		t.Fatal("main should be the main branch")
 	}
 }
+
+func TestRecycleReplace(t *testing.T) {
+	c := minimalConfiguration()
+	c.Recycle.Replace = "recreate"
+	if _, err := NewApplicationConfiguration(c, testMutexBuilder); err == nil || !strings.Contains(err.Error(), "application.recycle.replace") {
+		t.Fatalf("unknown strategy: err = %v", err)
+	}
+	branch := BuildBranchConfigurationMatch("^main$")
+	branch.Recycle.Replace = "stopfirst"
+	if _, err := NewApplicationConfiguration(minimalConfiguration().WithBranch(branch), testMutexBuilder); err == nil ||
+		!strings.Contains(err.Error(), "application.branches[0].recycle.replace") {
+		t.Fatalf("unknown strategy of a branch: err = %v", err)
+	}
+
+	// A branch may stop first while the application overlaps
+	branch.Recycle.Replace = ReplaceStopFirst
+	conf, err := NewApplicationConfiguration(minimalConfiguration().WithBranch(branch), testMutexBuilder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conf.Recycle.StopsFirst() {
+		t.Fatal("the application stops first")
+	}
+	conf.OverrideWith(conf.Branches[0].SharedConfiguration)
+	if !conf.Recycle.StopsFirst() {
+		t.Fatal("the branch does not stop first")
+	}
+}

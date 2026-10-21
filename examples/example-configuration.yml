@@ -95,6 +95,11 @@ applications:
       retries: 5
     recycle:
       inactivity_timeout: 120 # in seconds
+      # How a new commit of a watched branch replaces its session: overlap (default) starts the new
+      # one next to the old one, which stops once the new one is ready; stop_first builds the new one,
+      # then stops the old one right before the server starts (the first fire_and_forget or
+      # start_healthchecking command), for applications that cannot run twice at once
+      # replace: stop_first
     max_concurrent_sessions: 5
     commands:
       start: # At least one start command is mandatory

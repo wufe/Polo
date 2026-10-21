@@ -28,6 +28,9 @@ type App struct {
 	TestappFlags string
 	// ExtraCommands run after build.sh, before the test application starts
 	ExtraCommands []string
+	// StartHealthchecking marks the command starting the test application (start_healthchecking):
+	// the server, for recycle.replace: stop_first
+	StartHealthchecking bool
 	// Extra is YAML added to the application, written as if at the top level
 	// (it gets indented)
 	Extra string
@@ -59,6 +62,11 @@ func (a App) YAML(testapp string) string {
 		// The test application detaches itself: with advanced_terminal_output the command
 		// runs in a pseudo-terminal, whose hangup kills what is still attached to it
 		fmt.Sprintf(`        - command: %s -detach -log testapp.log -port {{port}} -label {{name}} -ppid $PPID %s`, testapp, a.TestappFlags),
+	)
+	if a.StartHealthchecking {
+		lines = append(lines, "          start_healthchecking: true")
+	}
+	lines = append(lines,
 		"      stop:",
 		"        - command: kill {{testapp_pid}}",
 		"          continue_on_error: true",
