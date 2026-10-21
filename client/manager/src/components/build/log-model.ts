@@ -79,11 +79,25 @@ export interface IBuildProgress {
     commandsEnd : number | null;
     readyAt     : number | null;
     lastAt      : number | null;
+    /** When the current attempt began: a retried session starts over, in the same session */
+    startedAt   : number;
 }
 
 export function progressOf(logs: ISessionLog[], metrics: { object: string; duration: number }[], status: SessionStatus | undefined, createdAt: number): IBuildProgress {
+    // A retried session (startup.retries) builds again in the same session, its log going on:
+    // only the current attempt counts, from its "Creating session" line. Its metrics are the
+    // attempt-th of each kind (they pile up, one per attempt that got that far)
+    let attempt = -1, from = 0;
+    logs.forEach((log, i) => {
+        if (log.message.startsWith('Creating session ')) {
+            attempt++;
+            from = i;
+        }
+    });
+    const current = logs.slice(from);
+    const startedAt = attempt > 0 ? lineOf(logs[from]).when : createdAt;
     let failures = 0, firstCommand: number | null = null, readyAt: number | null = null, firstHealth: number | null = null;
-    for (const log of logs) {
+    for (const log of current) {
         if (log.type === 'stdin' && firstCommand == null) firstCommand = lineOf(log).when;
         const m = log.message.match(healthFailure);
         if (m) {
@@ -94,18 +108,18 @@ export function progressOf(logs: ISessionLog[], metrics: { object: string; durat
     }
     // The metrics of the session object are in nanoseconds (those of .../metrics in milliseconds)
     const metric = (name: string) => {
-        const ns = metrics.find(m => m.object === name)?.duration;
+        const ns = metrics.filter(m => m.object === name)[Math.max(attempt, 0)]?.duration;
         return ns == null ? undefined : ns / 1e6;
     };
     const prepare = metric('Prepare folder'), commands = metric('Startup commands');
-    const checkoutEnd = prepare != null ? createdAt + prepare : firstCommand;
+    const checkoutEnd = prepare != null ? startedAt + prepare : firstCommand;
     const commandsEnd = checkoutEnd != null && commands != null ? checkoutEnd + commands : null;
     const started = status === SessionStatus.STARTED || status === SessionStatus.DEGRADED;
     const phase = started || readyAt != null ? 3
         : commandsEnd != null || firstHealth != null ? 2
         : checkoutEnd != null ? 1 : 0;
     const lastAt = logs.length ? lineOf(logs[logs.length - 1]).when : null;
-    return { phase, failures, checkoutEnd, commandsEnd, readyAt, lastAt };
+    return { phase, failures, checkoutEnd, commandsEnd, readyAt, lastAt, startedAt };
 }
 
 export const clock = (ms: number) => {

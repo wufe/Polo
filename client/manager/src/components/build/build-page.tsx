@@ -281,7 +281,8 @@ const BuildView = (p: TViewProps) => {
             banner = { title: 'This session is not running', sub: 'It expired or was deleted, and its log went with it', tone: 'off', actions: [button('All sessions', IconArrowLeft, 'ghost', goHome)] };
     }
 
-    const steps = stepsOf(progress, state, session?.killReason, createdAt, now, max, healthcheck?.enabled !== false);
+    // A retried session counts from its current attempt
+    const steps = stepsOf(progress, state, session?.killReason, progress.startedAt, now, max, healthcheck?.enabled !== false);
     const r = ring[state];
     const KindIcon = place.kind === 'tag' ? IconTag : place.kind === 'commit' ? IconGitCommit : IconGitBranch;
     const advanced = !!managerConfiguration().advancedTerminalOutput && !!session && state !== 'missing';
@@ -338,7 +339,7 @@ const BuildView = (p: TViewProps) => {
                             <span className="title">{banner.title}</span>
                             <span className="sub">{banner.sub}</span>
                         </div>
-                        {session && state !== 'missing' && <span className="elapsed">{clock(end - createdAt)}</span>}
+                        {session && state !== 'missing' && <span className="elapsed">{clock(end - progress.startedAt)}</span>}
                         {banner.actions.length > 0 && <div className="buttons">
                             {banner.actions.map(a => {
                                 const Icon = a.icon;
