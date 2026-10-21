@@ -256,3 +256,27 @@ func TestVisitorsWatchAPublicSessionStart(t *testing.T) {
 		t.Fatalf("builder after the failure: %d %s", r.StatusCode, r.Header.Get("Location"))
 	}
 }
+
+// public_helper: visitors who did not sign in get the helper too, and what it asks for
+func TestPublicHelperShowsTheHelperToVisitors(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "auth.public_helper is new in v2")
+	e := authEnv(t, "  public_sessions: true", "  public_helper: true")
+	if page := e.polo.Get("/_polo_/public/session-helper.html"); len(page.Body) == 0 {
+		t.Skip("the client is not built into this binary")
+	}
+	uuid := e.createSession("main", "app")["uuid"].(string)
+	e.waitForStatus(uuid, "started")
+	if page := e.polo.Get("/page", "Cookie", "PoloSession="+uuid); !strings.Contains(string(page.Body), "atob(") {
+		t.Fatalf("no helper for a visitor: %s", page.Body)
+	}
+	if r := e.polo.Get("/_polo_/api/session/" + uuid + "/status"); r.StatusCode != http.StatusOK {
+		t.Fatalf("visitor status of the session: %d", r.StatusCode)
+	}
+	if r := e.polo.Do(nil, http.MethodDelete, "/_polo_/api/session/<none>/track", nil); r.StatusCode != http.StatusOK {
+		t.Fatalf("visitor leaving the session: %d", r.StatusCode)
+	}
+	if r := e.polo.Do(nil, http.MethodDelete, "/_polo_/api/session/"+uuid, nil); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("visitor stopping the session: %d", r.StatusCode)
+	}
+}

@@ -24,6 +24,7 @@ global:
   #   public_sessions: false              # true: the applications stay open, the manager and builds do not;
   #                                       # visitors only watch the start of a session (its build page) and
   #                                       # its failure, and get the applications without the helper
+  #   public_helper: false                # true: visitors get the helper too (its status and its exit)
   #   tokens:                             # "Authorization: Bearer <token>", or pasted in the sign-in page
   #     - name: ci
   #       token: ${POLO_CI_TOKEN}

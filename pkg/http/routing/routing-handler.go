@@ -30,7 +30,9 @@ type Handler struct {
 	// domain of the session subdomains (empty when off)
 	domain string
 	// trusted are the proxies whose X-Forwarded-* headers reach the sessions
-	trusted            []netip.Prefix
+	trusted []netip.Prefix
+	// publicHelper shows the helper to visitors who did not sign in (auth.public_helper)
+	publicHelper       bool
 	proxy              *proxy.Handler
 	sessionStorage     *storage.Session
 	applicationStorage *storage.Application
@@ -45,6 +47,7 @@ func NewHandler(environment utils.Environment, global *models.GlobalConfiguratio
 	return &Handler{
 		domain:             global.SessionsDomain(),
 		trusted:            trustedProxies(global.TrustedProxies, logger),
+		publicHelper:       global.Auth.PublicHelper,
 		isDev:              environment.IsDev(),
 		proxy:              proxy,
 		sessionStorage:     sessionStorage,
@@ -302,8 +305,8 @@ func (h *Handler) buildSessionEnhancerProxy(session *models.Session) proxy.Build
 				return nil
 			}
 			// The helper is Polo's: visitors who did not sign in (global.auth with
-			// public_sessions) get the application alone (TD-001)
-			if auth.FromRequest(r.Request) == nil {
+			// public_sessions) get the application alone, unless public_helper (TD-001)
+			if auth.FromRequest(r.Request) == nil && !h.publicHelper {
 				return nil
 			}
 			raw, err := io.ReadAll(r.Body)

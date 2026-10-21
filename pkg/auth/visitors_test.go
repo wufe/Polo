@@ -72,3 +72,33 @@ func TestVisitorsMayOnlyWatchSessionsStart(t *testing.T) {
 		t.Fatal("visitors watch a session start without public_sessions")
 	}
 }
+
+func TestPublicHelperLetsVisitorsUseTheHelper(t *testing.T) {
+	const running = "00000000-0000-0000-0000-000000000004"
+	lookup := func(uuid string) (models.SessionStatus, bool) {
+		return models.SessionStatusStarted, uuid == running
+	}
+	conf := models.AuthConfiguration{Tokens: []models.AuthToken{{Name: "ci", Token: "0123456789abcdef0123"}}, PublicSessions: true}
+	without := newTestAuthenticator(t, conf).WithSessions(lookup)
+	conf.PublicHelper = true
+	with := newTestAuthenticator(t, conf).WithSessions(lookup)
+	cases := []struct {
+		method, path string
+		want         bool
+	}{
+		{"GET", "/_polo_/api/session/" + running + "/status", true},
+		{"DELETE", "/_polo_/api/session/<none>/track", true},
+		{"GET", "/_polo_/api/session/00000000-0000-0000-0000-000000000099/status", false},
+		{"DELETE", "/_polo_/api/session/" + running, false}, // stopping it is for builders
+		{"GET", "/_polo_/api/session/" + running + "/logs/<none>", false},
+	}
+	for _, c := range cases {
+		r := httptest.NewRequest(c.method, "http://polo.test"+c.path, nil)
+		if got := with.visitorMay(r); got != c.want {
+			t.Errorf("public_helper, %s %s: %v, want %v", c.method, c.path, got, c.want)
+		}
+		if c.want && without.visitorMay(r) {
+			t.Errorf("without public_helper, %s %s is open", c.method, c.path)
+		}
+	}
+}

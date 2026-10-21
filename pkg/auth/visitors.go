@@ -26,6 +26,9 @@ var (
 	visitorSessionAPI = regexp.MustCompile(`^/_polo_/api/session/` + uuidPattern + `(/healthcheck|/logs/[^/]+)?$`)
 	visitorFailedAPI  = regexp.MustCompile(`^/_polo_/api/failed/` + uuidPattern + `(/logs)?$`)
 	visitorTrackAPI   = regexp.MustCompile(`^/_polo_/api/session/` + uuidPattern + `/track$`)
+	// What the helper asks for (public_helper): the status of its session, and the exit
+	visitorStatusAPI  = regexp.MustCompile(`^/_polo_/api/session/` + uuidPattern + `/status$`)
+	visitorUntrackAPI = regexp.MustCompile(`^/_polo_/api/session/[^/]+/track$`)
 )
 
 // WithSessions lets visitors watch sessions start (public_sessions), looking their status up there
@@ -54,6 +57,13 @@ func (a *Authenticator) visitorMay(r *http.Request) bool {
 			status, found := a.sessions(match[1])
 			return found && status == models.SessionStatusStartFailed
 		}
+		if match := visitorStatusAPI.FindStringSubmatch(path); match != nil && a.conf.PublicHelper {
+			status, found := a.sessions(match[1])
+			return found && status.IsAlive()
+		}
+	case http.MethodDelete:
+		// Leaving the session (the helper's exit): only clears Polo's cookie
+		return a.conf.PublicHelper && visitorUntrackAPI.MatchString(path)
 	case http.MethodPost:
 		// Opening the application once it is ready: the same as visiting it
 		if match := visitorTrackAPI.FindStringSubmatch(path); match != nil {
