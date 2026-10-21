@@ -106,7 +106,22 @@ button {
     color: var(--faint);
 }
 
-.head { display: flex; align-items: center; justify-content: space-between; padding: 12px 10px 0 16px; }
+.head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    width: 100%;
+    padding: 12px 10px 0 16px;
+    border: none;
+    background: none;
+    color: inherit;
+    font: inherit;
+    text-align: left;
+    cursor: pointer;
+}
+.head:hover .icon-button { background: var(--wash); color: var(--text); }
+.head:focus-visible { outline: none; }
+.head:focus-visible .icon-button { outline: 2px solid var(--text); outline-offset: -2px; }
 .details { display: flex; flex-direction: column; gap: 6px; padding: 0 16px 16px; }
 .details .name { display: flex; align-items: center; gap: 8px; font-size: 22px; font-weight: 600; min-width: 0; }
 .details .name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

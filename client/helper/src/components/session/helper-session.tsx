@@ -71,10 +71,11 @@ export const HelperSession = ({ session, right }: TProps) => {
         </button>}
 
         {(view === 'menu' || view === 'confirm') && <div className="panel" role="dialog" aria-label="Polo session">
-            <div className="head">
+            {/* The whole top row collapses it */}
+            <button className="head" onClick={collapse} aria-label="Collapse the Polo session helper">
                 <span className="eyebrow">Session</span>
-                <button className="icon-button" onClick={collapse} aria-label="Close"><Icon name="down" /></button>
-            </div>
+                <span className="icon-button" aria-hidden="true"><Icon name="down" /></span>
+            </button>
             <div className="details">
                 <span className="name"><Icon name="branch" className="branch-icon" /><span title={session.displayName}>{session.displayName}</span></span>
                 {session.commitMessage && <span className="message" title={session.commitMessage}>{session.commitMessage.split('\n')[0]}</span>}
