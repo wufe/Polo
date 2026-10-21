@@ -38,3 +38,9 @@ Set status to `fixed`, strike the title, add the fixing commit. **Do not delete 
 |---|---|---|---|---|:--:|
 | [TD-001](TD-001-hardcoded-access-rules.md) | What visitors and signed-in users may do is hardcoded: no capabilities | debt | med | open | ✅ |
 | TD-002 | The sign-in cookie (`Secure` flag) and the sign-in redirect read `X-Forwarded-Proto` from any client, ignoring `global.trusted_proxies` (`pkg/auth/authenticator.go`, `secure` and `requestURL`); the proxied sessions do honour it | security | low | open | ✅ |
+
+### Applications and git
+
+| ID | Title | Type | Sev | Status | Ver |
+|---|---|---|---|---|:--:|
+| TD-003 | Changing an application's `remote` in the configuration does not reach its existing clone (`<sessions>/<app>/_base` keeps fetching the old origin) until the clone is deleted or its origin set by hand (`git remote set-url origin …`) | gap | med | open | ✅ |
