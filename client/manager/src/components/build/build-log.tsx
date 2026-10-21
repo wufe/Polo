@@ -87,8 +87,16 @@ export const BuildLog = ({ logs, building, now, terminal }: TProps) => {
         paddingEnd      : 18,
     });
 
-    // Rows are measured once drawn: wrapped lines change height with the width and the timestamps
-    useLayoutEffect(() => virtualizer.measure(), [wrap, times, virtualizer]);
+    // Rows are measured once drawn: wrapped lines change height with the width and the timestamps.
+    // Forgetting the sizes is not enough: the virtualizer measures a row when it is drawn or when it
+    // changes size, so the rows in the page are measured again here (else they keep the estimate).
+    // getTotalSize lays the rows out with the estimates first, for resizeItem to compare with them.
+    const remeasure = useCallback(() => {
+        virtualizer.measure();
+        virtualizer.getTotalSize();
+        scroller.current?.querySelectorAll<HTMLElement>('.pb-row').forEach(row => virtualizer.resizeItem(Number(row.dataset.index), row.offsetHeight));
+    }, [virtualizer]);
+    useLayoutEffect(remeasure, [wrap, times, remeasure]);
     useEffect(() => {
         const el = scroller.current;
         if (!el || !wrap) return;
@@ -96,11 +104,11 @@ export const BuildLog = ({ logs, building, now, terminal }: TProps) => {
         const observer = new ResizeObserver(() => {
             if (el.clientWidth === width) return;
             width = el.clientWidth;
-            virtualizer.measure();
+            remeasure();
         });
         observer.observe(el);
         return () => observer.disconnect();
-    }, [wrap, virtualizer]);
+    }, [wrap, remeasure]);
 
     // Following the end: new lines scroll into view until the reader scrolls up
     useLayoutEffect(() => {
