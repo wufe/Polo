@@ -9,7 +9,7 @@
 .pb-back { display: flex; align-items: center; gap: 8px; padding: 7px 10px; border-radius: 6px; color: var(--muted); font-size: 13px; font-weight: 600; }
 .pb-back:hover { background: var(--wash); color: var(--text); text-decoration: none; }
 
-.pb-content { flex: 1; width: 100%; max-width: 1480px; margin: 0 auto; display: flex; flex-wrap: wrap; align-items: flex-start; align-content: flex-start; gap: 28px clamp(20px, 2.5vw, 36px); padding: 32px clamp(16px, 3vw, 40px); }
+.pb-content { flex: 1; width: 100%; max-width: 3600px; margin: 0 auto; display: flex; flex-wrap: wrap; align-items: flex-start; align-content: flex-start; gap: 28px clamp(20px, 2.5vw, 36px); padding: 32px clamp(16px, 2.5vw, 64px); }
 .pb-head { flex: 1 1 100%; display: flex; flex-direction: column; gap: 14px; margin-bottom: -6px; min-width: 0; }
 .pb-eyebrow { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .pb-eyebrow .ph-eyebrow { font-size: 11px; color: var(--faint); }
@@ -87,7 +87,7 @@
 .pb-jump { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; border: 1px solid var(--line-3); border-radius: 17px; background: var(--bg-menu); font-size: 13px; font-weight: 600; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45); }
 .pb-jump:hover { background: #4d4650; }
 
-.pb-aside { flex: 1 1 300px; max-width: 400px; min-width: 0; display: flex; flex-direction: column; gap: 16px; }
+.pb-aside { flex: 1 1 300px; max-width: clamp(340px, 20vw, 560px); min-width: 0; display: flex; flex-direction: column; gap: 16px; }
 .pb-card { display: flex; flex-direction: column; gap: 14px; padding: 18px; border-radius: 10px; background: var(--bg-pop); }
 .pb-card .ph-eyebrow { font-size: 11px; color: var(--faint); }
 .pb-card .ph-quote .msg { max-height: 40vh; }

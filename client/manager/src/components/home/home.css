@@ -145,7 +145,7 @@ body:has(> #app > .ph) { background: #18171a; }
 .ph-spin { animation: ph-spin-self 1s linear infinite; }
 
 /* Content */
-.ph-content { flex: 1; width: 100%; max-width: 1480px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px; padding: 36px clamp(16px, 3vw, 40px) 40px; }
+.ph-content { flex: 1; width: 100%; max-width: 3600px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px; padding: 36px clamp(16px, 2.5vw, 64px) 40px; }
 .ph-head { display: flex; flex-wrap: wrap; gap: 20px 40px; align-items: flex-end; justify-content: space-between; }
 .ph-head-text { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .ph-title { margin: 0; font-weight: 300; font-size: clamp(34px, 4.5vw, 46px); line-height: 1; overflow-wrap: anywhere; }
