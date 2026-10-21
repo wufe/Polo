@@ -21,7 +21,9 @@ global:
   # auth:
   #   cookie_secret: ${POLO_COOKIE_SECRET} # 32 characters at least; random (signed out on restart) when missing
   #   cookie_domain: example.com          # shares the sign-in with the session subdomains
-  #   public_sessions: false              # true: the applications stay open, the manager and builds do not
+  #   public_sessions: false              # true: the applications stay open, the manager and builds do not;
+  #                                       # visitors only watch the start of a session (its build page) and
+  #                                       # its failure, and get the applications without the helper
   #   tokens:                             # "Authorization: Bearer <token>", or pasted in the sign-in page
   #     - name: ci
   #       token: ${POLO_CI_TOKEN}

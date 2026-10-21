@@ -146,6 +146,19 @@ func NewApp(options AppOptions) *App {
 	if err != nil {
 		logger.Fatalf("Authentication: %s", err)
 	}
+	authenticator.WithSessions(func(uuid string) (models.SessionStatus, bool) {
+		session := sessionStorage.GetByUUID(uuid)
+		if session == nil {
+			// Failures outlive the dead sessions kept in the storage
+			if failed, err := queryService.GetFailedSession(uuid); err == nil {
+				session = failed
+			}
+		}
+		if session == nil {
+			return "", false
+		}
+		return session.GetStatus(), true
+	})
 	restHandler := rest.NewHandler(environment, staticService, routingHandler, proxyHandler, queryService, requestService, graphService, hub, health, authenticator, logger)
 	webhooks.NewHandler(configuration.Global.Webhooks, applicationStorage, sessionStorage, mediator, logger).Register(restHandler.Router)
 	integrationsHandler := integrations.NewHandler(configuration, queryService, environment, logger)

@@ -110,7 +110,7 @@ func (h *Handler) RouteReverseProxyRequests() http.Handler {
 
 			if session == nil {
 				UntrackSession(w)
-				temporaryRedirect(w, "/_polo_/")
+				temporaryRedirect(w, h.nowhere(r))
 			} else {
 				builder = h.buildSessionEnhancerProxy(session)
 
@@ -204,6 +204,51 @@ func (h *Handler) getMainSession(req *http.Request) *models.Session {
 	return nil
 }
 
+// nowhere is where a request goes when no session serves it: the manager. Visitors who did
+// not sign in (global.auth) cannot open it: when the main session failed to start, they get
+// its failure page instead, which they may read (see auth/visitors.go and TD-001).
+func (h *Handler) nowhere(r *http.Request) string {
+	if auth.FromRequest(r) == nil {
+		if failed := h.failedMainSession(); failed != nil {
+			return "/_polo_/session/failing/" + failed.UUID
+		}
+	}
+	return "/_polo_/"
+}
+
+// failedMainSession returns the last session of the main branches of the default
+// application when it failed to start (nil otherwise)
+func (h *Handler) failedMainSession() *models.Session {
+	for _, application := range h.applicationStorage.GetAll() {
+		conf := application.GetConfiguration()
+		if !conf.IsDefault {
+			continue
+		}
+		names := []string{}
+		application.WithRLock(func(a *models.Application) {
+			for name := range a.BranchesMap {
+				names = append(names, name)
+			}
+		})
+		var last *models.Session
+		for _, name := range names {
+			if !conf.Branches.BranchIsMain(name, h.logger) {
+				continue
+			}
+			if s := h.sessionStorage.GetLastByCheckout(conf.Name, name); s != nil && (last == nil || s.GetCreatedAt().After(last.GetCreatedAt())) {
+				last = s
+			}
+		}
+		if last != nil && last.GetStatus() == models.SessionStatusStartFailed {
+			// The failures keep their logs
+			if failed, err := h.query.GetFailedSession(last.UUID); err == nil {
+				return failed
+			}
+		}
+	}
+	return nil
+}
+
 func getHostURL(full *url.URL) *url.URL {
 	url, _ := url.Parse(fmt.Sprintf("%s://%s", full.Scheme, full.Host))
 	return url
@@ -225,6 +270,11 @@ func (h *Handler) buildSessionEnhancerProxy(session *models.Session) proxy.Build
 		proxy := httputil.NewSingleHostReverseProxy(url)
 		proxy.ModifyResponse = func(r *http.Response) error {
 			if !strings.Contains(r.Header.Get("Content-Type"), "text/html") {
+				return nil
+			}
+			// The helper is Polo's: visitors who did not sign in (global.auth with
+			// public_sessions) get the application alone (TD-001)
+			if auth.FromRequest(r.Request) == nil {
 				return nil
 			}
 			raw, err := io.ReadAll(r.Body)

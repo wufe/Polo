@@ -43,6 +43,8 @@ type Authenticator struct {
 	ttl     time.Duration
 	tokens  []token
 	log     logging.Logger
+	// sessions looks sessions up for the visitors (see visitors.go)
+	sessions SessionStatus
 
 	oidcMutex sync.Mutex
 	provider  *oidc.Provider
@@ -142,6 +144,10 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 		}
 		if identity == nil {
 			if !polo && a.conf.PublicSessions {
+				next.ServeHTTP(w, r)
+				return
+			}
+			if polo && a.visitorMay(r) {
 				next.ServeHTTP(w, r)
 				return
 			}

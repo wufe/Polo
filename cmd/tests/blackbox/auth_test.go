@@ -148,3 +148,98 @@ func signIn(t *testing.T, e *env, token string) string {
 	t.Fatalf("no sign-in cookie: %v", r.Header)
 	return ""
 }
+
+// With public_sessions, visitors who did not sign in use the application: while it starts
+// they watch its build page (the session, its logs, its health check), once it failed its
+// failure; nothing else of Polo, and no helper in the pages (TD-001)
+func TestVisitorsWatchAPublicSessionStart(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "visitors' access to the build pages is new in v2")
+	builder := []string{"Authorization", "Bearer " + builderToken}
+	e := startEnv(t, envOptions{auth: builder, globalExtra: []string{
+		"auth:",
+		"  cookie_secret: test-cookie-secret-0123456789abcdef",
+		"  public_sessions: true",
+		"  tokens:",
+		"    - name: ci",
+		"      token: " + builderToken,
+	}, apps: func(remote string) []polotest.App {
+		return []polotest.App{{Name: "app", Remote: remote, IsDefault: true, ExtraCommands: []string{"sleep 3"},
+			Extra: "branches:\n  - test: ^main$\n    main: true"}}
+	}})
+	uuid := e.createSession("main", "app")["uuid"].(string)
+
+	// The application is starting: visitors are sent to its build page, and may read it
+	r := e.polo.Get("/", "Accept", "text/html")
+	if r.StatusCode != http.StatusTemporaryRedirect || r.Header.Get("Location") != "/_polo_/session/"+uuid+"/" {
+		t.Fatalf("visitor while starting: %d %s", r.StatusCode, r.Header.Get("Location"))
+	}
+	if r := e.polo.Get("/_polo_/session/"+uuid+"/", "Accept", "text/html"); r.StatusCode == http.StatusFound || r.StatusCode == http.StatusUnauthorized {
+		t.Fatalf("build page: %d %s", r.StatusCode, r.Header.Get("Location"))
+	}
+	for _, path := range []string{"", "/healthcheck", "/logs/<none>"} {
+		if r := e.polo.Get("/_polo_/api/session/" + uuid + path); r.StatusCode != http.StatusOK {
+			t.Fatalf("visitor GET session%s while starting: %d %s", path, r.StatusCode, r.Body)
+		}
+	}
+	// Nothing else
+	for _, path := range []string{"/_polo_/api/status", "/_polo_/api/session/" + uuid + "/status", "/_polo_/api/session/" + uuid + "/metrics",
+		"/_polo_/api/events", "/_polo_/api/application/app/graph"} {
+		if r := e.polo.Get(path); r.StatusCode != http.StatusUnauthorized {
+			t.Fatalf("visitor GET %s: %d", path, r.StatusCode)
+		}
+	}
+	if r := e.polo.Do(nil, http.MethodDelete, "/_polo_/api/session/"+uuid, nil); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("visitor DELETE: %d", r.StatusCode)
+	}
+	if r := e.polo.Get("/_polo_/", "Accept", "text/html"); r.StatusCode != http.StatusFound || !strings.HasPrefix(r.Header.Get("Location"), "/_polo_/auth/login") {
+		t.Fatalf("visitor opening the manager: %d %s", r.StatusCode, r.Header.Get("Location"))
+	}
+
+	// Started: the build data is closed again, the application opens (without the helper)
+	e.waitForStatus(uuid, "started")
+	if r := e.polo.Get("/_polo_/api/session/" + uuid + "/logs/<none>"); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("visitor reading the logs of a running session: %d", r.StatusCode)
+	}
+	if r := e.polo.Do(nil, http.MethodPost, "/_polo_/api/session/"+uuid+"/track", nil); r.StatusCode != http.StatusOK {
+		t.Fatalf("visitor opening the application: %d %s", r.StatusCode, r.Body)
+	}
+	page := e.polo.Get("/page")
+	if page.StatusCode != http.StatusOK || !strings.Contains(string(page.Body), `<h1>`) || strings.Contains(string(page.Body), "atob(") {
+		t.Fatalf("visitor page: %d %s", page.StatusCode, page.Body)
+	}
+	if signedIn := e.polo.Get("/page", "Cookie", signIn(t, e, builderToken)); !strings.Contains(string(signedIn.Body), "atob(") &&
+		len(e.polo.Get("/_polo_/public/session-helper.html").Body) > 0 {
+		t.Fatalf("no helper for a signed-in builder: %s", signedIn.Body)
+	}
+
+	// The main session failed to start: visitors get its failure page
+	e.polo.Do(nil, http.MethodDelete, "/_polo_/api/session/"+uuid, nil, builder...)
+	e.waitForStatus(uuid, "stopped")
+	broken := e.repo.Commit("main", "Broken build", map[string]string{"FAIL": "yes"})
+	e.polo.Do(nil, http.MethodPost, "/_polo_/api/application/app/fetch", nil, builder...)
+	polotest.Eventually(t, 30*time.Second, "the broken commit to be fetched", func() bool {
+		main, _ := e.application("app")["branchesMap"].(map[string]interface{})["main"].(map[string]interface{})
+		return main != nil && main["hash"] == broken
+	})
+	failed := e.createSession("main", "app")["uuid"].(string)
+	polotest.Eventually(t, 60*time.Second, "the failure to be listed", func() bool {
+		return e.polo.Get("/_polo_/api/failed/"+failed, builder...).StatusCode == http.StatusOK
+	})
+	r = e.polo.Get("/", "Accept", "text/html")
+	if r.StatusCode != http.StatusTemporaryRedirect || r.Header.Get("Location") != "/_polo_/session/failing/"+failed {
+		t.Fatalf("visitor after the failure: %d %s", r.StatusCode, r.Header.Get("Location"))
+	}
+	for _, path := range []string{"/_polo_/api/failed/" + failed, "/_polo_/api/failed/" + failed + "/logs"} {
+		if r := e.polo.Get(path); r.StatusCode != http.StatusOK {
+			t.Fatalf("visitor GET %s: %d", path, r.StatusCode)
+		}
+	}
+	if r := e.polo.Do(nil, http.MethodPost, "/_polo_/api/failed/"+failed+"/ack", nil); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("visitor acknowledging the failure: %d", r.StatusCode)
+	}
+	// Signed in, the manager as before
+	if r := e.polo.Get("/", "Accept", "text/html", "Cookie", signIn(t, e, builderToken)); r.Header.Get("Location") != "/_polo_/" {
+		t.Fatalf("builder after the failure: %d %s", r.StatusCode, r.Header.Get("Location"))
+	}
+}

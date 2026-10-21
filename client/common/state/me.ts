@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query';
-import { request, unwrap } from '../api/common';
+import { APIError, APIRequestFailReason, request, unwrap } from '../api/common';
 
 export interface IMe {
     name: string;
@@ -15,4 +15,19 @@ export function useMe() {
         retry: false,
         refetchOnWindowFocus: false,
     });
+}
+
+/**
+ * useVisitor tells whether whoever looks at the page did not sign in to a Polo that asks for it
+ * (global.auth): with public_sessions they may only watch sessions start. known is false until
+ * Polo answered.
+ */
+export function useVisitor() {
+    const { error, isPending } = useMe();
+    return { visitor: isUnauthorized(error), known: !isPending };
+}
+
+/** isUnauthorized tells whether a failed query needed a sign-in */
+export function isUnauthorized(error: unknown) {
+    return error instanceof APIError && error.reason === APIRequestFailReason.UNAUTHORIZED;
 }

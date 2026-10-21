@@ -4,7 +4,7 @@ import {
     createNewSessionAPI, fetchApplicationAPI, markFailedSessionAsAcknowledgedAPI, retrieveFailedSessionAPI,
     retrieveFailedSessionLogsAPI, retrieveGraphAPI, retrieveStatusDataAPI,
 } from '../api/applications';
-import { APIPayload, APIRequestResult, unwrap } from '../api/common';
+import { APIPayload, APIRequestFailReason, APIRequestResult, unwrap } from '../api/common';
 import {
     killSessionAPI, retrieveLogsAndStatusAPI, retrieveSessionAPI, retrieveSessionIntegrationsStatusAPI,
     retrieveSessionStatusAPI, trackSessionAPI, untrackSessionAPI,
@@ -140,13 +140,19 @@ export function useFailedSessionLogs(uuid: string, enabled = true) {
 /**
  * useSessionLogs polls the logs of an alive session every second, asking only for the
  * ones after the last it got (the server sends them all again when that one is gone),
- * and keeps them in order by UUID. failed is set once the session is not alive anymore.
+ * and keeps them in order by UUID. failed is set once the session is not alive anymore,
+ * unauthorized when they may not be read (a visitor, once the session started).
+ * With untilStarted the polling ends once the session started.
  */
-export function useSessionLogs(uuid: string, enabled = true) {
+export function useSessionLogs(uuid: string, enabled = true, untilStarted = false) {
     const [logs, setLogs] = useState<ISessionLog[]>([]);
     const [status, setStatus] = useState<SessionStatus | null>(null);
     const [failed, setFailed] = useState(false);
+    const [unauthorized, setUnauthorized] = useState(false);
     const known = useRef(new Map<string, ISessionLog>());
+    // Read at each poll: it may become known while polling
+    const stopOnceStarted = useRef(untilStarted);
+    stopOnceStarted.current = untilStarted;
 
     useEffect(() => {
         if (!enabled) return;
@@ -161,7 +167,8 @@ export function useSessionLogs(uuid: string, enabled = true) {
             const response = await retrieveLogsAndStatusAPI(uuid, last);
             if (cancelled) return;
             if (response.result !== APIRequestResult.SUCCEEDED) {
-                setFailed(true);
+                if (response.reason === APIRequestFailReason.UNAUTHORIZED) setUnauthorized(true);
+                else setFailed(true);
                 return;
             }
             let changed = false;
@@ -174,6 +181,7 @@ export function useSessionLogs(uuid: string, enabled = true) {
             }
             if (changed) setLogs(Array.from(known.current.values()));
             setStatus(response.payload.status);
+            if (stopOnceStarted.current && response.payload.status === SessionStatus.STARTED) return;
             timeout = setTimeout(poll, 1000);
         };
         poll();
@@ -183,7 +191,7 @@ export function useSessionLogs(uuid: string, enabled = true) {
         };
     }, [uuid, enabled]);
 
-    return { logs, status, failed };
+    return { logs, status, failed, unauthorized };
 }
 
 function invalidating<T>(client: QueryClient, run: () => Promise<APIPayload<T>>) {

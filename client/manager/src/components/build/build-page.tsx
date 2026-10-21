@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { APIRequestResult, unwrap } from '@polo/common/api/common';
 import { retrieveSessionHealthcheckAPI } from '@polo/common/api/session';
 import { useClipboard } from '@polo/common/components/hooks/use-clipboard';
-import { useMe } from '@polo/common/state/me';
+import { isUnauthorized, useMe, useVisitor } from '@polo/common/state/me';
 import {
     useAcknowledgeFailure, useFailedSession, useFailedSessionLogs, useGraph, useSession, useSessionActions, useSessionLogs,
 } from '@polo/common/state/queries';
@@ -40,11 +40,18 @@ export const BuildPage = () => {
     const returnPath = logsOnly ? catchall.slice(5) : catchall;
 
     const actions = useSessionActions();
+    const { visitor } = useVisitor();
     const [cancelled, setCancelled] = useState(false);
-    const live = useSessionLogs(uuid, !cancelled);
+    // Visitors (global.auth, public_sessions) may read the logs until the session started
+    const live = useSessionLogs(uuid, !cancelled, visitor);
     const building = live.status === SessionStatus.STARTING || live.status === SessionStatus.DEGRADED || live.status == null;
     const { data: session, error: sessionError } = useSession(uuid, building ? 2000 : false);
-    const gone = live.failed || (!!sessionError && !session);
+    // A visitor who may not follow this session (any more) goes to the app: Polo decides there
+    const shut = live.unauthorized || isUnauthorized(sessionError);
+    useEffect(() => {
+        if (shut) location.replace(`/${returnPath}${location.search}`);
+    }, [shut]);
+    const gone = !shut && (live.failed || (!!sessionError && !session));
     const { data: failed, isError: notFailed } = useFailedSession(uuid, gone);
     const { data: failedLogs } = useFailedSessionLogs(uuid, !!failed);
 
@@ -80,7 +87,8 @@ export const BuildPage = () => {
     };
     useEffect(() => {
         if (state !== 'ready' || logsOnly || redirecting) return;
-        if (seen.current.initial === SessionStatus.STARTED) {
+        // Visitors have nothing to stay for: the log stops with the start
+        if (seen.current.initial === SessionStatus.STARTED || visitor) {
             open();
             return;
         }
@@ -120,10 +128,17 @@ export const BuildPage = () => {
 /** FailurePage is the build page of a session that failed: /_polo_/session/failing/<uuid>. Opening it acknowledges the failure. */
 export const FailurePage = () => {
     const { uuid = '' } = useParams();
-    const { data: session, isError } = useFailedSession(uuid);
+    const { visitor, known } = useVisitor();
+    const { data: session, isError, error } = useFailedSession(uuid);
     const { data: logs } = useFailedSessionLogs(uuid);
     const { mutate: acknowledge } = useAcknowledgeFailure();
-    useEffect(() => acknowledge(uuid), [uuid]);
+    // Visitors read the failure; acknowledging it is for those who manage Polo
+    useEffect(() => {
+        if (known && !visitor) acknowledge(uuid);
+    }, [uuid, known, visitor]);
+    useEffect(() => {
+        if (isUnauthorized(error)) location.replace('/');
+    }, [error]);
     return <BuildView
         uuid={uuid}
         session={session}
@@ -170,9 +185,11 @@ const BuildView = (p: TViewProps) => {
     const copy = useClipboard();
     const actions = useSessionActions();
     const { data: me } = useMe();
-    const builder = !me || me.role === 'builder';
+    const { visitor, known } = useVisitor();
+    const builder = !visitor && (!me || me.role === 'builder');
     const { session, state, logs } = p;
-    const { data: graph } = useGraph(session?.applicationName);
+    // The history of the branches is for those who manage Polo
+    const { data: graph } = useGraph(known && !visitor ? session?.applicationName : undefined);
     const { data: healthcheck } = useQuery({
         queryKey: ['session', p.uuid, 'healthcheck'],
         queryFn: () => unwrap(retrieveSessionHealthcheckAPI(p.uuid)),
