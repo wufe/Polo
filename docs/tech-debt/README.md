@@ -45,3 +45,10 @@ Set status to `fixed`, strike the title, add the fixing commit. **Do not delete 
 |---|---|---|---|---|:--:|
 | TD-003 | Changing an application's `remote` in the configuration does not reach its existing clone (`<sessions>/<app>/_base` keeps fetching the old origin) until the clone is deleted or its origin set by hand (`git remote set-url origin …`) | gap | med | open | ✅ |
 
+### Review notes and the MCP server
+
+| ID | Title | Type | Sev | Status | Ver |
+|---|---|---|---|---|:--:|
+| TD-004 | What an agent writes through the MCP server (replies, resolutions) is signed with the name of the token it uses (`agentName`, `pkg/mcp/tools.go`): with a person's own builder token, as on the self-hosted instance (`simone`), the agent signs as that person and only the agent tag tells them apart. Fix: a builder token of its own for the agents (`name: claude` in `global.auth.tokens`, its secret in SelfHost's `polo/.env`, then `claude mcp add` with it); Polo could also sign with the client's name (`clientInfo` of `initialize`), which the stateless server does not keep | gap | low | open | ✅ |
+| TD-005 | A session still building when Polo stops is loaded again as alive and health-checked like a running one: with a fixed target (ibis on 12300) the session it was replacing answers, so it passes as started although its build was killed, and it keeps both alive (what it replaces is not saved, only for held sessions). Seen on the self-hosted instance (2026-10-21, a restart during an ibis build). Fix: give up (or rebuild) the sessions that never reached their serving step, saving the replaced UUIDs for every replacement (`pkg/startup-service.go`, `startSessions`) | debt | med | open | ✅ |
+

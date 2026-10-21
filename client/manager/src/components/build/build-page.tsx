@@ -11,7 +11,7 @@ import {
 import { ISession, ISessionLog, SessionStatus } from '@polo/common/state/types';
 import { managerConfiguration } from '@polo/common/utils/configuration';
 import {
-    IconAlertTriangle, IconArrowLeft, IconArrowUpRight, IconBox, IconCheck, IconChevronRight, IconClipboard, IconCode,
+    IconAlertTriangle, IconArrowLeft, IconArrowUpRight, IconArrowsExchange, IconBox, IconCheck, IconChevronRight, IconClipboard, IconCode,
     IconExternalLink, IconFileText, IconGitBranch, IconGitCommit, IconLink, IconLogout, IconPlayerPause, IconTag, IconTrash,
     PoloMark, TIcon,
 } from '../home/icons';
@@ -25,7 +25,7 @@ import './build.css';
 // xterm is only loaded with advanced_terminal_output
 const SessionTerminal = React.lazy(() => import('./terminal').then(m => ({ default: m.SessionTerminal })));
 
-type TState = 'building' | 'degraded' | 'ready' | 'failed' | 'cancelled' | 'stopped' | 'missing';
+type TState = 'building' | 'waiting' | 'degraded' | 'ready' | 'failed' | 'cancelled' | 'stopped' | 'missing';
 
 // Seconds before a session that just got ready opens
 const countdownFrom = 5;
@@ -70,6 +70,8 @@ export const BuildPage = () => {
     else if (live.status === SessionStatus.STARTED) state = 'ready';
     else if (live.status === SessionStatus.DEGRADED) state = 'degraded';
     else if (live.status === SessionStatus.STOPPING) state = 'stopped';
+    // Built: it waits for a builder to switch to it (recycle.replace: confirm)
+    else if (session?.awaitingConfirmation) state = 'waiting';
     else state = 'building';
 
     const logs = failed ? (failedLogs ?? live.logs) : live.logs;
@@ -108,6 +110,16 @@ export const BuildPage = () => {
         setCancelled(true);
         await actions.kill(uuid);
     };
+    // The session waiting to be switched to: it stops the running one, then starts
+    const [switching, setSwitching] = useState(false);
+    const confirm = async () => {
+        setSwitching(true);
+        const result = await actions.confirm(uuid);
+        if (result.result !== APIRequestResult.SUCCEEDED) setSwitching(false);
+    };
+    useEffect(() => {
+        if (state !== 'waiting') setSwitching(false);
+    }, [state]);
 
     return <BuildView
         uuid={uuid}
@@ -122,7 +134,9 @@ export const BuildPage = () => {
         redirecting={redirecting}
         onStay={() => setStayed(true)}
         onOpen={open}
-        onCancel={cancel} />;
+        onCancel={cancel}
+        switching={switching}
+        onConfirm={confirm} />;
 };
 
 /** FailurePage is the build page of a session that failed: /_polo_/session/failing/<uuid>. Opening it acknowledges the failure. */
@@ -166,12 +180,15 @@ type TViewProps = {
     onStay?    : () => void;
     onOpen?    : () => void;
     onCancel?  : () => void;
+    switching? : boolean;
+    onConfirm? : () => void;
 };
 
 type TButton = { label: string; icon: TIcon; kind: 'open' | 'err' | 'ghost'; run: () => void };
 
 const ring = {
     building : { color: '#dcd7dc', style: 'dashed' as const, spin: true },
+    waiting  : { color: '#a8a0ff', style: 'solid' as const, spin: false },
     degraded : { color: '#e07a6c', style: 'dashed' as const, spin: true },
     ready    : { color: '#8fc79c', style: 'solid' as const, spin: false },
     failed   : { color: '#e07a6c', style: 'solid' as const, spin: false },
@@ -237,6 +254,18 @@ const BuildView = (p: TViewProps) => {
             banner = { title: titles[progress.phase], sub: p.logsOnly ? 'Following the build log' : 'You’ll be taken into the app as soon as it answers', tone: 'neutral', actions: [] };
             break;
         }
+        case 'waiting':
+            banner = {
+                title: p.switching ? 'Switching…' : 'Built · waiting for a switch',
+                sub: p.switching ? 'The running session stops, then this one starts'
+                    : builder ? 'The running session serves until you switch: it stops, then this one starts' : 'The running session serves until a builder switches to this one',
+                tone: 'neutral',
+                actions: builder && !p.switching ? [
+                    button('All sessions', IconArrowLeft, 'ghost', goHome),
+                    button('Switch now', IconArrowsExchange, 'open', () => p.onConfirm?.()),
+                ] : [],
+            };
+            break;
         case 'degraded':
             banner = {
                 title: max ? `Health check failing · attempt ${attempt} of ${max}` : 'Health check failing',
@@ -334,7 +363,7 @@ const BuildView = (p: TViewProps) => {
 
                 <main className="pb-main">
                     <div className={`pb-banner --${banner.tone}`} role="status">
-                        <span className={`pb-ring ${r.spin ? '--spin' : ''}`} style={{ borderColor: r.color, borderStyle: r.style }} />
+                        <span className={`pb-ring ${r.spin ? '--spin' : ''} ${state === 'waiting' ? '--breathe' : ''}`} style={{ borderColor: r.color, borderStyle: r.style }} />
                         <div className="text">
                             <span className="title">{banner.title}</span>
                             <span className="sub">{banner.sub}</span>

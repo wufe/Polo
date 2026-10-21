@@ -19,7 +19,13 @@ import (
 var (
 	ErrWrongSessionState error = runtime.ErrWrongSessionState
 	ErrCommandFailed     error = errors.New("Command failed")
+	// errHeld stops a start right before it serves: it waits for a confirmation
+	errHeld = errors.New("waiting for a confirmation")
 )
+
+// heldPoll is how often the held sessions are looked at: one left with nothing alive to
+// replace (the running session stopped, failed or was deleted) starts by itself
+var heldPoll = 2 * time.Second
 
 type SessionBuildWorker struct {
 	global             *models.GlobalConfiguration
@@ -57,6 +63,56 @@ func NewSessionBuildWorker(
 
 func (w *SessionBuildWorker) Start() {
 	w.startAcceptingNewSessionRequests()
+	w.startAcceptingConfirmations()
+	w.watchHeldSessions()
+}
+
+// startAcceptingConfirmations starts the held sessions a builder switched to
+func (w *SessionBuildWorker) startAcceptingConfirmations() {
+	go func() {
+		for session := range w.mediator.ConfirmSession.Chan {
+			session.LogInfo([]byte("Switching to this session: confirmed"))
+			go w.serveHeld(session)
+		}
+	}()
+}
+
+// watchHeldSessions starts the held sessions that have nothing alive left to replace: a
+// confirmation would stop nothing
+func (w *SessionBuildWorker) watchHeldSessions() {
+	go func() {
+		ticker := time.NewTicker(heldPoll)
+		defer ticker.Stop()
+		for range ticker.C {
+			for _, session := range w.sessionStorage.GetAllAliveSessions() {
+				if !session.IsHeld() || anyAlive(session.GetReplaces()) {
+					continue
+				}
+				session.LogInfo([]byte("The session it waited to replace is gone: starting"))
+				go w.serveHeld(session)
+			}
+		}
+	}()
+}
+
+func anyAlive(sessions []*models.Session) bool {
+	for _, s := range sessions {
+		if s.IsAlive() {
+			return true
+		}
+	}
+	return false
+}
+
+// serveHeld starts a held session: it stops the sessions it replaces, then runs its commands
+// from the one serving it (the ones before ran already). A session confirmed twice starts once.
+func (w *SessionBuildWorker) serveHeld(session *models.Session) {
+	if !session.Unhold() {
+		return
+	}
+	w.sessionStorage.Update(session)
+	session.GetEventBus().PublishEvent(models.SessionEventTypeConfirmed, session)
+	w.startSession(session, true)
 }
 
 func (w *SessionBuildWorker) startAcceptingNewSessionRequests() {
@@ -265,6 +321,12 @@ func (w *SessionBuildWorker) acceptSessionBuild(input *queues.SessionBuildInput)
 
 func (w *SessionBuildWorker) buildSession(session *models.Session) {
 	session.GetEventBus().PublishEvent(models.SessionEventTypeBuildStarted, session)
+	w.startSession(session, false)
+}
+
+// startSession builds a session and starts it; resumed starts a held session once confirmed:
+// its folder is ready and its commands ran up to the one serving it
+func (w *SessionBuildWorker) startSession(session *models.Session, resumed bool) {
 	conf := session.GetConfiguration()
 	appStartupTimeout := conf.Startup.Timeout
 	appHealthcheck := conf.Healthcheck
@@ -288,18 +350,21 @@ func (w *SessionBuildWorker) buildSession(session *models.Session) {
 		close(quit)
 	}
 
-	calcBuildMetrics := models.NewMetricsForSession(session)("Build (total)")
-	session.GetEventBus().PublishEvent(models.SessionEventTypePreparingFolders, session)
-	err := w.prepareFolders(session)
-	if err != nil {
-		session.LogError([]byte(fmt.Sprintf("Could not build session commit structure: %s", err.Error())))
-		session.SetKillReason(models.KillReasonBuildFailed)
-		session.GetEventBus().PublishEvent(models.SessionEventTypePreparingFoldersFailed, session)
-		abort()
-		w.mediator.CleanSession.Enqueue(session, models.SessionStatusStartFailed)
-		return
+	calcBuildMetrics := func() {}
+	if !resumed {
+		calcBuildMetrics = models.NewMetricsForSession(session)("Build (total)")
+		session.GetEventBus().PublishEvent(models.SessionEventTypePreparingFolders, session)
+		err := w.prepareFolders(session)
+		if err != nil {
+			session.LogError([]byte(fmt.Sprintf("Could not build session commit structure: %s", err.Error())))
+			session.SetKillReason(models.KillReasonBuildFailed)
+			session.GetEventBus().PublishEvent(models.SessionEventTypePreparingFoldersFailed, session)
+			abort()
+			w.mediator.CleanSession.Enqueue(session, models.SessionStatusStartFailed)
+			return
+		}
+		w.sessionStorage.Update(session)
 	}
-	w.sessionStorage.Update(session)
 
 	// Cleanup on context done
 	go func() {
@@ -317,7 +382,15 @@ func (w *SessionBuildWorker) buildSession(session *models.Session) {
 			}
 		}
 	}()
-	healthcheckingStarted, err := w.execCommands(sessionStartContext, session, conf)
+	healthcheckingStarted, err := w.execCommands(sessionStartContext, session, conf, resumed)
+	if errors.Is(err, errHeld) {
+		// Built: it waits, with nothing running, for a builder to switch to it
+		calcBuildMetrics()
+		w.sessionStorage.Update(session)
+		session.GetEventBus().PublishEvent(models.SessionEventTypeHeld, session)
+		confirm()
+		return
+	}
 	if err != nil {
 		if err == ErrWrongSessionState {
 			if session.GetKillReason() == models.KillReasonNone {
@@ -384,9 +457,13 @@ func (w *SessionBuildWorker) prepareFolders(session *models.Session) error {
 	return err
 }
 
-func (w *SessionBuildWorker) execCommands(ctx context.Context, session *models.Session, conf models.ApplicationConfiguration) (healthcheckingStarted bool, err error) {
+func (w *SessionBuildWorker) execCommands(ctx context.Context, session *models.Session, conf models.ApplicationConfiguration, resumed bool) (healthcheckingStarted bool, err error) {
 	session.GetEventBus().PublishEvent(models.SessionEventTypeCommandsExecutionStarted, session)
-	calcCommandMetrics := models.NewMetricsForSession(session)("Startup commands")
+	metric := "Startup commands"
+	if resumed {
+		metric = "Startup commands (after the switch)"
+	}
+	calcCommandMetrics := models.NewMetricsForSession(session)(metric)
 	defer calcCommandMetrics()
 
 	sessionRuntime, err := w.runtimes.For(session)
@@ -409,8 +486,12 @@ func (w *SessionBuildWorker) execCommands(ctx context.Context, session *models.S
 			if !conf.Recycle.StopsFirst() {
 				return nil
 			}
+			if !resumed && conf.Recycle.Confirms() && w.hold(session) {
+				return errHeld
+			}
 			return w.stopReplaced(ctx, session)
 		},
+		FromServing: resumed,
 	})
 	return healthcheckingStarted, err
 }
@@ -425,6 +506,36 @@ func stoppingFirst(replaced []*models.Session) int {
 		}
 	}
 	return count
+}
+
+// hold makes session wait for a builder to switch to it before it replaces the alive sessions
+// it replaces (recycle.replace: confirm). Another held session among them stops now: it never
+// served, and this one is newer. False when nothing alive is left to replace: it starts.
+func (w *SessionBuildWorker) hold(session *models.Session) bool {
+	waiting := []*models.Session{}
+	for _, replaced := range session.GetReplaces() {
+		if !replaced.IsAlive() {
+			continue
+		}
+		if replaced.IsHeld() {
+			session.LogInfo([]byte(fmt.Sprintf("Stopping session %s, which waited to replace the running one: this one is newer", replaced.UUID)))
+			replaced.LogInfo([]byte(fmt.Sprintf("Stopping: session %s, of a newer commit, waits in its place", session.UUID)))
+			replaced.SetKillReason(models.KillReasonReplaced)
+			replaced.SetReplacedBy(session)
+			w.mediator.DestroySession.Enqueue(replaced, nil)
+			continue
+		}
+		waiting = append(waiting, replaced)
+	}
+	if len(waiting) == 0 {
+		return false
+	}
+	session.Hold(waiting)
+	for _, replaced := range waiting {
+		session.LogInfo([]byte(fmt.Sprintf("Built: waiting for a builder to switch to it (recycle.replace: confirm); session %s serves meanwhile", replaced.UUID)))
+		replaced.LogInfo([]byte(fmt.Sprintf("Session %s, of commit %s, is built and waits for a builder to switch to it", session.UUID, session.CommitID)))
+	}
+	return true
 }
 
 // replacedStopPoll is how often stopReplaced looks at the status of a session it stops

@@ -52,6 +52,18 @@ func (w *SessionDestroyWorker) DestroySession(session *models.Session, callback 
 		cancel()
 	}
 
+	// A held session never served: nothing of it runs (recycle.replace: confirm)
+	if session.Unhold() {
+		session.LogInfo([]byte("Stopped while it waited for a confirmation"))
+		go func() {
+			w.mediator.CleanSession.Enqueue(session, models.SessionStatusStopped)
+			if callback != nil {
+				callback(session)
+			}
+		}()
+		return
+	}
+
 	go func() {
 		sessionStopContext, cancelSessionStop := context.WithTimeout(context.Background(), sessionStopTimeout)
 		defer cancelSessionStop()

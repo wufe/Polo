@@ -43,6 +43,9 @@ type StartHooks struct {
 	// the first command when there is neither), before the release install with kubernetes.
 	// Start fails with its error.
 	BeforeServing func() error
+	// FromServing starts at that point: what comes before it ran already (a session that waited
+	// there for a confirmation, recycle.replace: confirm, and resumes after Polo restarted)
+	FromServing bool
 }
 
 // Done calls StepDone, if set

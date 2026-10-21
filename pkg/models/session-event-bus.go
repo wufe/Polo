@@ -21,6 +21,9 @@ const (
 	SessionEventTypeCleanCommandExecution    SessionEventType = "clean_command_execution"
 	SessionEventTypeSessionAvailable         SessionEventType = "session_available"
 	SessionEventTypeSessionStarted           SessionEventType = "session_started"
+	// Built, it waits for a builder to switch to it (recycle.replace: confirm); then confirmed
+	SessionEventTypeHeld      SessionEventType = "held"
+	SessionEventTypeConfirmed SessionEventType = "confirmed"
 )
 
 type SessionEventType string

@@ -45,4 +45,8 @@ type SessionStatus struct {
 	Age        int    `json:"age"`
 	KillReason string `json:"killReason"`
 	ReplacedBy string `json:"replacedBy"`
+	// AwaitingConfirmation: built, it waits for a builder to switch to it (recycle.replace: confirm)
+	AwaitingConfirmation bool `json:"awaitingConfirmation,omitempty"`
+	// PendingReplacement is the session waiting for a confirmation to replace this one
+	PendingReplacement string `json:"pendingReplacement,omitempty"`
 }

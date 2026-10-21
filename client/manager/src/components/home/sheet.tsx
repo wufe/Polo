@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { IGraph, IGraphCommit, ISession } from '@polo/common/state/types';
 import {
-    IconAlertTriangle, IconArrowRight, IconArrowUpRight, IconBox, IconChevronDown, IconChevronUp, IconClipboard,
+    IconAlertTriangle, IconArrowRight, IconArrowsExchange, IconArrowUpRight, IconBox, IconChevronDown, IconChevronUp, IconClipboard,
     IconCode, IconFileText, IconGitBranch, IconGitCommit, IconGitCompare, IconGitFork, IconShare2, IconTag, IconTrash, IconX,
 } from './icons';
 import { colors, elapsed, firstLine, hoursAgo, IBoardSession, phaseLabels, rel, shortDate, short, timeLeft } from './model';
@@ -26,6 +26,7 @@ type TProps = {
     onClose   : () => void;
     onSelect  : (ref: string | null, hash: string, commit?: IGraphCommit) => void;
     onEnter   : (s: IBoardSession) => void;
+    onSwitch  : (s: IBoardSession) => void;
     onWatch   : (s: IBoardSession) => void;
     onLogs    : (uuid: string) => void;
     onJSON    : (uuid: string) => void;
@@ -76,7 +77,8 @@ export const Sheet = (p: TProps) => {
     const list = ref && !isTag ? (ref.main ? ref.commits.slice(-6) : ref.commits).slice().reverse() : [c];
     const other = ref && !isTag && !session ? sessions.find(s => s.session.checkout === ref.name && s.hash !== c.hash && !s.alias) : undefined;
     const building = session?.state === 'building';
-    const live = session && session.state !== 'building';
+    const waiting = session?.state === 'waiting';
+    const live = session && session.state !== 'building' && session.state !== 'waiting';
     const progress = useBuildProgress(session?.uuid, !!building);
     const headOfRef = ref && ref.head === c.hash;
     const checkout = headOfRef ? ref!.name : c.hash;
@@ -85,7 +87,7 @@ export const Sheet = (p: TProps) => {
 
     // Enter does what the sheet offers first
     p.primary.current = !session ? (canCreate ? () => p.onCreate(checkout, label, c.hash) : null)
-        : live ? () => p.onEnter(session) : null;
+        : live ? () => p.onEnter(session) : waiting && p.builder ? () => p.onSwitch(session) : null;
 
     const fork = ref && !isTag && !ref.main && ref.fork ? ref.fork : '';
 
@@ -166,6 +168,26 @@ export const Sheet = (p: TProps) => {
                             p.onKill(session);
                         }}><IconTrash className="icon" />{armed ? 'Click again to delete' : 'Delete'}</button>}
                     </div>
+                </>}
+
+                {waiting && <>
+                    <div className="ph-line">
+                        <span className="ph-running" style={{ color: colors.waiting }}>
+                            <i style={{ borderColor: colors.waiting }} />
+                            Session {session.id} is built and waits for a switch
+                        </span>
+                    </div>
+                    {p.builder && <button className="ph-primary" onClick={() => p.onSwitch(session)}>Switch now <IconArrowsExchange className="icon" /></button>}
+                    <div className="ph-tools">
+                        <button className="ph-tool" onClick={() => p.onLogs(session.uuid)}><IconFileText className="icon" />Build logs</button>
+                        <button className="ph-tool" onClick={() => p.onJSON(session.uuid)}><IconCode className="icon" />JSON API</button>
+                        {p.builder && <button className={`ph-tool --danger ${armed ? '--armed' : ''}`} onClick={() => {
+                            if (!armed) return setArmed(true);
+                            setArmed(false);
+                            p.onKill(session);
+                        }}><IconTrash className="icon" />{armed ? 'Click again to delete' : 'Delete'}</button>}
+                    </div>
+                    <span className="ph-note">{p.builder ? 'Switching stops the running session, then starts this one.' : 'A builder switches to it: the running session serves until then.'}</span>
                 </>}
 
                 {building && <>

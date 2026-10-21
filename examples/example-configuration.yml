@@ -112,7 +112,10 @@ applications:
       # How a new commit of a watched branch replaces its session: overlap (default) starts the new
       # one next to the old one, which stops once the new one is ready; stop_first builds the new one,
       # then stops the old one right before the server starts (the first fire_and_forget or
-      # start_healthchecking command), for applications that cannot run twice at once
+      # start_healthchecking command), for applications that cannot run twice at once; confirm is
+      # stop_first waiting, built, for a builder to switch to it (the manager, the build page, or the
+      # helper, whose ring breathes meanwhile): the old session serves until then, a restart of Polo
+      # waits again, a newer commit takes its place, and it starts by itself if the old one is gone
       # replace: stop_first
     max_concurrent_sessions: 5
     commands:

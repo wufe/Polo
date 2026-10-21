@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { IGraph, IGraphCommit, ISession } from '@polo/common/state/types';
 import {
-    IconAlertTriangle, IconArrowUpRight, IconBox, IconClipboard, IconCode, IconFileText, IconLink, IconMessage, IconTrash, TIcon,
+    IconAlertTriangle, IconArrowsExchange, IconArrowUpRight, IconBox, IconClipboard, IconCode, IconFileText, IconLink, IconMessage, IconTrash, TIcon,
 } from './icons';
 import { IBoardSession, rel, short } from './model';
 
@@ -15,6 +15,7 @@ type TProps = {
     builder  : boolean;
     onClose  : () => void;
     onEnter  : (s: IBoardSession) => void;
+    onSwitch : (s: IBoardSession) => void;
     onCopy   : (label: string, path: string) => void;
     onOpen   : (ref: string | null, hash: string, commit?: IGraphCommit) => void;
     onLogs   : (uuid: string) => void;
@@ -59,11 +60,13 @@ export const SessionMenu = (p: TProps) => {
         session = p.sessions.find(x => x.uuid === p.target.uuid);
         if (!session) return null;
         const s = session;
-        const building = s.state === 'building';
+        // Not serving yet: building, or built and waiting for a switch
+        const building = s.state === 'building' || s.state === 'waiting';
         const ref = refOf(s.hash, s.session.checkout);
         title = s.replaces ? 'Replacement build' : s.name;
         sub = `${s.sha} · ${s.id}`;
         if (!building) items.push({ icon: IconArrowUpRight, label: 'Open the app', run: () => p.onEnter(s) }, { divider: true });
+        if (s.state === 'waiting' && p.builder) items.push({ icon: IconArrowsExchange, label: 'Switch to it now', run: () => p.onSwitch(s) }, { divider: true });
         if (!building && s.session.smartURL && !s.alias) items.push({ icon: IconClipboard, label: 'Copy link', run: () => p.onCopy('Link', s.session.smartURL) });
         if (!building) items.push({ icon: IconLink, label: 'Copy permalink', run: () => p.onCopy('Permalink', s.session.permalink) });
         items.push(

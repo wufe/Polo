@@ -70,6 +70,8 @@ func NewHandler(
 	router.GET("/_polo_/api/session/:uuid/status/integrations", h.getSessionIntegrationsStatus(query))
 	router.GET("/_polo_/api/session/:uuid/healthcheck", h.getSessionHealthcheck(query))
 	router.POST("/_polo_/api/session/:uuid/track", h.trackSession(query))
+	// A held session (recycle.replace: confirm): switch to it
+	router.POST("/_polo_/api/session/:uuid/confirm", h.confirmSession(request))
 	router.DELETE("/_polo_/api/session/:uuid/track", h.untrackSession())
 	router.GET("/_polo_/api/session/:uuid/logs/:last_log", h.getSessionLogsAndStatus(query))
 	router.GET("/_polo_/api/session/:uuid/logs", h.getSessionPTY(query, logger))
@@ -147,10 +149,32 @@ func (h *Handler) getSession(query *services.QueryService) httprouter.Handle {
 	}
 }
 
+func (h *Handler) confirmSession(request *services.RequestService) httprouter.Handle {
+	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
+		write := h.r.Write(w)
+		if !auth.CanBuild(r) {
+			write(h.r.Forbidden("only builders may switch sessions"))
+			return
+		}
+		switch err := request.ConfirmSession(p.ByName("uuid")); err {
+		case nil:
+			write(h.r.Ok(nil))
+		case services.ErrSessionNotFound:
+			write(h.r.NotFound())
+		default:
+			write(h.r.Conflict(err.Error()))
+		}
+	}
+}
+
 func (h *Handler) getSessionStatus(query *services.QueryService) httprouter.Handle {
 	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
 		uuid := p.ByName("uuid")
 		age, err := query.GetSessionStatus(uuid)
+		if auth.FromRequest(r) == nil {
+			// Visitors (public_helper) cannot switch: the session waiting to replace theirs is not theirs to know
+			age.PendingReplacement = ""
+		}
 
 		var c []byte
 		var s int

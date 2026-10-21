@@ -260,6 +260,8 @@ body:has(> #app > .ph) { background: #18171a; }
 .ph-act.--running { border-color: #3f6249; background: #1b2920; color: #b2e0bc; }
 .ph-act.--building { border-color: #4a444d; background: #232126; color: var(--text-2); }
 .ph-act.--failed { border-color: #6a3a35; background: #2b1b1b; color: #f2a39a; }
+/* Built, waiting for a builder to switch to it (recycle.replace: confirm) */
+.ph-act.--waiting { border-color: #4f4a86; background: #1e1d2e; color: #cdc8ff; }
 .ph-more { flex: none; width: 34px; height: 32px; display: flex; align-items: center; justify-content: center; border-radius: 6px; color: var(--text-2); }
 .ph-more:hover { background: var(--wash); color: var(--text); }
 .ph-more .icon { width: 18px; height: 18px; }
@@ -271,6 +273,14 @@ body:has(> #app > .ph) { background: #18171a; }
 .ph-sub.--replacement .ph-sub-name { padding-left: 54px; }
 .ph-ring { flex: none; width: 14px; height: 14px; border-radius: 50%; border: 2px solid; }
 .ph-ring.--building { border-style: dashed; animation: ph-spin-self 2.4s linear infinite; }
+.ph-ring.--waiting { animation: ph-breathe 2.6s ease-in-out infinite; }
+@keyframes ph-breathe {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(168, 160, 255, 0.15), 0 0 4px 1px rgba(168, 160, 255, 0.2); }
+    50% { box-shadow: 0 0 0 3px rgba(168, 160, 255, 0.22), 0 0 12px 4px rgba(168, 160, 255, 0.4); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .ph-ring.--waiting { animation: none; box-shadow: 0 0 6px 2px rgba(168, 160, 255, 0.3); }
+}
 .ph-sub-title { flex: none; font-size: 13px; font-weight: 600; white-space: nowrap; }
 .ph-sub-id { flex: none; font-family: var(--mono); font-size: 11px; color: var(--faint); }
 .ph-sub-rel { min-width: 0; font-size: 12px; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

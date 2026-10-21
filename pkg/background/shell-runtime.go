@@ -27,6 +27,9 @@ func (r *shellRuntime) Start(ctx context.Context, session *models.Session, hooks
 func runCommands(ctx context.Context, commands SessionCommandExecution, session *models.Session, list []models.Command, hooks runtime.StartHooks) error {
 	serving := servingCommand(list)
 	for i, command := range list {
+		if hooks.FromServing && i < serving {
+			continue
+		}
 		if ctx.Err() != nil {
 			return context.Canceled
 		}

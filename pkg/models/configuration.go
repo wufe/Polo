@@ -282,26 +282,35 @@ type Recycle struct {
 	// Replace is how a new commit of a watched branch replaces its running session:
 	// overlap (the default) starts the new session next to the old one and stops the old one
 	// once the new one is ready; stop_first stops the old one right before the new one starts
-	// serving, for applications that cannot run twice at once (one database, one data folder)
+	// serving, for applications that cannot run twice at once (one database, one data folder);
+	// confirm is stop_first, waiting before that for a builder to switch to the new one
 	Replace string `yaml:"replace" json:"replace,omitempty"`
 }
 
 const (
 	ReplaceOverlap   = "overlap"
 	ReplaceStopFirst = "stop_first"
+	ReplaceConfirm   = "confirm"
 )
 
 // StopsFirst tells whether the sessions replaced by a new one stop before it starts serving
+// (stop_first, and confirm once confirmed)
 func (r Recycle) StopsFirst() bool {
-	return r.Replace == ReplaceStopFirst
+	return r.Replace == ReplaceStopFirst || r.Replace == ReplaceConfirm
+}
+
+// Confirms tells whether a new session replacing others waits, built, for a builder to switch
+// to it (recycle.replace: confirm)
+func (r Recycle) Confirms() bool {
+	return r.Replace == ReplaceConfirm
 }
 
 func validateReplace(replace string, location string) error {
 	switch replace {
-	case "", ReplaceOverlap, ReplaceStopFirst:
+	case "", ReplaceOverlap, ReplaceStopFirst, ReplaceConfirm:
 		return nil
 	}
-	return fmt.Errorf("%s.recycle.replace %q: use overlap (the default) or stop_first", location, replace)
+	return fmt.Errorf("%s.recycle.replace %q: use overlap (the default), stop_first or confirm", location, replace)
 }
 
 type Commands struct {

@@ -117,9 +117,14 @@ type Session struct {
 	Metrics         []Metric                     `json:"metrics"`
 	Integrations    *integrations_models.Session `json:"integrations"`
 	// Background are the commands left running for the session (fire_and_forget)
-	Background     []BackgroundProcess `json:"background,omitempty"`
-	Context        *contextStore       `json:"-"`
-	L4Forwards     []*L4Forward        `json:"-"`
+	Background []BackgroundProcess `json:"background,omitempty"`
+	// Held is set on a new commit of a branch with recycle.replace: confirm, built and waiting
+	// for a builder to switch to it: confirmed, it stops the sessions it replaces (HeldReplaces,
+	// their UUIDs) and starts serving. Both are kept, so that a restart waits again
+	Held           bool          `json:"held,omitempty"`
+	HeldReplaces   []string      `json:"heldReplaces,omitempty"`
+	Context        *contextStore `json:"-"`
+	L4Forwards     []*L4Forward  `json:"-"`
 	logs           []Log
 	shortUUID      string
 	createdAt      time.Time
@@ -128,8 +133,10 @@ type Session struct {
 	startupRetries int
 	killReason     KillReason
 	// If set, states that this session replaces a previous one
-	replaces               []*Session
-	replacedBy             *Session
+	replaces   []*Session
+	replacedBy *Session
+	// heldBy is the held session waiting to replace this one (recycle.replace: confirm)
+	heldBy                 *Session
 	diagnostics            []DiagnosticsData
 	bus                    *SessionLifetimeEventBus
 	log                    logging.Logger
@@ -370,6 +377,60 @@ func (session *Session) GetReplacedBy() *Session {
 	return session.replacedBy
 }
 
+// Hold marks the session as built and waiting for a builder to switch to it, in place of
+// replaced (recycle.replace: confirm); each of them knows it is waited on
+func (session *Session) Hold(replaced []*Session) {
+	uuids := make([]string, 0, len(replaced))
+	for _, r := range replaced {
+		uuids = append(uuids, r.UUID)
+	}
+	session.Lock()
+	session.Held = true
+	session.HeldReplaces = uuids
+	session.replaces = replaced
+	session.Unlock()
+	for _, r := range replaced {
+		r.Lock()
+		r.heldBy = session
+		r.Unlock()
+	}
+}
+
+// Unhold ends the wait of a held session: false when it was not held (confirmed already)
+func (session *Session) Unhold() bool {
+	session.Lock()
+	if !session.Held {
+		session.Unlock()
+		return false
+	}
+	session.Held = false
+	session.HeldReplaces = nil
+	replaced := session.replaces
+	session.Unlock()
+	for _, r := range replaced {
+		r.Lock()
+		if r.heldBy == session {
+			r.heldBy = nil
+		}
+		r.Unlock()
+	}
+	return true
+}
+
+// IsHeld tells whether the session waits for a builder to switch to it
+func (session *Session) IsHeld() bool {
+	session.RLock()
+	defer session.RUnlock()
+	return session.Held
+}
+
+// GetHeldBy returns the held session waiting to replace this one, nil when there is none
+func (session *Session) GetHeldBy() *Session {
+	session.RLock()
+	defer session.RUnlock()
+	return session.heldBy
+}
+
 // GetConfiguration allows to retrieve the CURRENT configuration in a thread-safe manner.
 // This configuration gets replaced whenever there's an update by the user.
 // So it is advisable to not store indefinitely this configuration, but to ask for it when needed
@@ -600,6 +661,7 @@ func (session *Session) ReleaseResources() {
 	session.Metrics = []Metric{}
 	session.replaces = []*Session{}
 	session.replacedBy = nil
+	session.heldBy = nil
 	session.L4Forwards = nil
 }
 

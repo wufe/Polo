@@ -213,6 +213,8 @@ func isMainApplication(conf models.ApplicationConfiguration, owner string) bool 
 // Used for retrieving a default session if no session is being tracked
 func (h *Handler) getMainSession(owner string) *models.Session {
 	sessions := h.sessionStorage.GetAllAliveSessions()
+	// A held session (recycle.replace: confirm) only when nothing else serves the branch
+	var held *models.Session
 	for _, s := range sessions {
 		conf := s.GetConfiguration()
 		// Its application is the one of the host, or the default one
@@ -222,11 +224,17 @@ func (h *Handler) getMainSession(owner string) *models.Session {
 			s.RUnlock()
 			// Its branch is marked as "main"
 			if conf.Branches.BranchIsMain(checkout, h.logger) {
+				if s.IsHeld() {
+					if held == nil {
+						held = s
+					}
+					continue
+				}
 				return s
 			}
 		}
 	}
-	return nil
+	return held
 }
 
 // serveNowhere answers a request no session serves: it goes to the manager. Visitors who did

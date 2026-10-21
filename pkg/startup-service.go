@@ -263,6 +263,10 @@ func (s *Startup) loadSessions() {
 
 func (s *Startup) startSessions() {
 	for _, session := range s.sesStorage.GetAllAliveSessions() {
+		// A held session runs nothing yet: it waits for a confirmation (recycle.replace: confirm)
+		if session.IsHeld() {
+			continue
+		}
 		if s.runtimes != nil {
 			if sessionRuntime, err := s.runtimes.For(session); err == nil {
 				sessionRuntime.Resume(session)

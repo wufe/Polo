@@ -11,6 +11,8 @@ type Mediator struct {
 	HealthcheckSession queues.SessionHealthcheckQueue
 	ApplicationInit    queues.ApplicationInitQueue
 	ApplicationFetch   queues.ApplicationFetchQueue
+	// ConfirmSession starts the held sessions a builder switched to (the build worker reads it)
+	ConfirmSession queues.SessionConfirmQueue
 }
 
 func NewMediator(
@@ -32,5 +34,6 @@ func NewMediator(
 		HealthcheckSession: healthcheck,
 		ApplicationInit:    init,
 		ApplicationFetch:   fetch,
+		ConfirmSession:     queues.NewSessionConfirm(),
 	}
 }

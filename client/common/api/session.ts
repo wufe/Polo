@@ -23,6 +23,11 @@ export function trackSessionAPI(uuid: string) {
     return request<void>('POST', `/_polo_/api/session/${uuid}/track`);
 }
 
+/** confirmSessionAPI switches to a session waiting for a confirmation (recycle.replace: confirm) */
+export function confirmSessionAPI(uuid: string) {
+    return request<void>('POST', `/_polo_/api/session/${uuid}/confirm`);
+}
+
 export function untrackSessionAPI() {
     return request<void>('DELETE', `/_polo_/api/session/<none>/track`);
 }

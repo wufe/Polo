@@ -19,6 +19,8 @@ export const colors = {
     tag: '#bbb4bb',
     running: '#8fc79c',
     building: '#dcd7dc',
+    // Built, waiting for a builder to switch to it (recycle.replace: confirm)
+    waiting: '#a8a0ff',
     failed: '#e07a6c',
     lanes: ['#a796c4', '#7fb5bf', '#9fb58a', '#8fa3c9', '#c79bb4', '#b9a98a'],
 };
@@ -71,7 +73,8 @@ export interface IBoardSession {
     name    : string;
     /** Built from a bare commit: its name is an alias */
     alias   : boolean;
-    state   : 'running' | 'building' | 'degraded' | 'stopping';
+    /** waiting: built, it waits for a builder to switch to it (recycle.replace: confirm) */
+    state   : 'running' | 'building' | 'waiting' | 'degraded' | 'stopping';
     /** Seconds left, null when it never expires */
     secs    : number | null;
     /** Seconds since it was requested */
@@ -83,7 +86,8 @@ export interface IBoardSession {
 }
 
 export function boardSession(session: ISession, all: ISession[], now: number, receivedAt: number): IBoardSession {
-    const state = session.status === SessionStatus.STARTING ? 'building'
+    const state = session.awaitingConfirmation ? 'waiting'
+        : session.status === SessionStatus.STARTING ? 'building'
         : session.status === SessionStatus.DEGRADED ? 'degraded'
         : session.status === SessionStatus.STOPPING ? 'stopping'
         : 'running';

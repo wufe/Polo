@@ -133,8 +133,10 @@ func (r *Runtime) Start(ctx context.Context, session *models.Session, hooks runt
 	conf := session.GetConfiguration()
 
 	// Host commands first (an image to build): the healthcheck waits for the release
-	if err := r.shell.Start(ctx, session, runtime.StartHooks{StepDone: hooks.StepDone}); err != nil {
-		return err
+	if !hooks.FromServing {
+		if err := r.shell.Start(ctx, session, runtime.StartHooks{StepDone: hooks.StepDone}); err != nil {
+			return err
+		}
 	}
 
 	ns := namespace(session)

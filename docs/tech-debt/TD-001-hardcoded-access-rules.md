@@ -42,6 +42,10 @@ A visitor, with `public_sessions: true`:
 The review notes (`pkg/http/rest/notes.go`, and the MCP server `pkg/mcp`): viewers read them, builders
 write, answer, resolve and delete them (any note, not only their own).
 
+A session waiting for a confirmation (`recycle.replace: confirm`): only builders switch to it; visitors
+never learn of it (the status of their session hides `pendingReplacement`), and the helper of viewers
+does not show it.
+
 The server side lives in `pkg/auth/visitors.go` (the rules) and `pkg/app.go` (the session lookup it uses).
 The client mirrors it: `client/common/state/me.ts` (`useVisitor`: `/_polo_/auth/me` answers 401),
 `client/common/api/common.ts` (no sign-in redirect on the session pages), and the build page

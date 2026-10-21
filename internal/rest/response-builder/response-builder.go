@@ -44,6 +44,14 @@ func (b *ResponseBuilder) Forbidden(reason string) ([]byte, int) {
 	}, 403)
 }
 
+// Conflict answers a request the state of what it names does not allow (now)
+func (b *ResponseBuilder) Conflict(reason string) ([]byte, int) {
+	return b.BuildResponse(ResponseObjectWithFailingReason{
+		ResponseObject{"Conflict"},
+		reason,
+	}, 409)
+}
+
 func (b *ResponseBuilder) Ok(obj interface{}) ([]byte, int) {
 	return b.BuildResponse(ResponseObjectWithResult{
 		ResponseObject{"Ok"},

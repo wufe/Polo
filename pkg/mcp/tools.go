@@ -240,7 +240,7 @@ func noteFailure(id string, err error) *mcp.CallToolResult {
 }
 
 // agentName signs what the agents write: the name of the token they use ("agent" without
-// global.auth, where nobody signs in)
+// global.auth, where nobody signs in); with a person's token, that person's name (see TD-004)
 func agentName(identity *auth.Identity) string {
 	if identity != nil && identity.Name != "" {
 		return identity.Name

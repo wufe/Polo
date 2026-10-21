@@ -1,7 +1,7 @@
 import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { IGraph, IGraphCommit, ISession } from '@polo/common/state/types';
 import {
-    IconAlertTriangle, IconArrowUpRight, IconBox, IconChevronDown, IconChevronUp, IconDots, IconEye, IconGitBranch,
+    IconAlertTriangle, IconArrowsExchange, IconArrowUpRight, IconBox, IconChevronDown, IconChevronUp, IconDots, IconEye, IconGitBranch,
     IconGitMerge, IconTag,
 } from './icons';
 import { MenuTarget } from './menu';
@@ -33,6 +33,8 @@ type TProps = {
     onOpen      : (ref: string | null, hash: string, commit?: IGraphCommit) => void;
     onEnter     : (s: IBoardSession) => void;
     onWatch     : (s: IBoardSession) => void;
+    /** Switch to a session waiting for a confirmation */
+    onSwitch    : (s: IBoardSession) => void;
     onFailure   : (f: ISession) => void;
     onMenu      : (target: MenuTarget) => void;
 };
@@ -188,7 +190,8 @@ const RefRow = (p: TRowProps & { row: Extract<TRow, { type: 'ref' }>; focus: str
     const failedAtHead = fail && fail.commitID === head.hash;
     const status = sessions ? `${sessions} session${sessions > 1 ? 's' : ''}` : fail ? 'Build failed' : 'No session';
     const statusColor = sessions ? '#bbb4bb' : fail ? colors.failed : '#756c75';
-    const meta = headFree ? `head ${short(head.hash)} · ${rel(head.hours)}` : `head ${short(head.hash)} is live`;
+    const headWaits = m.sessions.some(s => s.hash === head.hash && s.state === 'waiting');
+    const meta = headFree ? `head ${short(head.hash)} · ${rel(head.hours)}` : headWaits ? `head ${short(head.hash)} waits for a switch` : `head ${short(head.hash)} is live`;
     const replacementProgress = useBuildProgress(replacement?.uuid, !!replacement && replacement.state === 'building');
     const faded = hover && hover !== m.name && !(m.isMain && hover);
     const selected = p.selectedRef === m.name;
@@ -235,7 +238,7 @@ const RefRow = (p: TRowProps & { row: Extract<TRow, { type: 'ref' }>; focus: str
                 return <>
                     <span className="swap" style={{ left: Math.min(a, b) + '%', width: Math.abs(b - a) + '%' }} />
                     <span className="swap-label" style={{ left: (a + b) / 2 + '%', background: selected ? '#222024' : '#18171a' }}>
-                        hot swap · {replacement.state === 'building' ? replacementProgress.phase.short : 'ready'}
+                        hot swap · {replacement.state === 'building' ? replacementProgress.phase.short : replacement.state === 'waiting' ? 'waiting' : 'ready'}
                     </span>
                 </>;
             })()}
@@ -274,7 +277,7 @@ const hoursOf = (f: ISession, now: number) => (now - Date.parse(f.commitDate)) /
 
 const Marker = ({ s, x, primary, label }: { s: IBoardSession; x: number; primary?: boolean; label?: boolean }) => {
     const building = s.state === 'building';
-    const color = building ? colors.building : colors.running;
+    const color = building ? colors.building : s.state === 'waiting' ? colors.waiting : colors.running;
     return <>
         <span className={`marker ${primary ? '--primary' : ''} ${building ? '--building' : ''}`} style={{ left: x + '%', borderColor: color }} />
         {label && <span className="marker-label" style={{ left: x + '%', color }}>{s.name}</span>}
@@ -289,24 +292,29 @@ const SessionRow = (p: TRowProps & { row: Extract<TRow, { type: 'session' }> }) 
     const index = m.commits.findIndex(c => c.hash === s.hash);
     const behind = index < 0 ? -1 : m.commits.length - 1 - index;
     const beingReplaced = !row.replacement && m.sessions.some(o => o.replaces === s.uuid);
+    const waiting = s.state === 'waiting';
+    const waitedOn = beingReplaced && m.sessions.some(o => o.replaces === s.uuid && o.state === 'waiting');
     const message = m.commits[index]?.message ?? s.session.commitMessage;
     const relation = m.isTag ? '· built from tag'
         : s.alias ? '· built from a bare commit'
-        : row.replacement ? '· will replace it on the new head'
+        : row.replacement ? (waiting ? '· built, it replaces it once you switch' : '· will replace it on the new head')
+        : waitedOn ? '· serving until you switch'
         : beingReplaced ? '· serving until the replacement is ready'
         : behind === 0 ? '· at head'
         : behind > 0 ? `· ${behind} behind head`
         : '· not on this branch anymore';
     const late = s.state === 'running' && !row.replacement && !s.alias && !beingReplaced && behind > 0;
-    const ring = s.state === 'running' ? colors.running : s.state === 'degraded' ? colors.failed : colors.building;
+    const ring = s.state === 'running' ? colors.running : s.state === 'degraded' ? colors.failed : waiting ? colors.waiting : colors.building;
     const x = sessionX(m, s);
     const tieH = Math.max(0, row.y - row.parentY - 23);
-    const status = building ? progress.phase.label
+    const status = building ? progress.phase.label : waiting ? 'Waiting'
         : s.state === 'degraded' ? 'Degraded' : s.state === 'stopping' ? 'Stopping' : 'Running';
-    const meta = building ? `${elapsed(s.elapsed)} elapsed` : s.state === 'degraded' ? 'health check failing' : s.state === 'stopping' ? 'stopping' : timeLeft(s.secs);
+    const meta = building ? `${elapsed(s.elapsed)} elapsed` : waiting ? (p.builder ? 'for your switch' : 'for a builder')
+        : s.state === 'degraded' ? 'health check failing' : s.state === 'stopping' ? 'stopping' : timeLeft(s.secs);
     const metaColor = s.state === 'running' && s.secs != null && s.secs < 300 ? colors.failed : '#a199a1';
     const act = s.state === 'running'
         ? { label: 'Open app', icon: <IconArrowUpRight className="icon" />, cls: '--running', run: () => p.onEnter(s) }
+        : waiting && p.builder ? { label: 'Switch', icon: <IconArrowsExchange className="icon" />, cls: '--waiting', run: () => p.onSwitch(s) }
         : { label: 'Watch', icon: <IconEye className="icon" />, cls: '--building', run: () => p.onWatch(s) };
     const faded = p.hover && p.hover !== m.name;
 
@@ -317,7 +325,7 @@ const SessionRow = (p: TRowProps & { row: Extract<TRow, { type: 'session' }> }) 
         onMouseEnter={() => p.hover !== m.name && p.setHover(m.name)}
         onMouseLeave={() => p.setHover(null)}>
         <div className="ph-sub-name">
-            <span className={`ph-ring ${building ? '--building' : ''}`} style={{ borderColor: ring }} />
+            <span className={`ph-ring ${building ? '--building' : waiting ? '--waiting' : ''}`} style={{ borderColor: ring }} />
             <span className="ph-sub-title">{row.replacement ? '↳ Replacement' : s.alias ? s.name : 'Session'}</span>
             <span className="ph-sub-id">{s.id}</span>
             <span className="ph-sub-rel ph-reveal" style={{ color: late ? colors.failed : '#8b828b' }}>{relation} · {s.sha} “{firstLine(message)}”</span>
@@ -328,7 +336,7 @@ const SessionRow = (p: TRowProps & { row: Extract<TRow, { type: 'session' }> }) 
         </div>}
         <div className="ph-right">
             <div className="ph-state">
-                <span className="status" style={{ color: s.state === 'running' ? colors.running : s.state === 'degraded' ? colors.failed : colors.building }}>{status}</span>
+                <span className="status" style={{ color: s.state === 'running' ? colors.running : s.state === 'degraded' ? colors.failed : waiting ? colors.waiting : colors.building }}>{status}</span>
                 <span className="meta" style={{ color: metaColor }}>{meta}</span>
             </div>
             <button className={`ph-act --sub ${act.cls}`} style={{ visibility: s.state === 'stopping' ? 'hidden' : 'visible' }}

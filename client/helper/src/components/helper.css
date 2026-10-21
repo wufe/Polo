@@ -231,3 +231,48 @@ button {
     text-decoration: none;
 }
 .overlay a:hover { background: var(--danger-hover); }
+
+/* A new commit is built and waits for a switch (recycle.replace: confirm): the dot breathes
+   in its own colour, and the menu offers the switch */
+:host { --bloom: #a8a0ff; }
+.helper.--pending .dock { opacity: 0.9; }
+.helper.--pending .ring .track { stroke: var(--bloom); animation: helper-breathe-stroke 2.6s ease-in-out infinite; }
+.helper.--pending .dot { border-radius: 50%; animation: helper-breathe 2.6s ease-in-out infinite; }
+@keyframes helper-breathe {
+    0%, 100% { box-shadow: 0 0 0 0 rgba(168, 160, 255, 0), 0 0 4px 1px rgba(168, 160, 255, 0.25); }
+    50% { box-shadow: 0 0 0 2px rgba(168, 160, 255, 0.18), 0 0 12px 3px rgba(168, 160, 255, 0.5); }
+}
+@keyframes helper-breathe-stroke {
+    0%, 100% { stroke-opacity: 0.45; }
+    50% { stroke-opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+    .helper.--pending .ring .track { animation: none; }
+    .helper.--pending .dot { animation: none; box-shadow: 0 0 8px 2px rgba(168, 160, 255, 0.4); }
+}
+.pending {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 8px 8px 8px 12px;
+    border-top: 1px solid var(--glass-line-soft);
+    background: rgba(168, 160, 255, 0.06);
+}
+.pending .switch-icon { font-size: 16px; color: var(--bloom); }
+.pending .what { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 1px; }
+.pending .head { font-size: 12px; font-weight: 600; color: var(--text); }
+.pending .head b { font-family: var(--mono); font-size: 11px; color: #cdc8ff; }
+.pending .message { font-size: 11px; font-style: italic; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.switch-button {
+    flex: none;
+    height: 28px;
+    padding: 0 12px;
+    border: 1px solid rgba(168, 160, 255, 0.4);
+    border-radius: 6px;
+    background: rgba(168, 160, 255, 0.16);
+    color: #e6e3ff;
+    font-size: 12px;
+    font-weight: 600;
+}
+.switch-button:hover:not(:disabled) { background: rgba(168, 160, 255, 0.26); }
+.switch-button:disabled { opacity: 0.6; cursor: default; }

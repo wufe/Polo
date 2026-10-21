@@ -69,3 +69,17 @@ func (s *RequestService) SessionDeletion(uuid string) error {
 	s.mediator.DestroySession.Enqueue(session, nil)
 	return nil
 }
+
+// ConfirmSession switches to a held session (recycle.replace: confirm): it stops the sessions it
+// replaces and starts serving
+func (s *RequestService) ConfirmSession(uuid string) error {
+	session := s.sessionStorage.GetByUUID(uuid)
+	if session == nil {
+		return ErrSessionNotFound
+	}
+	if !session.IsAlive() || !session.IsHeld() {
+		return ErrSessionNotHeld
+	}
+	s.mediator.ConfirmSession.Enqueue(session)
+	return nil
+}

@@ -54,6 +54,10 @@ export interface ISession {
     configuration    : { isDefault: boolean; watch?: boolean };
     killReason       : SessionKillReason;
     replacedBy       : string;
+    /** Built, it waits for a builder to switch to it (recycle.replace: confirm) */
+    awaitingConfirmation?: boolean;
+    /** The session waiting for a confirmation to replace this one */
+    pendingReplacement?: string;
     permalink        : string;
     smartURL         : string;
     forwardLink      : string;
@@ -149,6 +153,8 @@ export interface ISessionStatus {
     age       : number;
     killReason: SessionKillReason;
     replacedBy: string;
+    awaitingConfirmation?: boolean;
+    pendingReplacement?  : string;
 }
 
 export interface IManagerConfiguration {

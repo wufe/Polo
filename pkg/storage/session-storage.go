@@ -2,6 +2,7 @@ package storage
 
 import (
 	"encoding/json"
+	"sort"
 
 	"github.com/wufe/polo/pkg/logging"
 	"github.com/wufe/polo/pkg/models"
@@ -125,6 +126,8 @@ func (s *Session) LoadSessions(application *Application, sessionBuilder *models.
 	if deleteErr := s.database.DeleteSessions(deadUUIDs...); deleteErr != nil {
 		s.log.Errorf("Error while deleting dead sessions: %s", deleteErr.Error())
 	}
+	// A held session is the last of its checkout (the newest commit): after the one it replaces
+	sort.SliceStable(sessions, func(i, j int) bool { return !sessions[i].IsHeld() && sessions[j].IsHeld() })
 	for _, session := range sessions {
 		app := application.Get(session.ApplicationName)
 		session.Application = app
@@ -139,6 +142,20 @@ func (s *Session) LoadSessions(application *Application, sessionBuilder *models.
 			s.rememberLast(session)
 			s.Unlock()
 		}
+	}
+	// The held sessions wait again to replace theirs (recycle.replace: confirm)
+	for _, session := range s.sessions {
+		if !session.IsHeld() {
+			continue
+		}
+		replaced := []*models.Session{}
+		for _, uuid := range session.HeldReplaces {
+			if r := s.GetByUUID(uuid); r != nil && r.IsAlive() {
+				replaced = append(replaced, r)
+			}
+		}
+		session.Hold(replaced)
+		s.log.Infof("[%s %s] Waiting again for a confirmation to replace %d sessions", session.ApplicationName, session.UUID[:8], len(replaced))
 	}
 	s.log.Infof("Loaded %d sessions", len(s.sessions))
 	if err != nil {
@@ -298,7 +315,10 @@ func (s *Session) GetAliveApplicationSessionByCheckout(checkout string, applicat
 	s.RUnlock()
 	for _, session := range sessions {
 		if session.Application == application && session.Checkout == checkout && session.Status.IsAlive() {
-			foundSession = session
+			// The session a held one waits to replace keeps serving the checkout
+			if foundSession == nil || !session.IsHeld() {
+				foundSession = session
+			}
 		}
 	}
 	return foundSession

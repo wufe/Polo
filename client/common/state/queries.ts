@@ -7,8 +7,7 @@ import {
 import { APIPayload, APIRequestFailReason, APIRequestResult, unwrap } from '../api/common';
 import {
     killSessionAPI, retrieveLogsAndStatusAPI, retrieveSessionAPI, retrieveSessionIntegrationsStatusAPI,
-    retrieveSessionStatusAPI, trackSessionAPI, untrackSessionAPI,
-} from '../api/session';
+    retrieveSessionStatusAPI, trackSessionAPI, untrackSessionAPI, confirmSessionAPI } from '../api/session';
 import { IApplication, ISession, ISessionLog, IStatusData, SessionStatus } from './types';
 
 export const queryClient = new QueryClient({
@@ -208,6 +207,7 @@ export function useSessionActions() {
         create: (applicationName: string, checkout: string) =>
             invalidating(client, () => createNewSessionAPI(applicationName, checkout))(),
         kill: (uuid: string) => invalidating(client, () => killSessionAPI(uuid))(),
+        confirm: (uuid: string) => invalidating(client, () => confirmSessionAPI(uuid))(),
         track: (uuid: string) => trackSessionAPI(uuid),
         untrack: () => untrackSessionAPI(),
         acknowledgeFailure: (uuid: string) =>

@@ -1,5 +1,5 @@
 import { APIRequestResult } from '@polo/common/api/common';
-import { IAPISession, untrackSessionAPI } from '@polo/common/api/session';
+import { confirmSessionAPI, IAPISession, untrackSessionAPI } from '@polo/common/api/session';
 import { useClipboard } from '@polo/common/components/hooks/use-clipboard';
 import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { HelperStatusContext } from '../contexts';
@@ -9,6 +9,7 @@ import { loadHidden, moveHost, placeHost, placementAt, saveHidden, savePlacement
 import { NotesPanel, pendingNoteKey, useLocated } from '../review/notes-panel';
 import { ReviewLayer, TSelection } from '../review/review-layer';
 import { useNotes } from '../review/use-notes';
+import { usePendingSwitch } from './use-pending-switch';
 
 type TView = 'collapsed' | 'menu' | 'confirm';
 
@@ -72,6 +73,10 @@ export const HelperSession = ({ session, placement: initial }: TProps) => {
     const reviewMode = reviewing && notes.canWrite;
     const located = useLocated(notes.notes, reviewMode);
     const openCount = notes.notes.filter(n => !n.resolved).length;
+    // A new commit built and waiting for a builder to switch to it (recycle.replace: confirm):
+    // the ring breathes, and the menu offers the switch
+    const pending = usePendingSwitch(session.uuid, notes.canWrite);
+    const [switching, setSwitching] = useState(false);
     const [copied, setCopied] = useState<'link' | 'perma' | null>(null);
     const copyTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     const copy = useClipboard();
@@ -157,6 +162,14 @@ export const HelperSession = ({ session, placement: initial }: TProps) => {
     const viewLogs = () => {
         location.href = `/_polo_/session/${session.uuid}/logs${pathSuffix()}`;
     };
+    // The build page of the new session follows its start, and opens this page in it
+    const switchTo = async () => {
+        if (!pending) return;
+        setSwitching(true);
+        const result = await confirmSessionAPI(pending.uuid);
+        if (result.result === APIRequestResult.SUCCEEDED) location.href = `/_polo_/session/${pending.uuid}${pathSuffix()}`;
+        else setSwitching(false);
+    };
     const leave = async () => {
         const untrack = await untrackSessionAPI();
         if (untrack.result === APIRequestResult.SUCCEEDED) {
@@ -167,7 +180,7 @@ export const HelperSession = ({ session, placement: initial }: TProps) => {
     const timer = expires && <span className={`time ${expiring ? '--expiring' : ''}`} title="Time left">{time}</span>;
     const top = placement.y === 'top';
     const classes = ['helper', placement.x === 'right' && '--right', top && '--top', dragging && '--dragging',
-        reviewMode && '--reviewing', (open || expiring || dragging || reviewMode) && '--expanded'].filter(Boolean).join(' ');
+        reviewMode && '--reviewing', pending && '--pending', (open || expiring || dragging || reviewMode) && '--expanded'].filter(Boolean).join(' ');
 
     if (hidden) {
         return <div ref={ref} className={classes}>
@@ -209,6 +222,14 @@ export const HelperSession = ({ session, placement: initial }: TProps) => {
                 {session.commitMessage && <span className="message" title={session.commitMessage}>{session.commitMessage.split('\n')[0]}</span>}
                 <span className="ids">{session.commitID.slice(0, 7)} · {session.uuid.slice(0, 8)}</span>
             </div>
+            {pending && <div className="pending" title="Switching stops this session, then starts the new one">
+                <Icon name="switch" className="switch-icon" />
+                <span className="what">
+                    <span className="head"><b>{pending.commitID.slice(0, 7)}</b> is built, waiting</span>
+                    {pending.commitMessage && <span className="message">{pending.commitMessage.split('\n')[0]}</span>}
+                </span>
+                <button className="switch-button" onClick={switchTo} disabled={switching}>{switching ? 'Switching…' : 'Switch'}</button>
+            </div>}
             {view === 'menu' && <div className="tools">
                 {tools.map(t => <button key={t.title} className={`tool ${t.done ? '--done' : ''} ${t.accent ? '--accent' : ''}`} onClick={t.go} title={t.title}>
                     <Icon name={t.icon} />{t.name}

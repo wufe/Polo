@@ -11,7 +11,7 @@ import {
     IconAlertTriangle, IconArrowsExchange, IconBox, IconBrandGit, IconCheck, IconClockOff, IconFileText, IconLogin, IconTrash,
 } from './icons';
 import { MenuTarget, SessionMenu } from './menu';
-import { boardRows, boardSession, IBoardSession, refModels, short } from './model';
+import { boardRows, boardSession, colors, IBoardSession, refModels, short } from './model';
 import { SearchBox } from './search';
 import { Sheet, TSheet } from './sheet';
 import { Sidebar } from './sidebar';
@@ -117,6 +117,16 @@ export const HomePage = () => {
         if (result.result === APIRequestResult.SUCCEEDED) location.href = '/';
     }, [actions]);
     const watch = useCallback((s: IBoardSession) => navigate(`/_polo_/session/${s.uuid}/`), [navigate]);
+    // A session waiting for a confirmation: the running one stops, then it starts (its build page follows)
+    const switchTo = useCallback(async (s: IBoardSession) => {
+        const result = await actions.confirm(s.uuid);
+        if (result.result === APIRequestResult.SUCCEEDED) {
+            showToast({ icon: IconArrowsExchange, color: colors.waiting, text: `Switching ${s.name} to ${s.sha}: the running session stops, then this one starts.` });
+            navigate(`/_polo_/session/${s.uuid}/`);
+        } else {
+            showToast({ icon: IconAlertTriangle, color: '#e07a6c', text: `${s.name} could not switch to ${s.sha}.` });
+        }
+    }, [actions, navigate]);
     const logs = useCallback((uuid: string) => navigate(`/_polo_/session/${uuid}/logs`), [navigate]);
     const json = useCallback((uuid: string) => window.open(`/_polo_/api/session/${uuid}`, '_blank'), []);
     const openFailure = useCallback((f: ISession) => navigate(`/_polo_/session/failing/${f.uuid}`), [navigate]);
@@ -261,6 +271,7 @@ export const HomePage = () => {
                         onOpen={openSheet}
                         onEnter={enter}
                         onWatch={watch}
+                        onSwitch={switchTo}
                         onFailure={openFailure}
                         onMenu={setMenu} />
                 </>}
@@ -280,6 +291,7 @@ export const HomePage = () => {
             onSelect={openSheet}
             onEnter={enter}
             onWatch={watch}
+            onSwitch={switchTo}
             onLogs={logs}
             onJSON={json}
             onKill={kill}
@@ -295,6 +307,7 @@ export const HomePage = () => {
             builder={builder}
             onClose={() => setMenu(null)}
             onEnter={enter}
+            onSwitch={switchTo}
             onCopy={copyLink}
             onOpen={openSheet}
             onLogs={logs}

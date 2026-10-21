@@ -73,10 +73,12 @@ func MapSessionStatus(model *Session) output.SessionStatus {
 	model.RLock()
 	defer model.RUnlock()
 	return output.SessionStatus{
-		Status:     string(model.Status),
-		Age:        model.maxAge,
-		KillReason: string(model.killReason),
-		ReplacedBy: MapReplacedBy(model.replacedBy),
+		Status:               string(model.Status),
+		Age:                  model.maxAge,
+		KillReason:           string(model.killReason),
+		ReplacedBy:           MapReplacedBy(model.replacedBy),
+		AwaitingConfirmation: model.Held,
+		PendingReplacement:   MapReplacedBy(model.heldBy),
 	}
 }
 
