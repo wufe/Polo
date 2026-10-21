@@ -143,7 +143,6 @@ func TestKubernetesRuntimeInstallsAReleasePerSession(t *testing.T) {
 		"kubectl --context preview create namespace " + ns + " --dry-run=client --output yaml",
 		"kubectl --context preview label namespace " + ns + " --overwrite app.kubernetes.io/managed-by=polo polo.dev/application=app polo.dev/commit=" + commit + " polo.dev/session=" + uuid + " team=web",
 		bind,
-		"kubectl --context preview apply --filename - --server-side",
 		"helm --kube-context preview upgrade --install app ./chart --namespace " + ns + " --values ",
 		" --set host=" + dns + ".preview.test --set image.tag=" + commit,
 		"game:\n  namespace: \"" + ns + "\"\n  ports: [",
@@ -158,6 +157,10 @@ func TestKubernetesRuntimeInstallsAReleasePerSession(t *testing.T) {
 	// The other end of the pipe creating the namespace (the two run together)
 	if !strings.Contains(read(), "kubectl --context preview apply --filename -\n") {
 		t.Fatalf("the namespace was not applied:\n%s", read())
+	}
+	// The same for the role binding: both ends of a pipe log in either order
+	if !strings.Contains(read(), "kubectl --context preview apply --filename - --server-side\n") {
+		t.Fatalf("the role binding was not applied:\n%s", read())
 	}
 
 	// A restarted Polo binds the role again (one installed by an older chart had bound none)
