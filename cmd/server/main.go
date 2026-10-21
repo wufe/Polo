@@ -35,6 +35,7 @@ func main() {
 		LoadSessionHelper: true,
 		StartServer:       true,
 		StartDevServer:    true,
+		WatchAtStart:      true,
 	})
 	<-stopped
 }

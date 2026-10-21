@@ -91,6 +91,9 @@ type StartupOptions struct {
 	StartServer       bool
 	// StartDevServer starts Vite in development (GO_ENV=development)
 	StartDevServer bool
+	// WatchAtStart starts the watched branches as soon as their application is ready (after
+	// the sessions of the last run are back), not one fetch.interval later
+	WatchAtStart bool
 }
 
 func NewStartup(params StartupParams) *Startup {
@@ -131,7 +134,11 @@ func (s *Startup) Start(options *StartupOptions) {
 			LoadSessionHelper: true,
 			StartServer:       true,
 			StartDevServer:    true,
+			WatchAtStart:      true,
 		}
+	}
+	if options.WatchAtStart {
+		s.applicationInitWorker.WatchAtStart()
 	}
 
 	s.sessionBuildWorker.Start()
@@ -150,6 +157,7 @@ func (s *Startup) Start(options *StartupOptions) {
 	}
 	s.loadSessions()
 	s.startSessions()
+	s.applicationInitWorker.SessionsLoaded()
 	if options.StartDevServer && s.devServer != nil {
 		if err := s.devServer.Start(); err != nil {
 			s.log.Errorf("The Vite dev server did not start: %s", err)

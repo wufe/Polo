@@ -29,6 +29,26 @@ type ApplicationInitWorker struct {
 	// retries holds the last wait before cloning each application again
 	retries   map[*models.Application]time.Duration
 	retriesMu sync.Mutex
+	// sessionsLoaded is closed by SessionsLoaded (WatchAtStart): each application then fetches
+	// its watched branches as soon as it is ready
+	sessionsLoaded     chan struct{}
+	sessionsLoadedOnce sync.Once
+}
+
+// WatchAtStart makes every application start (or update) its watched branches as soon as it is
+// ready and the sessions of the last run are back (SessionsLoaded), instead of one
+// fetch.interval after Polo started: until then nothing served the main branch. Call it before
+// the applications get initialized.
+func (w *ApplicationInitWorker) WatchAtStart() {
+	w.sessionsLoaded = make(chan struct{})
+}
+
+// SessionsLoaded tells that the sessions of the last run are back: watching the branches can
+// no longer start a session next to one that is being resumed
+func (w *ApplicationInitWorker) SessionsLoaded() {
+	if w.sessionsLoaded != nil {
+		w.sessionsLoadedOnce.Do(func() { close(w.sessionsLoaded) })
+	}
 }
 
 func NewApplicationInitWorker(globalConfiguration *models.GlobalConfiguration, gitClient versioning.GitClient, mediator *Mediator, logger logging.Logger) *ApplicationInitWorker {
@@ -148,6 +168,10 @@ func (w *ApplicationInitWorker) cloneAgainLater(application *models.Application,
 
 func (w *ApplicationInitWorker) startApplicationFetchRoutine(application *models.Application) {
 	go func() {
+		if w.sessionsLoaded != nil {
+			<-w.sessionsLoaded
+			w.mediator.ApplicationFetch.Enqueue(application, true)
+		}
 		for {
 			// Obtaining fetchInterval here because the configuration might change
 			conf := application.GetConfiguration()

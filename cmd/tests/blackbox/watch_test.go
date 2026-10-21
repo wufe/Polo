@@ -3,7 +3,9 @@
 package blackbox
 
 import (
+	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -153,5 +155,38 @@ func TestStopFirstReplacesWithoutOverlap(t *testing.T) {
 	})
 	if alive := e.aliveSessions(); len(alive) != 1 || alive[0]["uuid"] != secondUUID {
 		t.Fatalf("alive sessions = %v", alive)
+	}
+}
+
+// A watched branch starts with Polo, not one fetch.interval later: until then nothing served it
+// (visitors of a public main branch got the sign-in page). A restart resumes it and starts no
+// second session next to it.
+func TestWatchedBranchesStartWithPolo(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "watched branches waited for the first fetch.interval")
+	e := startEnv(t, envOptions{
+		prepare: func(repo *polotest.Repository) {
+			repo.Commit("dev", "Dev branch", map[string]string{"dev.txt": "1"})
+		},
+		apps: func(remote string) []polotest.App {
+			// The test application outlives Polo (see survivingApps): the restart resumes it
+			return []polotest.App{{Name: "app", Remote: remote, IsDefault: true, TestappFlags: fmt.Sprintf("-ppid %d", os.Getpid()),
+				Extra: "fetch:\n  interval: 600\nbranches:\n  - test: ^dev$\n    watch: true"}}
+		},
+	})
+	var first object
+	polotest.Eventually(t, 30*time.Second, "the watched branch to start with Polo", func() bool {
+		first = e.sessionByCheckout("dev")
+		return first != nil
+	})
+	uuid := first["uuid"].(string)
+	e.waitForStatus(uuid, "started")
+
+	e.polo.Restart()
+	e.waitForApp("app")
+	e.waitForStatus(uuid, "started")
+	time.Sleep(3 * time.Second)
+	if alive := e.aliveSessions(); len(alive) != 1 || alive[0]["uuid"] != uuid {
+		t.Fatalf("after a restart, alive sessions = %v", alive)
 	}
 }
