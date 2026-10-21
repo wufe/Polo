@@ -43,7 +43,7 @@ export const BuildPage = () => {
     const { visitor } = useVisitor();
     const [cancelled, setCancelled] = useState(false);
     // Visitors (global.auth, public_sessions) may read the logs until the session started
-    const live = useSessionLogs(uuid, !cancelled, visitor);
+    const live = useSessionLogs(uuid, !cancelled, visitor && !logsOnly);
     const building = live.status === SessionStatus.STARTING || live.status === SessionStatus.DEGRADED || live.status == null;
     const { data: session, error: sessionError } = useSession(uuid, building ? 2000 : false);
     // A visitor who may not follow this session (any more) goes to the app: Polo decides there

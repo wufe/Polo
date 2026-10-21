@@ -273,6 +273,10 @@ func TestPublicHelperShowsTheHelperToVisitors(t *testing.T) {
 	if r := e.polo.Get("/_polo_/api/session/" + uuid + "/status"); r.StatusCode != http.StatusOK {
 		t.Fatalf("visitor status of the session: %d", r.StatusCode)
 	}
+	// Its "View logs": the logs of the running session
+	if r := e.polo.Get("/_polo_/api/session/" + uuid + "/logs/<none>"); r.StatusCode != http.StatusOK {
+		t.Fatalf("visitor reading the logs of a running session (public_helper): %d", r.StatusCode)
+	}
 	if r := e.polo.Do(nil, http.MethodDelete, "/_polo_/api/session/<none>/track", nil); r.StatusCode != http.StatusOK {
 		t.Fatalf("visitor leaving the session: %d", r.StatusCode)
 	}

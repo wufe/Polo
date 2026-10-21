@@ -26,7 +26,8 @@ var (
 	visitorSessionAPI = regexp.MustCompile(`^/_polo_/api/session/` + uuidPattern + `(/healthcheck|/logs/[^/]+)?$`)
 	visitorFailedAPI  = regexp.MustCompile(`^/_polo_/api/failed/` + uuidPattern + `(/logs)?$`)
 	visitorTrackAPI   = regexp.MustCompile(`^/_polo_/api/session/` + uuidPattern + `/track$`)
-	// What the helper asks for (public_helper): the status of its session, and the exit
+	// What the helper asks for (public_helper): the status of its session, and the exit (its
+	// "View logs" reads the session and its logs, visitorSessionAPI)
 	visitorStatusAPI  = regexp.MustCompile(`^/_polo_/api/session/` + uuidPattern + `/status$`)
 	visitorUntrackAPI = regexp.MustCompile(`^/_polo_/api/session/[^/]+/track$`)
 )
@@ -51,7 +52,8 @@ func (a *Authenticator) visitorMay(r *http.Request) bool {
 		}
 		if match := visitorSessionAPI.FindStringSubmatch(path); match != nil {
 			status, found := a.sessions(match[1])
-			return found && watchable(status)
+			// With the helper (public_helper) its "View logs" too: the logs of a running session
+			return found && (watchable(status) || (a.conf.PublicHelper && status.IsAlive()))
 		}
 		if match := visitorFailedAPI.FindStringSubmatch(path); match != nil {
 			status, found := a.sessions(match[1])

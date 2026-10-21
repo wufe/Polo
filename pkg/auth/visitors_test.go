@@ -90,7 +90,8 @@ func TestPublicHelperLetsVisitorsUseTheHelper(t *testing.T) {
 		{"DELETE", "/_polo_/api/session/<none>/track", true},
 		{"GET", "/_polo_/api/session/00000000-0000-0000-0000-000000000099/status", false},
 		{"DELETE", "/_polo_/api/session/" + running, false}, // stopping it is for builders
-		{"GET", "/_polo_/api/session/" + running + "/logs/<none>", false},
+		{"GET", "/_polo_/api/session/" + running + "/logs/<none>", true}, // "View logs"
+		{"GET", "/_polo_/api/session/" + running, true},
 	}
 	for _, c := range cases {
 		r := httptest.NewRequest(c.method, "http://polo.test"+c.path, nil)

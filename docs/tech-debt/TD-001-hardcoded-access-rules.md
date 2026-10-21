@@ -24,8 +24,9 @@ Polo knows three kinds of requester, and what each may do is written in the code
 A visitor, with `public_sessions: true`:
 
 - gets the applications, **without the helper** (`pkg/http/routing/routing-handler.go`, `buildSessionEnhancerProxy`),
-  unless `public_helper: true`: then the helper too, and the two calls it makes (the status of its
-  session, `DELETE …/track` to leave it); its other links ("View logs", the manager) still need a sign-in;
+  unless `public_helper: true`: then the helper too, and what it uses: the status of its session,
+  `DELETE …/track` to leave it, and its "View logs" (the session and its logs **while it runs**, its
+  runtime output included); the manager still needs a sign-in;
 - may open the session pages (`/_polo_/session/...`: the page itself holds no data);
 - may read, through the API, the session, its health check and its logs **while it is starting, degraded
   or failed to start**, and the failure (`/_polo_/api/failed/:uuid`, `/logs`) of a session that failed;
