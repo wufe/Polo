@@ -103,7 +103,7 @@ Black-box tests (`cmd/tests/blackbox`, harness in `internal/polotest`) run the c
 ### HTTP Handling
 
 - `pkg/auth/` - Sign-in (`global.auth`: tokens, OIDC), builder/viewer roles, and what visitors may see with `public_sessions` (`visitors.go`: hardcoded for now, see TD-001)
-- `pkg/http/routing/` - Router setup with REST endpoints; `forwarded.go` sets `X-Forwarded-*` (`global.trusted_proxies`), the forward rules keep the client's `Host` with `preserve_host`
+- `pkg/http/routing/` - Router setup with REST endpoints; `forwarded.go` sets `X-Forwarded-*` (`global.trusted_proxies`), the forward rules keep the client's `Host` with `preserve_host`; a request no session claims goes to the main branch of the application whose `default_hosts` lists its Host, else of the `is_default` one
 - `pkg/http/rest/` - REST handler implementation (query, integrations)
 - `pkg/http/proxy/` - HTTP reverse proxy logic for forwarding requests to running sessions
 - `pkg/http/net/` - Network utilities (port retrieval)

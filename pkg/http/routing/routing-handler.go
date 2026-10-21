@@ -79,9 +79,11 @@ func NewHandler(environment utils.Environment, global *models.GlobalConfiguratio
 // of session tracking cookie value.
 func (h *Handler) RouteReverseProxyRequests() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// An application that lists the host in default_hosts serves it, subdomain or not
+		owner := h.hostApplication(r)
 		if h.isDev && strings.HasPrefix(r.URL.Path, "/_polo_") {
 			h.proxy.ServeDevServer(w, r)
-		} else if label, ok := subdomainLabel(r.Host, h.domain); ok && !strings.HasPrefix(r.URL.Path, "/_polo_") {
+		} else if label, ok := subdomainLabel(r.Host, h.domain); ok && owner == "" && !strings.HasPrefix(r.URL.Path, "/_polo_") {
 			// FEATURE: Subdomains: the host names the session
 			h.serveSubdomain(w, r, label)
 		} else {
@@ -107,12 +109,12 @@ func (h *Handler) RouteReverseProxyRequests() http.Handler {
 			if !strings.HasPrefix(r.URL.Path, "/_polo_") && (session == nil || !session.IsAlive()) {
 				// FEATURE: Main branch serve
 				// Retrieves default session
-				session = h.getMainSession(r)
+				session = h.getMainSession(owner)
 			}
 
 			if session == nil {
 				UntrackSession(w)
-				h.serveNowhere(w, r)
+				h.serveNowhere(w, r, owner)
 			} else {
 				builder = h.buildSessionEnhancerProxy(session)
 
@@ -185,15 +187,36 @@ func (h *Handler) detectSession(req *http.Request) *models.Session {
 	return session
 }
 
-// getMainSession retrieves a session of the default application
+// hostApplication returns the name of the application that lists the host of the request
+// in default_hosts (the first one), "" when none does
+func (h *Handler) hostApplication(r *http.Request) string {
+	for _, application := range h.applicationStorage.GetAll() {
+		if conf := application.GetConfiguration(); conf.IsDefaultOn(r.Host) {
+			return conf.Name
+		}
+	}
+	return ""
+}
+
+// isMainApplication tells whether conf is the application whose main branch serves the
+// requests no session claims: the one that owns the host (see hostApplication), or else the
+// default one. Never the default one on a host another application owns.
+func isMainApplication(conf models.ApplicationConfiguration, owner string) bool {
+	if owner != "" {
+		return conf.Name == owner
+	}
+	return conf.IsDefault
+}
+
+// getMainSession retrieves a session of the main application (see isMainApplication)
 // which is marked as "main"
 // Used for retrieving a default session if no session is being tracked
-func (h *Handler) getMainSession(req *http.Request) *models.Session {
+func (h *Handler) getMainSession(owner string) *models.Session {
 	sessions := h.sessionStorage.GetAllAliveSessions()
 	for _, s := range sessions {
 		conf := s.GetConfiguration()
-		// Its application is marked as "default"
-		if conf.IsDefault {
+		// Its application is the one of the host, or the default one
+		if isMainApplication(conf, owner) {
 			s.RLock()
 			checkout := s.Checkout
 			s.RUnlock()
@@ -210,9 +233,9 @@ func (h *Handler) getMainSession(req *http.Request) *models.Session {
 // not sign in (global.auth) cannot open it: they get the failure page of the main session when
 // it failed to start (they may read it, see auth/visitors.go), otherwise a page that waits for
 // the application, never the sign-in (TD-001)
-func (h *Handler) serveNowhere(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) serveNowhere(w http.ResponseWriter, r *http.Request, owner string) {
 	if auth.FromRequest(r) == nil {
-		if failed := h.failedMainSession(); failed != nil {
+		if failed := h.failedMainSession(owner); failed != nil {
 			temporaryRedirect(w, "/_polo_/session/failing/"+failed.UUID)
 			return
 		}
@@ -247,12 +270,12 @@ func serveWaiting(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, waitingPage, waitingRetry)
 }
 
-// failedMainSession returns the last session of the main branches of the default
-// application when it failed to start (nil otherwise)
-func (h *Handler) failedMainSession() *models.Session {
+// failedMainSession returns the last session of the main branches of the main
+// application (see isMainApplication) when it failed to start (nil otherwise)
+func (h *Handler) failedMainSession(owner string) *models.Session {
 	for _, application := range h.applicationStorage.GetAll() {
 		conf := application.GetConfiguration()
-		if !conf.IsDefault {
+		if !isMainApplication(conf, owner) {
 			continue
 		}
 		names := []string{}

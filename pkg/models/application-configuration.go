@@ -4,8 +4,10 @@ import (
 	"crypto/sha1"
 	"errors"
 	"fmt"
+	"net"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/jxskiss/base62"
@@ -18,13 +20,16 @@ import (
 // Usually its retrieval methods override the SharedConfiguration struct
 // with the checkout-specific configuration
 type ApplicationConfiguration struct {
-	SharedConfiguration   `yaml:",inline"` // Base configuration, common for branches and root application configuration
-	utils.RWLocker        `json:"-"`
-	ID                    string   `json:"id"`
-	Name                  string   `json:"name"`
-	Hash                  string   `json:"hash"`
-	Fetch                 Fetch    `json:"fetch"`
-	IsDefault             bool     `yaml:"is_default" json:"isDefault"`
+	SharedConfiguration `yaml:",inline"` // Base configuration, common for branches and root application configuration
+	utils.RWLocker      `json:"-"`
+	ID                  string `json:"id"`
+	Name                string `json:"name"`
+	Hash                string `json:"hash"`
+	Fetch               Fetch  `json:"fetch"`
+	IsDefault           bool   `yaml:"is_default" json:"isDefault"`
+	// DefaultHosts are the hosts the application is the default one on: there, the requests no
+	// session claims go to its main branch instead of the default application's (see IsDefaultOn)
+	DefaultHosts          []string `yaml:"default_hosts" json:"defaultHosts"`
 	MaxConcurrentSessions int      `yaml:"max_concurrent_sessions" json:"maxConcurrentSessions"`
 	Branches              Branches `yaml:"branches"`
 	UseFolderCopy         bool     `yaml:"use_folder_copy" json:"useFolderCopy"`
@@ -68,6 +73,17 @@ func NewApplicationConfiguration(configuration *ApplicationConfiguration, mutexB
 		return nil, err
 	}
 	configuration.Forwards = forwards
+	hosts := []string{}
+	for i, host := range configuration.DefaultHosts {
+		name := HostName(host)
+		// A URL (https://app.example.com/) names more than a host
+		if name == "" || strings.ContainsAny(host, "/@ ") {
+			warn("application.default_hosts[%d] %q is not a host name like app.example.com (skipped)", i, host)
+			continue
+		}
+		hosts = append(hosts, name)
+	}
+	configuration.DefaultHosts = hosts
 	if err := configuration.Headers.Validate(); err != nil {
 		warn("application.headers: %s (skipped)", err.Error())
 	}
@@ -380,6 +396,21 @@ func newConfigurationHashFromAppID(appID string) string {
 
 // ConfigurationAreEqual compares two configurations, ignoring their mutexes:
 // their state (locked or not, by whom) is not part of the configuration
+// HostName is a host as Polo compares them (App.Example.com:8080 and app.example.com. are
+// app.example.com): lowercase, without the port and the final dot
+func HostName(host string) string {
+	if hostname, _, err := net.SplitHostPort(host); err == nil {
+		host = hostname
+	}
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+}
+
+// IsDefaultOn tells whether the application is the default one on the host of a request,
+// because it lists it in default_hosts
+func (a *ApplicationConfiguration) IsDefaultOn(host string) bool {
+	return slices.Contains(a.DefaultHosts, HostName(host))
+}
+
 func ConfigurationAreEqual(c1 ApplicationConfiguration, c2 ApplicationConfiguration) bool {
 	c1.RWLocker = nil
 	c2.RWLocker = nil

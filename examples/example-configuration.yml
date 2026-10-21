@@ -52,6 +52,11 @@ global:
 applications:
   - name: hello-world # Mandatory
     is_default: true # Useful for reaching it via /<branch-name>
+    # The hosts this application is the default one on instead: there, what no session claims
+    # (no cookie, no smart URL) goes to its main branch, never to the is_default application's.
+    # Host names only (port and case ignored); a proxy in front of Polo must keep the client's Host.
+    # default_hosts:
+    #   - hello.example.com
     remote: https://github.com/nginxinc/NGINX-Demos # Mandatory
     use_folder_copy: false # Copy files and directories instead of cloning
     clean_on_exit: true

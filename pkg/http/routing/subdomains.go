@@ -3,7 +3,6 @@ package routing
 import (
 	"fmt"
 	"html"
-	"net"
 	"net/http"
 	"strings"
 
@@ -17,10 +16,7 @@ func subdomainLabel(host string, domain string) (string, bool) {
 	if domain == "" {
 		return "", false
 	}
-	if hostname, _, err := net.SplitHostPort(host); err == nil {
-		host = hostname
-	}
-	host = strings.TrimSuffix(strings.ToLower(host), ".")
+	host = models.HostName(host)
 	if !strings.HasSuffix(host, "."+domain) {
 		return "", false
 	}

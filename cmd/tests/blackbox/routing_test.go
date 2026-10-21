@@ -220,6 +220,49 @@ func TestMainBranchIsServedWithoutACookie(t *testing.T) {
 	}
 }
 
+// default_hosts: on its hosts an application's main branch serves what no session claims,
+// the default application's everywhere else, never on a host another application owns
+func TestDefaultHostsPickTheMainApplication(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "default_hosts is new in v2")
+	watched := "fetch:\n  interval: 1\nbranches:\n  - test: ^main$\n    main: true\n    watch: true"
+	e := startEnv(t, envOptions{apps: func(remote string) []polotest.App {
+		return []polotest.App{
+			{Name: "app", Remote: remote, IsDefault: true, Extra: watched},
+			{Name: "dev", Remote: remote, Extra: "default_hosts:\n  - dev.example.test\n" + watched},
+			// Owns its host, but builds nothing on its own
+			{Name: "idle", Remote: remote, Extra: "default_hosts:\n  - idle.example.test\nbranches:\n  - test: ^main$\n    main: true"},
+		}
+	}})
+	mainOf := func(application string) object {
+		for _, s := range e.aliveSessions() {
+			if s["checkout"] == "main" && s["applicationName"] == application && s["status"] == "started" {
+				return s
+			}
+		}
+		return nil
+	}
+	var app, dev object
+	polotest.Eventually(t, 60*time.Second, "both main branches to start", func() bool {
+		app, dev = mainOf("app"), mainOf("dev")
+		return app != nil && dev != nil
+	})
+	for host, want := range map[string]object{"dev.example.test": dev, "DEV.example.test:8443": dev, "other.example.test": app, "": app} {
+		headers := []string{}
+		if host != "" {
+			headers = append(headers, "Host", host)
+		}
+		if got := decodeEcho(t, e.polo.Get("/echo", headers...)); got.Label != want["alias"] {
+			t.Errorf("/echo on %q served by %q, want %q", host, got.Label, want["alias"])
+		}
+	}
+	// Nothing runs for the host's application: the manager, not the default application
+	r := e.polo.Get("/echo", "Host", "idle.example.test")
+	if r.StatusCode != 307 || r.Header.Get("Location") != "/_polo_/" {
+		t.Fatalf("idle host: %d, Location %q", r.StatusCode, r.Header.Get("Location"))
+	}
+}
+
 // helperSession decodes the session embedded by the helper into a page
 func helperSession(t *testing.T, html string) object {
 	t.Helper()

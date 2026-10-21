@@ -32,7 +32,8 @@ A visitor, with `public_sessions: true`:
   or failed to start**, and the failure (`/_polo_/api/failed/:uuid`, `/logs`) of a session that failed;
 - may track (`POST .../track`) a session that is alive: the same as visiting it;
 - when nothing serves the request: is sent to the failure page when the last session of the main
-  branch of the default application failed to start, and otherwise gets a page that waits for the
+  branch of the default application (the one whose `default_hosts` lists the host, when one does)
+  failed to start, and otherwise gets a page that waits for the
   application (503, it reloads itself), never the manager (`serveNowhere` in the routing handler);
 - gets the sign-in page for everything else: the manager, the status, the events, the graph, every action.
 

@@ -94,6 +94,19 @@ func unmarshalConfigurations(files []string, applicationBuilder *models.Applicat
 		}
 	}
 
+	// A host has one main application: the first one that lists it in default_hosts
+	owners := map[string]string{}
+	for _, application := range applications {
+		conf := application.GetConfiguration()
+		for _, host := range conf.DefaultHosts {
+			if owner, ok := owners[host]; ok {
+				logger.Warnf("Application %s: %s is a default host of %s already (ignored)", conf.Name, host, owner)
+				continue
+			}
+			owners[host] = conf.Name
+		}
+	}
+
 	// Default global configurations
 	if rootConfiguration.Global.Port == 0 {
 		rootConfiguration.Global.Port = mainServerPort

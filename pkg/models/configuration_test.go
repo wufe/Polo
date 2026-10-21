@@ -176,3 +176,24 @@ func TestRecycleReplace(t *testing.T) {
 		t.Fatal("the branch does not stop first")
 	}
 }
+
+func TestDefaultHostsAreHostNames(t *testing.T) {
+	c := minimalConfiguration()
+	c.DefaultHosts = []string{"Dev.Bembi.dev", "ibis.bminds.io:443", "app.example.com.", "https://ibis.bminds.io/", ""}
+	conf, err := NewApplicationConfiguration(c, testMutexBuilder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"dev.bembi.dev", "ibis.bminds.io", "app.example.com"}
+	if strings.Join(conf.DefaultHosts, " ") != strings.Join(want, " ") {
+		t.Fatalf("default_hosts = %q, want %q", conf.DefaultHosts, want)
+	}
+	if len(conf.Warnings) != 2 || !strings.Contains(conf.Warnings[0], "https://ibis.bminds.io/") {
+		t.Fatalf("a URL and an empty host should be skipped with a warning: %q", conf.Warnings)
+	}
+	for host, want := range map[string]bool{"dev.bembi.dev": true, "DEV.bembi.dev:8443": true, "ibis.bminds.io": true, "bembi.dev": false, "x.dev.bembi.dev": false} {
+		if got := conf.IsDefaultOn(host); got != want {
+			t.Errorf("IsDefaultOn(%q) = %v", host, got)
+		}
+	}
+}
