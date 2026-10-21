@@ -1,42 +1,45 @@
-/* The session helper (design: Polo Session Helper, v2). Loaded into the helper's shadow
+/* The session helper (design: Polo Session Helper v2). Loaded into the helper's shadow
    root: the page's CSS cannot reach it, and nothing here reaches the page. */
 :host {
     all: initial;
     --bg: #18171a;
-    --bg-hover: #222024;
-    --bg-sunken: #121114;
-    --bg-logs: #0d0c0e;
     --line: #38343b;
-    --line-strong: #524a55;
     --line-soft: #2a272d;
     --wash: #2e2a31;
-    --track: #36323a;
     --text: #f2f0f2;
     --text-2: #dcd7dc;
     --muted: #bbb4bb;
     --faint: #8b828b;
     --fainter: #756c75;
-    --accent: #9b3c41;
     --danger: #8a2e33;
     --danger-hover: #9c393e;
     --warn: #e07a6c;
-    --ok: #cfa86e;
+    --ok: #b2e0bc;
+    /* Translucent over the page, whatever its colours */
+    --glass: rgba(22, 21, 24, 0.62);
+    --glass-panel: rgba(22, 21, 24, 0.86);
+    --glass-line: rgba(255, 255, 255, 0.10);
+    --glass-line-soft: rgba(255, 255, 255, 0.06);
+    --glass-hover: rgba(255, 255, 255, 0.07);
     --font: 'Quicksand', system-ui, -apple-system, 'Segoe UI', sans-serif;
     --mono: 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, monospace;
 }
 
 * { box-sizing: border-box; }
 
+/* The menu opens above the dot in the bottom corners, below it in the top ones */
 .helper {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
+    gap: 8px;
     color: var(--text);
     font-family: var(--font);
     font-size: 14px;
     line-height: 1.4;
     -webkit-font-smoothing: antialiased;
 }
+.helper.--top { flex-direction: column-reverse; }
 .helper.--right { align-items: flex-end; }
 
 button {
@@ -46,163 +49,149 @@ button {
 }
 
 .icon { width: 1em; height: 1em; flex-shrink: 0; }
-.mono { font-family: var(--mono); }
 
-/* Collapsed: a round button with the mark, the pill with the branch and the time when hovered.
-   The mark never moves: the padding is the same in both (the mark is 17px wide, the button
-   40px), and the rest unfolds away from the corner (to the left of the mark on the right side) */
-.pill {
+/* The dot: 30px, translucent, faded until reached for. The mark never moves: the branch and the
+   time unfold away from the corner (to the left of the mark on the right side) */
+.dock {
     display: flex;
     align-items: center;
-    height: 40px;
-    min-width: 40px;
-    padding: 0 10.5px; /* (40px - 2px of border - 17px of mark) / 2 */
-    border: 1px solid var(--line);
-    border-radius: 20px;
-    background: var(--bg);
-    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
+    height: 30px;
     max-width: calc(100vw - 32px);
-    transition: border-color 0.15s ease, background 0.15s ease;
+    padding: 0;
+    border: 1px solid var(--glass-line);
+    border-radius: 15px;
+    background: var(--glass);
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+    opacity: 0.55;
+    touch-action: none;
+    transition: opacity 0.2s ease, border-color 0.2s ease;
 }
-.pill.--expiring { border-color: var(--warn); }
-.pill .more {
+.helper:hover .dock, .helper.--expanded .dock, .dock:focus-visible { opacity: 1; }
+.dock.--open { border-color: rgba(255, 255, 255, 0.22); }
+.dock:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.helper.--right .dock, .helper.--right .dock .more { flex-direction: row-reverse; }
+
+.dot { position: relative; flex: none; width: 28px; height: 28px; display: flex; align-items: center; justify-content: center; }
+.ring { position: absolute; inset: 0; width: 28px; height: 28px; transform: rotate(-90deg); }
+.ring circle { fill: none; stroke-width: 1.5; }
+.ring .track { stroke: rgba(255, 255, 255, 0.08); }
+.ring .left { stroke: rgba(242, 240, 242, 0.55); stroke-linecap: round; transition: stroke-dashoffset 1s linear; }
+.dock.--expiring .ring .left { stroke: var(--warn); }
+
+.dock .more {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 8px;
     min-width: 0;
     max-width: 0;
+    padding: 0;
     opacity: 0;
     overflow: hidden;
-    transition: max-width 0.2s ease, opacity 0.15s ease, margin 0.2s ease;
+    white-space: nowrap;
+    transition: max-width 0.25s ease, padding 0.25s ease, opacity 0.2s ease;
 }
-.helper.--right .pill, .helper.--right .pill .more { flex-direction: row-reverse; }
-.pill:hover, .pill:focus-visible { border-color: var(--line-strong); background: var(--bg-hover); }
-.pill:hover .more, .pill:focus-visible .more { max-width: 420px; opacity: 1; margin-left: 10px; }
-.helper.--right .pill:hover .more, .helper.--right .pill:focus-visible .more { margin-left: 0; margin-right: 10px; }
+.helper:hover .dock .more, .helper.--expanded .dock .more, .dock:focus-visible .more { max-width: 260px; padding-right: 10px; opacity: 1; }
+.helper.--right:hover .dock .more, .helper.--right.--expanded .dock .more, .helper.--right .dock:focus-visible .more { padding-right: 0; padding-left: 10px; }
+.dock .name { display: flex; align-items: center; gap: 5px; min-width: 0; padding-left: 4px; font-size: 13px; font-weight: 600; }
+.helper.--right .dock .name { padding-left: 0; padding-right: 4px; }
+.dock .name span { overflow: hidden; text-overflow: ellipsis; max-width: 160px; }
+.dock .time { font-family: var(--mono); font-size: 11px; }
+.dock .chevron { font-size: 14px; color: var(--faint); }
 
-/* Dragged by the pill or the top row of the panel (placement.ts) */
-.pill, .head { touch-action: none; }
+/* Dragged by the dot (placement.ts) */
 .helper.--dragging, .helper.--dragging * { cursor: grabbing; user-select: none; }
-.pill .divider { width: 1px; height: 16px; background: var(--line); }
-.pill .name { display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; min-width: 0; }
-.pill .name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 240px; }
-.pill .time { font-family: var(--mono); font-size: 12px; }
 
 .branch-icon { color: var(--faint); }
 .time { color: var(--text-2); }
 .time.--expiring { color: var(--warn); }
 
-/* Panels */
+/* Open: who the session is, and one row of actions */
 .panel {
     display: flex;
     flex-direction: column;
     width: 300px;
     max-width: calc(100vw - 32px);
-    border: 1px solid var(--line);
+    border: 1px solid rgba(255, 255, 255, 0.08);
     border-radius: 10px;
-    background: var(--bg);
-    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.4);
+    background: var(--glass-panel);
+    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(16px);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.35);
     overflow: hidden;
 }
+.details { display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; }
+.details .row { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.details .row .branch-icon { font-size: 13px; }
+.details .name { flex: 1; min-width: 0; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.details .time { font-family: var(--mono); font-size: 11px; }
+.details .message { font-size: 12px; font-weight: 500; font-style: italic; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.details .ids { font-family: var(--mono); font-size: 10px; color: var(--fainter); }
 
-.icon-button {
-    width: 30px;
-    height: 30px;
+.tools {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: 2px;
+    padding: 4px;
+    border-top: 1px solid var(--glass-line-soft);
+}
+.tool {
     display: flex;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
+    gap: 4px;
+    height: 46px;
+    padding: 0;
     border: none;
     border-radius: 6px;
     background: transparent;
-    color: var(--muted);
-    font-size: 18px;
+    color: var(--text-2);
+    font-size: 10px;
+    font-weight: 600;
 }
-.icon-button:hover { background: var(--wash); color: var(--text); }
+.tool .icon { font-size: 16px; }
+.tool:hover, .tool:focus-visible { background: var(--glass-hover); color: var(--text); outline: none; }
+.tool.--done { color: var(--ok); }
 
-.eyebrow {
-    font-family: var(--mono);
-    font-size: 11px;
-    letter-spacing: 0.14em;
-    text-transform: uppercase;
-    color: var(--faint);
-}
-
-.head {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    width: 100%;
-    padding: 12px 10px 0 16px;
-    border: none;
-    background: none;
-    color: inherit;
-    font: inherit;
-    text-align: left;
-    cursor: pointer;
-}
-.head:hover .icon-button { background: var(--wash); color: var(--text); }
-.head:focus-visible { outline: none; }
-.head:focus-visible .icon-button { outline: 2px solid var(--text); outline-offset: -2px; }
-.details { display: flex; flex-direction: column; gap: 6px; padding: 0 16px 16px; }
-.details .name { display: flex; align-items: center; gap: 8px; font-size: 22px; font-weight: 600; min-width: 0; }
-.details .name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.details .name .branch-icon { font-size: 18px; }
-.details .message { font-size: 13px; font-weight: 500; font-style: italic; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.details .ids { font-family: var(--mono); font-size: 11px; color: var(--faint); }
-
-.expiry { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border-top: 1px solid var(--line-soft); background: var(--bg-sunken); }
-.expiry .row { display: flex; justify-content: space-between; align-items: baseline; }
-.expiry .label { font-size: 13px; font-weight: 500; color: var(--muted); }
-.expiry .time { font-family: var(--mono); font-size: 14px; font-weight: 500; }
-.bar { height: 3px; border-radius: 2px; background: var(--track); overflow: hidden; }
-.bar > div { height: 100%; background: var(--accent); transition: width 1s linear; }
-.bar > div.--expiring { background: var(--warn); }
-
-.actions { display: flex; flex-direction: column; gap: 2px; padding: 6px; border-top: 1px solid var(--line-soft); }
-.action {
-    display: flex;
-    align-items: center;
-    gap: 12px;
-    height: 40px;
-    padding: 0 10px;
-    border: none;
-    border-radius: 6px;
-    background: transparent;
-    font-size: 15px;
-    font-weight: 500;
-    text-align: left;
-}
-.action:hover { background: var(--wash); }
-.action > .icon { font-size: 18px; color: var(--muted); }
-.action > .icon.--done { color: var(--ok); }
-.action .grow { flex: 1; }
-.action .chevron { font-size: 16px; color: var(--faint); }
-.action.--exit { color: var(--muted); }
-.action.--exit:hover { color: var(--warn); }
-.action.--exit:hover > .icon { color: var(--warn); }
-.separator { height: 1px; background: var(--line-soft); margin: 4px 6px; }
-
-.confirm { display: flex; flex-direction: column; gap: 16px; padding: 18px 16px 16px; border-top: 1px solid var(--line-soft); }
-.confirm .title { font-size: 16px; font-weight: 600; }
-.confirm .text { font-size: 13px; line-height: 1.5; color: var(--muted); }
-.confirm .buttons { display: flex; justify-content: flex-end; gap: 8px; }
+.confirm { display: flex; align-items: center; gap: 6px; padding: 8px 8px 8px 12px; border-top: 1px solid var(--glass-line-soft); }
+.confirm .title { flex: 1; font-size: 13px; font-weight: 600; }
 .text-button, .danger-button {
     display: flex;
     align-items: center;
-    gap: 8px;
-    padding: 9px 14px;
+    gap: 6px;
+    height: 28px;
+    padding: 0 10px;
     border: none;
     border-radius: 6px;
-    font-size: 14px;
-    font-weight: 500;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
+    font-size: 12px;
+    font-weight: 600;
 }
-.text-button { background: transparent; }
-.text-button:hover { background: var(--wash); }
-.danger-button { padding: 9px 16px; background: var(--danger); color: #fff; font-weight: 600; }
+.text-button { background: transparent; color: var(--text-2); }
+.text-button:hover { background: var(--glass-hover); }
+.danger-button { background: var(--danger); color: #fff; }
 .danger-button:hover { background: var(--danger-hover); }
-.danger-button .icon { font-size: 16px; }
+.danger-button .icon { font-size: 14px; }
+
+/* Hidden: a sliver against the edge of the window (Alt+Shift+P, or a click, brings it back) */
+.tab {
+    display: block;
+    width: 10px;
+    height: 30px;
+    padding: 0;
+    border: 1px solid var(--glass-line);
+    border-left: none;
+    border-radius: 0 6px 6px 0;
+    background: rgba(22, 21, 24, 0.55);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    opacity: 0.7;
+    transition: width 0.15s ease, opacity 0.15s ease;
+}
+.helper.--right .tab { border-left: 1px solid var(--glass-line); border-right: none; border-radius: 6px 0 0 6px; }
+.tab:hover, .tab:focus-visible { width: 16px; opacity: 1; outline: none; }
 
 /* The session is gone: the page behind is blurred */
 .overlay {

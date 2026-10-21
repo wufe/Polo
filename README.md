@@ -58,6 +58,25 @@ You can find an example of a configuration file with all the options in the fold
 
 ***
 
+## Review notes and coding agents
+
+On the page of a session, the helper's **Review** lets builders click any element and leave a note on it.
+A note keeps the element (a CSS selector, its DOM path, text and HTML, and the React, Vue or Svelte
+components when the page exposes them), the page, and the application, branch and commit it was written on.
+
+With `global.mcp.enabled: true`, Polo serves an MCP server at `/_polo_/mcp` for coding agents
+(`list_notes`, `get_note`, `reply_to_note`, `resolve_note`):
+
+```sh
+claude mcp add --transport http polo https://polo.example.com/_polo_/mcp --header "Authorization: Bearer <token>"
+```
+
+Ask the agent to work on the notes: it commits the changes, Polo rebuilds the watched branch and
+replaces its session, and the agent resolves the notes it addressed. Polo keeps an open note for a
+year after its last change, a resolved one for 180 days.
+
+***
+
 ## State diagram
 
 This diagram represents the states walked since the request of a session to its destruction.

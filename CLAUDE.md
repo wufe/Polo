@@ -76,6 +76,7 @@ Key insight: building the app runs nothing. `Startup.Start()` (`pkg/startup-serv
 - `pkg/execution/` - Command execution abstraction
 - `pkg/versioning/` - Git operations
 - `pkg/integrations/` - External integrations support
+- `pkg/mcp/` - The MCP server for coding agents (`global.mcp.enabled`, `/_polo_/mcp`): the official Go SDK's Streamable HTTP handler, stateless, JSON answers, tools only (`list_notes`, `get_note`, `reply_to_note`, `resolve_note`). Each request gets a server of its own, whose tools act as its sender (the SDK passes the tools the headers, not the request's context). Without `global.auth` it answers localhost only (the SDK's DNS rebinding protection); with it, a proxy in front of Polo too
 - `pkg/utils/` - Utilities (environment detection, mutex builders, etc.)
 
 ### Testing Structure
@@ -104,7 +105,7 @@ Black-box tests (`cmd/tests/blackbox`, harness in `internal/polotest`) run the c
 
 - `pkg/auth/` - Sign-in (`global.auth`: tokens, OIDC), builder/viewer roles, and what visitors may see with `public_sessions` (`visitors.go`: hardcoded for now, see TD-001)
 - `pkg/http/routing/` - Router setup with REST endpoints; `forwarded.go` sets `X-Forwarded-*` (`global.trusted_proxies`), the forward rules keep the client's `Host` with `preserve_host`; a request no session claims goes to the main branch of the application whose `default_hosts` lists its Host, else of the `is_default` one
-- `pkg/http/rest/` - REST handler implementation (query, integrations)
+- `pkg/http/rest/` - REST handler implementation (query, integrations); `notes.go` is the review notes of the helper (`/_polo_/api/session/:uuid/notes`, `/_polo_/api/notes/:id`): anybody signed in reads them, builders write them
 - `pkg/http/proxy/` - HTTP reverse proxy logic for forwarding requests to running sessions
 - `pkg/http/net/` - Network utilities (port retrieval)
 
@@ -134,6 +135,16 @@ phase from the log, the session's metrics (nanoseconds) and `GET .../session/:uu
 virtualized (`@tanstack/react-virtual`, rows measured once drawn): only the rows in view are in the page, so keep
 it that way. Polo keeps the last 10,000 lines of a session (`maxSessionLogs`); a page open during the build keeps
 all it receives.
+
+The helper's Review (`client/helper/src/components/review/`, design: Polo Review Notes) leaves notes on the
+elements of a session's page: while reviewing, the page's clicks are taken (window capture listeners), the
+element under the pointer is outlined, and a click opens a note. `describe.ts` is what a note keeps of its
+element (selector, DOM path, text, HTML, framework components and source file) and how it is found again on
+the next commits. The notes belong to the application and the checkout of the session, with the commit they
+were written on (`pkg/models/note.go`, the `notes` table of `polo.db`, `pkg/services/notes-service.go`, which
+counts how many commits behind they are); coding agents read and resolve them through `pkg/mcp`. They expire:
+an open note a year after its last change, a resolved one 180 days after its resolution (checked every six
+hours, `NotesService.ExpireNotes`, started by `Startup`).
 
 `vite build` writes into `pkg/services/static/`, which is embedded and served by `StaticService`. Keep `pkg/services/static/.gitkeep` committed: `//go:embed static/*` needs at least one file to compile on a fresh clone (the build writes it back after emptying the folder).
 

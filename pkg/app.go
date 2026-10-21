@@ -13,6 +13,7 @@ import (
 	"github.com/wufe/polo/pkg/http/webhooks"
 	"github.com/wufe/polo/pkg/integrations"
 	"github.com/wufe/polo/pkg/logging"
+	"github.com/wufe/polo/pkg/mcp"
 	"github.com/wufe/polo/pkg/models"
 	"github.com/wufe/polo/pkg/runtime"
 	"github.com/wufe/polo/pkg/runtime/kubernetes"
@@ -142,6 +143,7 @@ func NewApp(options AppOptions) *App {
 	queryService := services.NewQueryService(environment, sessionStorage, applicationStorage, logger)
 	requestService := services.NewRequestService(environment, sessionStorage, applicationStorage, mediator)
 	graphService := services.NewGraphService(applicationStorage, logger)
+	notesService := services.NewNotesService(storage.NewNotes(database), applicationStorage, clock, logger)
 
 	// HTTP
 	proxyHandler := proxy.NewHandler(environment, logger, configuration, devServer)
@@ -165,8 +167,12 @@ func NewApp(options AppOptions) *App {
 		}
 		return session.GetStatus(), true
 	})
-	restHandler := rest.NewHandler(environment, staticService, routingHandler, proxyHandler, queryService, requestService, graphService, hub, health, authenticator, logger)
+	restHandler := rest.NewHandler(environment, staticService, routingHandler, proxyHandler, queryService, requestService, graphService, notesService, hub, health, authenticator, logger)
 	webhooks.NewHandler(configuration.Global.Webhooks, applicationStorage, sessionStorage, mediator, logger).Register(restHandler.Router)
+	if configuration.Global.MCP.Enabled {
+		mcp.NewHandler(notesService, applicationStorage, authenticator.Enabled()).Register(restHandler.Router)
+		logger.Infof("MCP server at %s", mcp.Path)
+	}
 	integrationsHandler := integrations.NewHandler(configuration, queryService, environment, logger)
 
 	startup := NewStartup(StartupParams{
@@ -186,6 +192,7 @@ func NewApp(options AppOptions) *App {
 		Database:            database,
 		CommandRunner:       commandRunner,
 		Events:              hub,
+		Notes:               notesService,
 		Logger:              logger,
 
 		SessionBuildWorker:       background.NewSessionBuildWorker(&configuration.Global, applicationStorage, sessionStorage, mediator, sessionBuilder, logger, runtimes, portRetriever),

@@ -1,0 +1,249 @@
+package mcp
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sort"
+	"strings"
+
+	"github.com/google/jsonschema-go/jsonschema"
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/wufe/polo/pkg/auth"
+	"github.com/wufe/polo/pkg/models"
+	"github.com/wufe/polo/pkg/services"
+	"github.com/wufe/polo/pkg/storage"
+)
+
+type tools struct {
+	notes        *services.NotesService
+	applications *storage.Application
+}
+
+func text(s string) *mcp.CallToolResult {
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: s}}}
+}
+
+func failure(s string) *mcp.CallToolResult {
+	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: s}}, IsError: true}
+}
+
+type listArgs struct {
+	Application string `json:"application,omitempty" jsonschema:"Only the notes of this application (its name in Polo)"`
+	Branch      string `json:"branch,omitempty" jsonschema:"Only the notes of this branch (or tag, or commit) of the applications"`
+	Status      string `json:"status,omitempty" jsonschema:"open (the default), resolved, or all"`
+}
+
+type noteArgs struct {
+	ID string `json:"id" jsonschema:"The ID of the note, as list_notes shows it (its first 8 characters are enough)"`
+}
+
+type replyArgs struct {
+	ID   string `json:"id" jsonschema:"The ID of the note, as list_notes shows it (its first 8 characters are enough)"`
+	Text string `json:"text" jsonschema:"The reply"`
+}
+
+type resolveArgs struct {
+	ID    string `json:"id" jsonschema:"The ID of the note, as list_notes shows it (its first 8 characters are enough)"`
+	Reply string `json:"reply,omitempty" jsonschema:"What changed, and in which commit"`
+}
+
+// listSchema is the inferred schema of list_notes, with the values of its status
+var listSchema = func() *jsonschema.Schema {
+	schema, err := jsonschema.For[listArgs](nil)
+	if err != nil {
+		panic(err)
+	}
+	schema.Properties["status"].Enum = []any{"open", "resolved", "all"}
+	return schema
+}()
+
+// register adds the tools to the server of a request, acting as identity
+func (t *tools) register(server *mcp.Server, identity *auth.Identity) {
+	no := false
+	builder := identity != nil && identity.Role == auth.Builder
+	signer := agentName(identity)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:  "list_notes",
+		Title: "List review notes",
+		Description: "Lists the review notes people left on the pages of the applications Polo serves, the open ones by default, " +
+			"grouped by application and branch. Each note says what should change, on which element (label, CSS selector, DOM path, " +
+			"text, the beginning of its HTML, its framework components and source file when the page exposes them), on which page, " +
+			"and on which commit it was written, compared with the head of its branch now.",
+		InputSchema: listSchema,
+		Annotations: &mcp.ToolAnnotations{Title: "List review notes", ReadOnlyHint: true, OpenWorldHint: &no},
+	}, func(_ context.Context, _ *mcp.CallToolRequest, args listArgs) (*mcp.CallToolResult, any, error) {
+		return t.listNotes(args.Application, args.Branch, args.Status), nil, nil
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:  "get_note",
+		Title: "Show a review note",
+		Description: "Shows one review note in full: what it asks, the whole HTML excerpt and the attributes of its element, " +
+			"where the element was on the page, and the replies.",
+		Annotations: &mcp.ToolAnnotations{Title: "Show a review note", ReadOnlyHint: true, OpenWorldHint: &no},
+	}, func(_ context.Context, _ *mcp.CallToolRequest, args noteArgs) (*mcp.CallToolResult, any, error) {
+		return t.getNote(args.ID), nil, nil
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:  "reply_to_note",
+		Title: "Reply to a review note",
+		Description: "Answers a review note: the reply shows under it in Polo's session helper. Use it to ask the reviewer a question, " +
+			"or to say why the note was not addressed; resolve_note takes a reply too.",
+		Annotations: &mcp.ToolAnnotations{Title: "Reply to a review note", DestructiveHint: &no, OpenWorldHint: &no},
+	}, func(_ context.Context, _ *mcp.CallToolRequest, args replyArgs) (*mcp.CallToolResult, any, error) {
+		if !builder {
+			return failure("Only builders may answer notes: Polo's token for this server is a viewer's."), nil, nil
+		}
+		note, err := t.notes.Reply(args.ID, signer, args.Text, true)
+		if err != nil {
+			return noteFailure(args.ID, err), nil, nil
+		}
+		return text(fmt.Sprintf("Replied to note %d (%s) of %s · %s.", note.Number, shortID(note.ID), note.Application, note.Checkout)), nil, nil
+	})
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name:  "resolve_note",
+		Title: "Resolve a review note",
+		Description: "Marks a review note as resolved, once its change is committed, with a reply saying what changed and in which " +
+			"commit (recommended). The reviewer finds it under Resolved in Polo's session helper, and may open it again.",
+		Annotations: &mcp.ToolAnnotations{Title: "Resolve a review note", DestructiveHint: &no, IdempotentHint: true, OpenWorldHint: &no},
+	}, func(_ context.Context, _ *mcp.CallToolRequest, args resolveArgs) (*mcp.CallToolResult, any, error) {
+		if !builder {
+			return failure("Only builders may resolve notes: Polo's token for this server is a viewer's."), nil, nil
+		}
+		note, err := t.notes.Find(args.ID)
+		if err == nil && strings.TrimSpace(args.Reply) != "" {
+			note, err = t.notes.Reply(note.ID, signer, args.Reply, true)
+		}
+		if err == nil {
+			note, err = t.notes.SetResolved(note.ID, true, signer)
+		}
+		if err != nil {
+			return noteFailure(args.ID, err), nil, nil
+		}
+		return text(fmt.Sprintf("Resolved note %d (%s) of %s · %s.", note.Number, shortID(note.ID), note.Application, note.Checkout)), nil, nil
+	})
+}
+
+func (t *tools) listNotes(application string, branch string, status string) *mcp.CallToolResult {
+	switch status {
+	case "":
+		status = "open"
+	case "open", "resolved", "all":
+	default:
+		return failure(`status is open, resolved or all`)
+	}
+	if application != "" && t.applications.Get(application) == nil {
+		names := []string{}
+		for _, a := range t.applications.GetAll() {
+			names = append(names, a.GetConfiguration().Name)
+		}
+		return failure(fmt.Sprintf("Polo has no application named %q (it has: %s).", application, strings.Join(names, ", ")))
+	}
+	notes, err := t.notes.List(application, "")
+	if err != nil {
+		return failure("Could not read the notes: " + err.Error())
+	}
+	selected := []*models.Note{}
+	for _, note := range notes {
+		if (branch == "" || note.Checkout == branch) && (status == "all" || note.Resolved == (status == "resolved")) {
+			selected = append(selected, note)
+		}
+	}
+	scope := ""
+	if application != "" {
+		scope += " of " + application
+	}
+	if branch != "" {
+		scope += " on " + branch
+	}
+	adjective := status + " "
+	if status == "all" {
+		adjective = ""
+	}
+	if len(selected) == 0 {
+		return text(fmt.Sprintf("No %snotes%s. People write them in Polo's session helper (Review), on the pages of the sessions.", adjective, scope))
+	}
+	sort.SliceStable(selected, func(i, j int) bool {
+		a, b := selected[i], selected[j]
+		if a.Application != b.Application {
+			return a.Application < b.Application
+		}
+		if a.Checkout != b.Checkout {
+			return a.Checkout < b.Checkout
+		}
+		return a.Number < b.Number
+	})
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d %s%s%s.\n", len(selected), adjective, plural(len(selected), "note", "notes"), scope)
+	group := ""
+	var head checkoutHead
+	for _, note := range selected {
+		if key := note.Application + "\x00" + note.Checkout; key != group {
+			group = key
+			head = t.head(note.Application, note.Checkout)
+			writeGroup(&b, note, head)
+		}
+		t.writeNote(&b, note, head, false)
+	}
+	return text(b.String())
+}
+
+func (t *tools) getNote(id string) *mcp.CallToolResult {
+	note, err := t.notes.Find(id)
+	if err != nil {
+		return noteFailure(id, err)
+	}
+	var b strings.Builder
+	head := t.head(note.Application, note.Checkout)
+	writeGroup(&b, note, head)
+	t.writeNote(&b, note, head, true)
+	return text(b.String())
+}
+
+// checkoutHead is where the checkout of a note is now
+type checkoutHead struct {
+	hash    string
+	message string
+	remote  string
+}
+
+func (t *tools) head(application string, checkout string) checkoutHead {
+	app := t.applications.Get(application)
+	if app == nil {
+		return checkoutHead{}
+	}
+	head := checkoutHead{remote: app.GetConfiguration().Remote}
+	app.RLock()
+	if branch, ok := app.BranchesMap[checkout]; ok && branch != nil {
+		head.hash, head.message = branch.Hash, branch.Message
+	} else if tag, ok := app.TagsMap[checkout]; ok && tag != nil {
+		head.hash, head.message = tag.Hash, tag.Message
+	}
+	app.RUnlock()
+	return head
+}
+
+func noteFailure(id string, err error) *mcp.CallToolResult {
+	switch {
+	case errors.Is(err, services.ErrNoteNotFound):
+		return failure(fmt.Sprintf("There is no note %q: list_notes shows their IDs.", id))
+	case errors.Is(err, services.ErrAmbiguousNote):
+		return failure(fmt.Sprintf("More than one note starts with %q: give more of its ID.", id))
+	case errors.Is(err, models.ErrEmptyNote):
+		return failure("The text is empty.")
+	}
+	return failure(err.Error())
+}
+
+// agentName signs what the agents write: the name of the token they use ("agent" without
+// global.auth, where nobody signs in)
+func agentName(identity *auth.Identity) string {
+	if identity != nil && identity.Name != "" {
+		return identity.Name
+	}
+	return "agent"
+}

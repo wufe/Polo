@@ -41,6 +41,7 @@ func NewHandler(
 	query *services.QueryService,
 	request *services.RequestService,
 	graph *services.GraphService,
+	notes *services.NotesService,
 	hub *events.Hub,
 	health *services.Health,
 	authenticator *auth.Authenticator,
@@ -73,6 +74,7 @@ func NewHandler(
 	router.GET("/_polo_/api/session/:uuid/logs/:last_log", h.getSessionLogsAndStatus(query))
 	router.GET("/_polo_/api/session/:uuid/logs", h.getSessionPTY(query, logger))
 	router.GET("/_polo_/api/session/:uuid/metrics", h.getSessionMetrics(query))
+	h.registerNotes(router, query, notes)
 	// The manager's board: the history of the refs, a fetch on demand, any commit by its ID
 	router.GET("/_polo_/api/application/:name/graph", h.getApplicationGraph(graph))
 	router.GET("/_polo_/api/application/:name/commit/:id", h.getApplicationCommit(graph))

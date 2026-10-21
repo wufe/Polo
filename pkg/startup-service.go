@@ -40,8 +40,12 @@ type Startup struct {
 	database            storage.Database
 	commandRunner       execution.CommandRunner
 	events              *events.Hub
+	notes               *services.NotesService
 	log                 logging.Logger
+	// stop ends the background loops (the expiry of the notes)
+	stop chan struct{}
 
+	stopOnce     sync.Once
 	serversMutex sync.Mutex
 	servers      []*http.Server
 
@@ -73,6 +77,7 @@ type StartupParams struct {
 	Database            storage.Database
 	CommandRunner       execution.CommandRunner
 	Events              *events.Hub
+	Notes               *services.NotesService
 	Logger              logging.Logger
 
 	SessionBuildWorker       *background.SessionBuildWorker
@@ -114,7 +119,9 @@ func NewStartup(params StartupParams) *Startup {
 		database:            params.Database,
 		commandRunner:       params.CommandRunner,
 		events:              params.Events,
+		notes:               params.Notes,
 		log:                 params.Logger,
+		stop:                make(chan struct{}),
 
 		sessionBuildWorker:       params.SessionBuildWorker,
 		sessionStartWorker:       params.SessionStartWorker,
@@ -158,6 +165,9 @@ func (s *Startup) Start(options *StartupOptions) {
 	s.loadSessions()
 	s.startSessions()
 	s.applicationInitWorker.SessionsLoaded()
+	if s.notes != nil {
+		go s.notes.ExpireNotes(s.stop)
+	}
 	if options.StartDevServer && s.devServer != nil {
 		if err := s.devServer.Start(); err != nil {
 			s.log.Errorf("The Vite dev server did not start: %s", err)
@@ -360,6 +370,7 @@ func (s *Startup) Shutdown(ctx context.Context) {
 		s.devServer.Stop()
 	}
 
+	s.stopOnce.Do(func() { close(s.stop) })
 	if s.database != nil {
 		if err := s.database.Close(); err != nil {
 			s.log.Warnf("Error while closing the database: %s", err)

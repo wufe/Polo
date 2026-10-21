@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/dgraph-io/badger/v3"
 	"github.com/wufe/polo/pkg/logging"
@@ -90,5 +91,74 @@ func TestBadgerDatabasesAreMigrated(t *testing.T) {
 	defer db.Close()
 	if stored, _ := db.LoadSessions(); len(stored) != 1 {
 		t.Fatalf("sessions after reopening = %v", stored)
+	}
+}
+
+func TestSQLiteDatabaseKeepsNotesByCheckout(t *testing.T) {
+	db := NewDB(t.TempDir(), logging.Discard())
+	defer db.Close()
+	at := time.Date(2026, 10, 21, 12, 0, 0, 0, time.UTC)
+	save := func(id, application, checkout, data string) {
+		t.Helper()
+		if err := db.SaveNote(NoteRecord{ID: id, Application: application, Checkout: checkout, CreatedAt: at, UpdatedAt: at, Data: []byte(data)}); err != nil {
+			t.Fatal(err)
+		}
+		at = at.Add(time.Second)
+	}
+	save("1", "app", "main", `{"id":"1"}`)
+	save("2", "app", "feature", `{"id":"2"}`)
+	save("3", "other", "main", `{"id":"3"}`)
+	save("1", "app", "main", `{"id":"1","v":2}`)
+	count := func(application, checkout string) int {
+		t.Helper()
+		notes, err := db.LoadNotes(application, checkout)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return len(notes)
+	}
+	if count("app", "main") != 1 || count("app", "") != 2 || count("", "") != 3 || count("app", "nope") != 0 {
+		t.Fatalf("app·main %d, app %d, all %d", count("app", "main"), count("app", ""), count("", ""))
+	}
+	// Updated in place, still first (in the order they were written)
+	if notes, _ := db.LoadNotes("", ""); string(notes[0]) != `{"id":"1","v":2}` {
+		t.Fatalf("first note = %s", notes[0])
+	}
+	if err := db.DeleteNote("2"); err != nil {
+		t.Fatal(err)
+	}
+	if data, err := db.LoadNote("2"); data != nil || err != nil {
+		t.Fatalf("deleted note = %s, %v", data, err)
+	}
+	if data, _ := db.LoadNote("3"); string(data) != `{"id":"3"}` {
+		t.Fatalf("note 3 = %s", data)
+	}
+}
+
+// Open notes expire after their last change, resolved ones after their resolution
+func TestSQLiteDatabaseDeletesExpiredNotes(t *testing.T) {
+	db := NewDB(t.TempDir(), logging.Discard())
+	defer db.Close()
+	day := func(n int) time.Time { return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).AddDate(0, 0, n) }
+	notes := []NoteRecord{
+		{ID: "open-old", UpdatedAt: day(0)},
+		{ID: "open-touched", UpdatedAt: day(20)},
+		{ID: "resolved-old", UpdatedAt: day(30), ResolvedAt: day(5)},
+		{ID: "resolved-new", UpdatedAt: day(30), ResolvedAt: day(25)},
+	}
+	for _, n := range notes {
+		n.Application, n.Checkout, n.CreatedAt, n.Data = "app", "main", day(0), []byte(`{}`)
+		if err := db.SaveNote(n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	removed, err := db.DeleteExpiredNotes(day(10), day(10))
+	if err != nil || removed != 2 {
+		t.Fatalf("removed %d, %v", removed, err)
+	}
+	for id, kept := range map[string]bool{"open-old": false, "open-touched": true, "resolved-old": false, "resolved-new": true} {
+		if data, _ := db.LoadNote(id); (data != nil) != kept {
+			t.Errorf("%s kept: %v", id, data != nil)
+		}
 	}
 }

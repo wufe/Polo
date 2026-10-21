@@ -4,8 +4,11 @@ import { useClipboard } from '@polo/common/components/hooks/use-clipboard';
 import React, { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { HelperStatusContext } from '../contexts';
 import { expiredAgeValue, noExpirationAgeValue } from '../status/helper-status-provider';
-import { Icon, PoloMark } from '../icons';
-import { moveHost, placeHost, placementAt, savePlacement, TPlacement } from '../placement';
+import { Icon, PoloMark, TIconName } from '../icons';
+import { loadHidden, moveHost, placeHost, placementAt, saveHidden, savePlacement, TPlacement } from '../placement';
+import { NotesPanel, pendingNoteKey, useLocated } from '../review/notes-panel';
+import { ReviewLayer, TSelection } from '../review/review-layer';
+import { useNotes } from '../review/use-notes';
 
 type TView = 'collapsed' | 'menu' | 'confirm';
 
@@ -14,30 +17,131 @@ type TProps = {
     placement: TPlacement;
 }
 
-// Under five minutes left, the timer and its bar turn red
+// Under five minutes left, the ring and the timer turn red, and the dock stays out
 const expiringSeconds = 300;
+
+// The ring around the mark: r = 12.5 in a 28px box
+const ringLength = 2 * Math.PI * 12.5;
 
 const formatTime = (seconds: number) => {
     const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60), s = seconds % 60;
     return (h ? `${h}:${String(m).padStart(2, '0')}` : `${m}`) + ':' + String(s).padStart(2, '0');
 };
 
+// Alt+Shift+P shows or hides it (the code, not the key: on a Mac, Alt+Shift+P types ∏)
+const isToggleKey = (e: KeyboardEvent) => e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyP';
+
+// Reviewing lasts while the tab browses the application (its pages, its reloads)
+const reviewingKey = 'polo-helper-reviewing';
+const loadReviewing = () => {
+    try {
+        return sessionStorage.getItem(reviewingKey) === '1';
+    } catch {
+        return false;
+    }
+};
+const saveReviewing = (reviewing: boolean) => {
+    try {
+        if (reviewing) sessionStorage.setItem(reviewingKey, '1');
+        else sessionStorage.removeItem(reviewingKey);
+    } catch {
+        // It stops at the next page
+    }
+};
+
+/**
+ * HelperSession is a translucent dot in a corner of the page (design: Polo Session Helper v2): its
+ * ring is the time left. Hovered, it shows the branch and the timer; clicked, a compact menu.
+ * It can be dragged anywhere, and hidden: tucked into the edge of the window.
+ * Its Review leaves notes on the elements of the page (design: Polo Review Notes): a coding
+ * agent reads them through Polo's MCP server.
+ */
 export const HelperSession = ({ session, placement: initial }: TProps) => {
     const [view, setView] = useState<TView>('collapsed');
-    const { ref, placement, handle, dragging } = useDraggable(initial);
+    const [hidden, setHidden] = useState(loadHidden);
+    const [reviewing, setReviewing] = useState(loadReviewing);
+    const [notesOpen, setNotesOpen] = useState(false);
+    const [selection, setSelection] = useState<TSelection>(null);
+    const open = view !== 'collapsed';
+    const { ref, placement, handle, dragging } = useDraggable(initial, hidden, () => {
+        setView('collapsed');
+        setNotesOpen(false);
+    });
+    const notes = useNotes(session.uuid, reviewing);
+    // Only builders review: a visitor (or a viewer) never gets the page's clicks taken
+    const reviewMode = reviewing && notes.canWrite;
+    const located = useLocated(notes.notes, reviewMode);
+    const openCount = notes.notes.filter(n => !n.resolved).length;
     const [copied, setCopied] = useState<'link' | 'perma' | null>(null);
     const copyTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     const copy = useClipboard();
     const { age } = useContext(HelperStatusContext);
 
-    // The bar shows the time left out of the longest seen (the inactivity timeout)
+    // The ring shows the time left out of the longest seen (the inactivity timeout)
     const total = useRef(Math.max(age, 1));
     if (age > total.current) total.current = age;
     const expires = session.age > noExpirationAgeValue && session.age > expiredAgeValue;
     const expiring = expires && age < expiringSeconds;
+    const left = expires ? Math.max(0, Math.min(1, age / total.current)) : 0;
     const time = formatTime(Math.max(age, 0));
 
     useEffect(() => () => clearTimeout(copyTimeout.current), []);
+
+    const review = (on: boolean) => {
+        saveReviewing(on);
+        setReviewing(on);
+        setNotesOpen(false);
+        setSelection(null);
+        setView('collapsed');
+    };
+
+    const hide = (value: boolean) => {
+        if (value) review(false);
+        saveHidden(value);
+        setHidden(value);
+        setView('collapsed');
+    };
+
+    // A note of another page, picked in the list: its thread opens once its notes are read
+    useEffect(() => {
+        if (!reviewMode) return;
+        try {
+            const id = sessionStorage.getItem(pendingNoteKey);
+            if (id && notes.notes.some(n => n.id === id)) {
+                sessionStorage.removeItem(pendingNoteKey);
+                setSelection({ note: id });
+            }
+        } catch {
+            // No storage, no note to open
+        }
+    }, [reviewMode, notes.notes]);
+
+    // Esc closes what is open, the note first, and then stops reviewing; a click outside closes
+    // the menu; Alt+Shift+P hides or shows the helper
+    useEffect(() => {
+        const host = (ref.current?.getRootNode() as ShadowRoot | undefined)?.host;
+        const onKey = (e: KeyboardEvent) => {
+            if (isToggleKey(e)) {
+                e.preventDefault();
+                hide(!hidden);
+            } else if (e.key === 'Escape') {
+                if (selection) setSelection(null);
+                else if (notesOpen) setNotesOpen(false);
+                else if (open) setView('collapsed');
+                else if (reviewMode) review(false);
+            }
+        };
+        // The page sees the clicks inside the shadow root as clicks on its host
+        const onDown = (e: PointerEvent) => {
+            if (open && host && !e.composedPath().includes(host)) setView('collapsed');
+        };
+        window.addEventListener('keydown', onKey);
+        document.addEventListener('pointerdown', onDown, true);
+        return () => {
+            window.removeEventListener('keydown', onKey);
+            document.removeEventListener('pointerdown', onDown, true);
+        };
+    }, [open, hidden, selection, notesOpen, reviewMode]);
 
     const pathSuffix = () => {
         const path = location.pathname + location.search;
@@ -60,80 +164,105 @@ export const HelperSession = ({ session, placement: initial }: TProps) => {
         }
     };
 
-    const timer = expires && <span className={`time ${expiring ? '--expiring' : ''}`}>{time}</span>;
-    const collapse = () => setView('collapsed');
+    const timer = expires && <span className={`time ${expiring ? '--expiring' : ''}`} title="Time left">{time}</span>;
+    const top = placement.y === 'top';
+    const classes = ['helper', placement.x === 'right' && '--right', top && '--top', dragging && '--dragging',
+        reviewMode && '--reviewing', (open || expiring || dragging || reviewMode) && '--expanded'].filter(Boolean).join(' ');
 
-    return <div ref={ref} className={`helper ${placement.x === 'right' ? '--right' : ''} ${dragging ? '--dragging' : ''}`}>
-        {/* A round button with the mark; hovered (or focused), the branch and the time too */}
-        {view === 'collapsed' && <button className={`pill ${expiring ? '--expiring' : ''}`} {...handle} onClick={() => setView('menu')} aria-label="Open the Polo session helper">
-            <PoloMark />
-            <span className="more">
-                <span className="divider" />
-                <span className="name"><Icon name="branch" className="branch-icon" /><span>{session.displayName}</span></span>
-                {timer}
-                <Icon name="up" className="branch-icon" />
-            </span>
-        </button>}
+    if (hidden) {
+        return <div ref={ref} className={classes}>
+            <button className="tab" onClick={() => hide(false)} title="Show Polo · Alt+Shift+P" aria-label="Show the Polo session helper" />
+        </div>;
+    }
 
-        {(view === 'menu' || view === 'confirm') && <div className="panel" role="dialog" aria-label="Polo session">
-            {/* The whole top row collapses it */}
-            <button className="head" {...handle} onClick={collapse} aria-label="Collapse the Polo session helper">
-                <span className="eyebrow">Session</span>
-                <span className="icon-button" aria-hidden="true"><Icon name="down" /></span>
-            </button>
+    const tools: { name: string; icon: TIconName; title: string; go: () => void; done?: boolean; accent?: boolean }[] = [
+        ...(session.smartURL ? [{ name: copied === 'link' ? 'Copied' : 'Link', icon: (copied === 'link' ? 'check' : 'clipboard') as TIconName, title: 'Copy link', go: () => copyURL('link'), done: copied === 'link' }] : []),
+        { name: copied === 'perma' ? 'Copied' : 'Permalink', icon: copied === 'perma' ? 'check' : 'link', title: 'Copy permalink', go: () => copyURL('perma'), done: copied === 'perma' },
+        ...(notes.canWrite ? [{ name: 'Review', icon: 'review' as TIconName, title: 'Leave notes on the page', go: () => review(true), accent: true }] : []),
+        { name: 'Logs', icon: 'logs', title: 'View the build log', go: viewLogs },
+        { name: 'Hide', icon: 'hide', title: 'Tuck into the edge · Alt+Shift+P', go: () => hide(true) },
+        { name: 'Exit', icon: 'exit', title: 'Exit the session', go: () => setView('confirm') },
+    ];
+
+    const host = () => (ref.current?.getRootNode() as ShadowRoot | undefined)?.host;
+    const ring = <span className="dot">
+        <svg className="ring" viewBox="0 0 28 28" aria-hidden="true">
+            <circle className="track" cx="14" cy="14" r="12.5" />
+            {expires && <circle className="left" cx="14" cy="14" r="12.5"
+                strokeDasharray={ringLength} strokeDashoffset={(ringLength * (1 - left)).toFixed(2)} />}
+        </svg>
+        <PoloMark width={15} />
+        {/* Outside review, the dot keeps the count of the open notes */}
+        {!reviewMode && notes.available && openCount > 0 && <span className="badge" aria-label={`${openCount} open notes`}>{openCount}</span>}
+    </span>;
+
+    return <><div ref={ref} className={classes}>
+        {reviewMode && notesOpen && <NotesPanel notes={notes} located={located} session={session}
+            current={selection && 'note' in selection ? selection.note : null} open={id => setSelection({ note: id })} />}
+        {open && <div className="panel" role="dialog" aria-label="Polo session">
             <div className="details">
-                <span className="name"><Icon name="branch" className="branch-icon" /><span title={session.displayName}>{session.displayName}</span></span>
+                <div className="row">
+                    <Icon name="branch" className="branch-icon" />
+                    <span className="name" title={session.displayName}>{session.displayName}</span>
+                    {timer}
+                </div>
                 {session.commitMessage && <span className="message" title={session.commitMessage}>{session.commitMessage.split('\n')[0]}</span>}
                 <span className="ids">{session.commitID.slice(0, 7)} · {session.uuid.slice(0, 8)}</span>
             </div>
-            {expires && <div className="expiry">
-                <div className="row">
-                    <span className="label">Expires in</span>
-                    {timer}
-                </div>
-                <div className="bar"><div className={expiring ? '--expiring' : ''} style={{ width: `${Math.max(0, Math.min(100, age / total.current * 100))}%` }} /></div>
+            {view === 'menu' && <div className="tools">
+                {tools.map(t => <button key={t.title} className={`tool ${t.done ? '--done' : ''} ${t.accent ? '--accent' : ''}`} onClick={t.go} title={t.title}>
+                    <Icon name={t.icon} />{t.name}
+                </button>)}
             </div>}
-
-            {view === 'confirm' && <div className="confirm">
-                <div>
-                    <div className="title">Leave this session?</div>
-                    <div className="text">You'll go back to Polo. The session keeps running until it expires.</div>
-                </div>
-                <div className="buttons">
-                    <button className="text-button" onClick={() => setView('menu')}>Stay</button>
-                    <button className="danger-button" onClick={leave}>Leave <Icon name="exit" /></button>
-                </div>
-            </div>}
-
-            {view === 'menu' && <div className="actions">
-                {session.smartURL && <button className="action" onClick={() => copyURL('link')}>
-                    <Icon name={copied === 'link' ? 'check' : 'clipboard'} className={copied === 'link' ? '--done' : ''} />
-                    {copied === 'link' ? 'Link copied' : 'Copy link'}
-                </button>}
-                <button className="action" onClick={() => copyURL('perma')}>
-                    <Icon name={copied === 'perma' ? 'check' : 'link'} className={copied === 'perma' ? '--done' : ''} />
-                    {copied === 'perma' ? 'Permalink copied' : 'Copy permalink'}
-                </button>
-                <button className="action" onClick={viewLogs}>
-                    <Icon name="logs" /><span className="grow">View logs</span><Icon name="arrow" className="chevron" />
-                </button>
-                <div className="separator" />
-                <button className="action --exit" onClick={() => setView('confirm')}><Icon name="exit" />Exit session</button>
+            {view === 'confirm' && <div className="confirm" title="You'll go back to Polo. The session keeps running until it expires.">
+                <span className="title">Leave this session?</span>
+                <button className="text-button" onClick={() => setView('menu')}>Stay</button>
+                {/* No icon: with the page's own font (the helper loads none) the row fits on one line */}
+                <button className="danger-button" onClick={leave}>Leave</button>
             </div>}
         </div>}
-    </div>;
+
+        {reviewMode
+            // Reviewing: the dot opens the list of the notes, and the dock says so
+            ? <div className={`dock --reviewing ${expiring ? '--expiring' : ''}`}>
+                <button className="dot-button" {...handle} onClick={() => setNotesOpen(o => !o)} aria-expanded={notesOpen}
+                    aria-label="All notes" title="All notes · drag to move">{ring}</button>
+                <span className="divider" />
+                <span className="review-group">
+                    <span className="reviewing"><span className="beacon" />Reviewing</span>
+                    <button className={`count ${notesOpen ? '--on' : ''}`} onClick={() => setNotesOpen(o => !o)} title="All notes" aria-label={`All notes: ${openCount} open`}>
+                        <Icon name="message" />{openCount}
+                    </button>
+                    <button className="stop" onClick={() => review(false)} title="Stop reviewing · Esc" aria-label="Stop reviewing"><Icon name="close" /></button>
+                </span>
+            </div>
+            // The dot: the mark in the ring of the time left; the branch and the time unfold away from the corner
+            : <button className={`dock ${open ? '--open' : ''} ${expiring ? '--expiring' : ''}`} {...handle}
+                onClick={() => setView(open ? 'collapsed' : 'menu')} aria-expanded={open}
+                aria-label={open ? 'Close the Polo session helper' : 'Open the Polo session helper'} title="Polo session · drag to move">
+                {ring}
+                <span className="more">
+                    <span className="name"><Icon name="branch" className="branch-icon" /><span>{session.displayName}</span></span>
+                    {timer}
+                    {/* Towards the menu to open it, away from it to close it */}
+                    <Icon name={open !== top ? 'down' : 'up'} className="chevron" />
+                </span>
+            </button>}
+    </div>
+        {reviewMode && <ReviewLayer notes={notes} located={located} session={session} selection={selection} select={setSelection} quiet={notesOpen} host={host} />}
+    </>;
 };
 
-/** A movement shorter than this is a click (open, collapse), not a drag */
+/** A movement shorter than this is a click (open, close), not a drag */
 const dragThreshold = 4;
 
 /**
- * useDraggable lets the pill and the top row of the panel move the helper: it stays inside the
- * window minus the padding while dragged, and once dropped it keeps to the corner nearest to it,
- * at the distance it was dropped at (kept in localStorage). A window resize or a helper growing
- * (the panel opening) keeps it inside the padding.
+ * useDraggable lets the dot move the helper: it stays inside the window minus the padding while
+ * dragged, and once dropped it keeps to the corner nearest to it, at the distance it was dropped at
+ * (kept in localStorage). A window resize or a helper growing (the menu opening) keeps it inside
+ * the padding. Tucked (hidden), it sits against the side of its corner. onDragStart closes the menu.
  */
-function useDraggable(initial: TPlacement) {
+function useDraggable(initial: TPlacement, tucked: boolean, onDragStart: () => void) {
     const ref = useRef<HTMLDivElement>(null);
     const [placement, setPlacement] = useState(initial);
     const [dragging, setDragging] = useState(false);
@@ -144,7 +273,7 @@ function useDraggable(initial: TPlacement) {
     useLayoutEffect(() => {
         const h = host();
         if (!h) return;
-        const place = () => { if (!drag.current?.moved) placeHost(h, placement); };
+        const place = () => { if (!drag.current?.moved) placeHost(h, placement, tucked); };
         place();
         const observer = new ResizeObserver(place);
         observer.observe(h);
@@ -153,7 +282,7 @@ function useDraggable(initial: TPlacement) {
             observer.disconnect();
             window.removeEventListener('resize', place);
         };
-    }, [placement]);
+    }, [placement, tucked]);
 
     const handle = {
         onPointerDown: (e: React.PointerEvent) => {
@@ -168,7 +297,13 @@ function useDraggable(initial: TPlacement) {
             if (!d || !h) return;
             const dx = e.clientX - d.x, dy = e.clientY - d.y;
             if (!d.moved && Math.hypot(dx, dy) < dragThreshold) return;
-            if (!d.moved) setDragging(true);
+            if (!d.moved) {
+                setDragging(true);
+                onDragStart();
+                // Without the menu, the dock alone moves: measured again from where it is
+                const dock = (e.currentTarget.closest('.dock') ?? e.currentTarget).getBoundingClientRect();
+                Object.assign(d, { left: dock.left, top: dock.top, width: dock.width, height: dock.height });
+            }
             d.moved = true;
             moveHost(h, d.left + dx, d.top + dy, d.width, d.height);
         },
@@ -177,7 +312,7 @@ function useDraggable(initial: TPlacement) {
             drag.current = null;
             if (!d?.moved || !h) return;
             setDragging(false);
-            // The click that ends a drag opens or collapses nothing
+            // The click that ends a drag opens or closes nothing
             swallowClick.current = true;
             const dropped = placementAt(h.getBoundingClientRect());
             savePlacement(dropped);
@@ -187,7 +322,7 @@ function useDraggable(initial: TPlacement) {
             const h = host();
             drag.current = null;
             setDragging(false);
-            if (h) placeHost(h, placement);
+            if (h) placeHost(h, placement, tucked);
         },
         onClickCapture: (e: React.MouseEvent) => {
             if (!swallowClick.current) return;

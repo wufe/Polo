@@ -44,3 +44,4 @@ Set status to `fixed`, strike the title, add the fixing commit. **Do not delete 
 | ID | Title | Type | Sev | Status | Ver |
 |---|---|---|---|---|:--:|
 | TD-003 | Changing an application's `remote` in the configuration does not reach its existing clone (`<sessions>/<app>/_base` keeps fetching the old origin) until the clone is deleted or its origin set by hand (`git remote set-url origin …`) | gap | med | open | ✅ |
+

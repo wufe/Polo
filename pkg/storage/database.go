@@ -14,13 +14,38 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-// Database persists the alive sessions, so that a restarted Polo resumes them
+// Database persists the alive sessions, so that a restarted Polo resumes them, and the
+// review notes left on them
 type Database interface {
 	// LoadSessions returns every stored session, as the JSON it was saved as
 	LoadSessions() (map[string][]byte, error)
 	SaveSession(uuid string, data []byte) error
 	DeleteSessions(uuids ...string) error
+	// LoadNotes returns the notes of a checkout of an application, oldest first, as the JSON
+	// they were saved as: every checkout when checkout is empty, every note when both are
+	LoadNotes(application string, checkout string) ([][]byte, error)
+	// LoadNote returns a note, nil when there is none
+	LoadNote(id string) ([]byte, error)
+	SaveNote(note NoteRecord) error
+	DeleteNote(id string) error
+	// DeleteExpiredNotes removes the open notes untouched since openBefore, and the notes
+	// resolved before resolvedBefore; it returns how many it removed
+	DeleteExpiredNotes(openBefore time.Time, resolvedBefore time.Time) (int64, error)
 	Close() error
+}
+
+// NoteRecord is a note as the database keeps it: the JSON of the note, and what it is found
+// and expired by
+type NoteRecord struct {
+	ID          string
+	Application string
+	Checkout    string
+	CreatedAt   time.Time
+	// UpdatedAt is its last change (written, answered, resolved, opened again)
+	UpdatedAt time.Time
+	// ResolvedAt is zero while the note is open
+	ResolvedAt time.Time
+	Data       []byte
 }
 
 // databaseFile is the SQLite database, in Polo's folder.
@@ -63,6 +88,20 @@ func openSQLite(dsn string) (*sqliteDatabase, error) {
 		data BLOB NOT NULL,
 		updated_at INTEGER NOT NULL
 	)`)
+	// The review notes, by application and checkout; the times are Unix nanoseconds
+	// (resolved_at is 0 while the note is open)
+	if err == nil {
+		_, err = db.Exec(`CREATE TABLE IF NOT EXISTS notes (
+			id TEXT PRIMARY KEY,
+			application TEXT NOT NULL,
+			checkout TEXT NOT NULL,
+			data BLOB NOT NULL,
+			created_at INTEGER NOT NULL,
+			updated_at INTEGER NOT NULL,
+			resolved_at INTEGER NOT NULL DEFAULT 0
+		);
+		CREATE INDEX IF NOT EXISTS notes_by_checkout ON notes (application, checkout)`)
+	}
 	if err != nil {
 		db.Close()
 		return nil, err
@@ -105,6 +144,64 @@ func (d *sqliteDatabase) DeleteSessions(uuids ...string) error {
 		args[i] = id
 	}
 	_, err := d.db.Exec(`DELETE FROM sessions WHERE uuid IN (`+placeholders+`)`, args...)
+	return err
+}
+
+func (d *sqliteDatabase) LoadNotes(application string, checkout string) ([][]byte, error) {
+	query, args := `SELECT data FROM notes`, []interface{}{}
+	switch {
+	case application != "" && checkout != "":
+		query, args = query+` WHERE application = ? AND checkout = ?`, append(args, application, checkout)
+	case application != "":
+		query, args = query+` WHERE application = ?`, append(args, application)
+	}
+	rows, err := d.db.Query(query+` ORDER BY created_at, rowid`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	notes := [][]byte{}
+	for rows.Next() {
+		var data []byte
+		if err := rows.Scan(&data); err != nil {
+			return nil, err
+		}
+		notes = append(notes, data)
+	}
+	return notes, rows.Err()
+}
+
+func (d *sqliteDatabase) LoadNote(id string) ([]byte, error) {
+	var data []byte
+	err := d.db.QueryRow(`SELECT data FROM notes WHERE id = ?`, id).Scan(&data)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	return data, err
+}
+
+func (d *sqliteDatabase) SaveNote(note NoteRecord) error {
+	var resolvedAt int64
+	if !note.ResolvedAt.IsZero() {
+		resolvedAt = note.ResolvedAt.UnixNano()
+	}
+	_, err := d.db.Exec(`INSERT INTO notes (id, application, checkout, data, created_at, updated_at, resolved_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at, resolved_at = excluded.resolved_at`,
+		note.ID, note.Application, note.Checkout, note.Data, note.CreatedAt.UnixNano(), note.UpdatedAt.UnixNano(), resolvedAt)
+	return err
+}
+
+func (d *sqliteDatabase) DeleteExpiredNotes(openBefore time.Time, resolvedBefore time.Time) (int64, error) {
+	result, err := d.db.Exec(`DELETE FROM notes WHERE (resolved_at = 0 AND updated_at < ?) OR (resolved_at > 0 AND resolved_at < ?)`,
+		openBefore.UnixNano(), resolvedBefore.UnixNano())
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
+}
+
+func (d *sqliteDatabase) DeleteNote(id string) error {
+	_, err := d.db.Exec(`DELETE FROM notes WHERE id = ?`, id)
 	return err
 }
 

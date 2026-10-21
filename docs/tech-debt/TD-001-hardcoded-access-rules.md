@@ -35,7 +35,12 @@ A visitor, with `public_sessions: true`:
   branch of the default application (the one whose `default_hosts` lists the host, when one does)
   failed to start, and otherwise gets a page that waits for the
   application (503, it reloads itself), never the manager (`serveNowhere` in the routing handler);
-- gets the sign-in page for everything else: the manager, the status, the events, the graph, every action.
+- gets the sign-in page for everything else: the manager, the status, the events, the graph, every action,
+  and the review notes: with `public_helper` the helper shows them no Review (they go to a coding agent,
+  so nobody anonymous may write one).
+
+The review notes (`pkg/http/rest/notes.go`, and the MCP server `pkg/mcp`): viewers read them, builders
+write, answer, resolve and delete them (any note, not only their own).
 
 The server side lives in `pkg/auth/visitors.go` (the rules) and `pkg/app.go` (the session lookup it uses).
 The client mirrors it: `client/common/state/me.ts` (`useVisitor`: `/_polo_/auth/me` answers 401),
@@ -61,6 +66,8 @@ logs until the session started, and the application once the API says no).
      watched branches start as soon as their application is ready (no longer one `fetch.interval` later).
   5. The event stream is closed to visitors: their build page polls (logs every second, the session
      every two).
+  6. Any builder may delete or resolve any review note, and an agent resolves them as the builder whose
+     token it uses.
 
 ## What capabilities should look like
 

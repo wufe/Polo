@@ -37,18 +37,39 @@ const clamp = (value: number, min: number, max: number) => Math.max(min, Math.mi
 
 /**
  * placeHost puts the host at its placement, kept inside the window minus the padding: a window
- * too small for the distance shows it closer to its corner (the placement itself does not change)
+ * too small for the distance shows it closer to its corner (the placement itself does not change).
+ * Tucked (hidden), it sits against the side of its corner, at the same height.
  */
-export function placeHost(host: HTMLElement, placement: TPlacement) {
+export function placeHost(host: HTMLElement, placement: TPlacement, tucked = false) {
     const { width, height } = host.getBoundingClientRect();
     const win = windowSize();
     const dx = clamp(placement.dx, 0, win.width - 2 * padding - width);
     const dy = clamp(placement.dy, 0, win.height - 2 * padding - height);
     Object.assign(host.style, {
         left: '', right: '', top: '', bottom: '',
-        [placement.x]: `${padding + dx}px`,
+        [placement.x]: tucked ? '0px' : `${padding + dx}px`,
         [placement.y]: `${padding + dy}px`,
     });
+}
+
+const hiddenKey = 'polo-helper-hidden';
+
+/** loadHidden tells whether the helper was tucked into the edge on this site */
+export function loadHidden() {
+    try {
+        return localStorage.getItem(hiddenKey) === '1';
+    } catch {
+        return false;
+    }
+}
+
+export function saveHidden(hidden: boolean) {
+    try {
+        if (hidden) localStorage.setItem(hiddenKey, '1');
+        else localStorage.removeItem(hiddenKey);
+    } catch {
+        // It stays so until the page reloads
+    }
 }
 
 /** moveHost puts the host's top left corner at left, top (while dragging), inside the padding */

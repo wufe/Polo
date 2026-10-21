@@ -49,6 +49,12 @@ global:
   #     secret: ${POLO_GITHUB_WEBHOOK_SECRET}
   #   gitlab:
   #     secret: ${POLO_GITLAB_WEBHOOK_SECRET}
+  # An MCP server for coding agents at /_polo_/mcp (off by default; a change needs a restart): they read
+  # the review notes left with the helper's Review on the pages of the sessions, and resolve them. With
+  # auth it takes the same tokens (a viewer's reads the notes, a builder's answers and resolves them):
+  #   claude mcp add --transport http polo https://polo.example.com/_polo_/mcp --header "Authorization: Bearer <token>"
+  # mcp:
+  #   enabled: true
 applications:
   - name: hello-world # Mandatory
     is_default: true # Useful for reaching it via /<branch-name>

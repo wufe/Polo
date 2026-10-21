@@ -1,0 +1,334 @@
+/* Review notes (design: Polo Review Notes): the reviewing dock, the list of the notes, and the
+   layer over the page (outlines, pins, the new note, the thread). In the helper's shadow root. */
+:host {
+    --accent: #e09a9a;
+    --accent-deep: #7e2a2f;
+    --pin: #8a2e33;
+    --old: #d6bd92;
+    --field: #0d0c0e;
+    --field-line: #524a55;
+}
+
+/* The menu's Review */
+.tool.--accent { background: rgba(224, 154, 154, 0.08); color: #f2c3c1; }
+.tool.--accent:hover, .tool.--accent:focus-visible { background: rgba(224, 154, 154, 0.14); color: #fff; }
+
+/* Outside review, the count of the open notes on the dot */
+.badge {
+    position: absolute;
+    top: -6px;
+    right: -6px;
+    min-width: 15px;
+    height: 15px;
+    padding: 0 4px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1.5px solid #18171a;
+    border-radius: 8px;
+    background: var(--pin);
+    color: #fff;
+    font-family: var(--mono);
+    font-size: 9px;
+    font-weight: 600;
+    line-height: 1;
+}
+
+/* Reviewing: Reviewing, the count (the list of the notes), stop, then the dot in the corner */
+.dock.--reviewing { border-color: rgba(224, 154, 154, 0.35); opacity: 1; }
+.dot-button {
+    flex: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: none;
+    border-radius: 14px;
+    background: transparent;
+    touch-action: none;
+}
+.dot-button:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+.divider { flex: none; width: 1px; height: 16px; background: rgba(255, 255, 255, 0.12); }
+.review-group { display: flex; align-items: center; gap: 2px; padding: 0 2px 0 8px; white-space: nowrap; }
+.helper.--right .review-group { padding: 0 4px 0 10px; }
+.reviewing { display: flex; align-items: center; gap: 6px; padding-right: 4px; font-size: 13px; font-weight: 600; color: #f2c3c1; }
+.beacon { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }
+.dock .count, .dock .stop {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    height: 24px;
+    border: none;
+    border-radius: 12px;
+    color: var(--text);
+}
+.dock .count { padding: 0 9px; background: rgba(255, 255, 255, 0.05); font-family: var(--mono); font-size: 12px; font-weight: 600; }
+.dock .count.--on, .dock .count:hover { background: rgba(255, 255, 255, 0.12); }
+.dock .count .icon { font-size: 14px; }
+.dock .stop { width: 24px; padding: 0; background: transparent; color: var(--muted); }
+.dock .stop:hover { background: rgba(255, 255, 255, 0.1); color: var(--text); }
+.dock .count:focus-visible, .dock .stop:focus-visible { outline: 2px solid var(--text); outline-offset: 1px; }
+
+/* The list of the notes, where the menu opens */
+.notes {
+    display: flex;
+    flex-direction: column;
+    width: 340px;
+    max-width: calc(100vw - 32px);
+    max-height: calc(100vh - 90px);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 10px;
+    background: rgba(22, 21, 24, 0.94);
+    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(16px);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.4);
+    overflow: hidden;
+}
+.tabs { display: flex; align-items: center; gap: 4px; padding: 6px; border-bottom: 1px solid var(--glass-line-soft); }
+.tab-button {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 10px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: #a199a1;
+    font-size: 12px;
+    font-weight: 600;
+}
+.tab-button.--on { background: rgba(255, 255, 255, 0.08); color: var(--text); }
+.tab-button .count { font-family: var(--mono); font-size: 11px; color: var(--faint); }
+.tabs .copy { margin-left: auto; }
+.text-button:disabled { opacity: 0.4; cursor: default; }
+.text-button.--ok { color: var(--ok); }
+.list { flex: 1; min-height: 0; display: flex; flex-direction: column; padding: 4px 6px 8px; overflow: auto; }
+.list .section { padding: 10px 8px 4px; font-family: var(--mono); font-size: 10px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--faint); }
+.item {
+    display: grid;
+    grid-template-columns: 22px minmax(0, 1fr);
+    gap: 10px;
+    padding: 9px 8px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    text-align: left;
+}
+.item:hover, .item:focus-visible, .item.--current { background: rgba(255, 255, 255, 0.06); outline: none; }
+.item-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.item .text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13px; line-height: 1.4; color: var(--text-2); }
+.item .meta { font-family: var(--mono); font-size: 10px; color: var(--fainter); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.status { display: flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; }
+.status .icon { font-size: 13px; }
+.status.--old { color: var(--old); }
+.status.--gone { color: #a199a1; }
+.status.--ok { color: var(--ok); }
+.list .empty { padding: 24px 8px; text-align: center; font-size: 13px; color: var(--faint); }
+
+/* The pin of a note: numbered, dashed when written on an earlier commit */
+.pin-badge {
+    flex: none;
+    width: 20px;
+    height: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1.5px solid var(--pin);
+    border-radius: 10px 10px 10px 3px;
+    background: var(--pin);
+    color: #fff;
+    font-family: var(--mono);
+    font-size: 10px;
+    font-weight: 600;
+}
+.pin-badge.--old { border: 1.5px dashed var(--muted); background: var(--wash); }
+.pin-badge.--resolved { border-color: var(--field-line); background: transparent; color: var(--faint); }
+
+/* Over the page: nothing in it takes the pointer but the pins and the popovers. The dock and
+   the list of the notes stay over the outlines and the pins, under the popovers */
+.helper { position: relative; z-index: 1; }
+.review { position: fixed; inset: 0; z-index: 0; pointer-events: none; font-family: var(--font); color: var(--text); }
+.review.--over { z-index: 2; }
+.overlay { z-index: 3; }
+.outline { position: fixed; border: 1.5px solid var(--accent); border-radius: 3px; background: rgba(224, 154, 154, 0.06); }
+.outline.--selected { background: transparent; box-shadow: 0 0 0 4px rgba(224, 154, 154, 0.16); }
+.outline-tag {
+    position: fixed;
+    max-width: 320px;
+    padding: 2px 6px;
+    border-radius: 3px;
+    background: var(--accent-deep);
+    color: #fff;
+    font-family: var(--mono);
+    font-size: 10px;
+    line-height: 1.5;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.pin {
+    position: fixed;
+    width: 24px;
+    height: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: 2px solid #fff;
+    border-radius: 12px 12px 12px 3px;
+    background: var(--pin);
+    color: #fff;
+    font-family: var(--mono);
+    font-size: 11px;
+    font-weight: 600;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+    pointer-events: auto;
+    transition: transform 0.12s ease;
+}
+.pin:hover, .pin:focus-visible { transform: scale(1.12); outline: none; }
+.pin.--old { border: 2px dashed var(--muted); background: var(--wash); color: var(--text-2); }
+.pin.--active { box-shadow: 0 0 0 4px rgba(224, 154, 154, 0.35), 0 4px 12px rgba(0, 0, 0, 0.4); }
+.hint {
+    position: fixed;
+    top: 16px;
+    left: 50%;
+    transform: translateX(-50%);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 15px;
+    background: rgba(22, 21, 24, 0.78);
+    -webkit-backdrop-filter: blur(10px);
+    backdrop-filter: blur(10px);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--text-2);
+    white-space: nowrap;
+}
+.hint .icon { font-size: 14px; color: var(--accent); }
+.hint .keys { font-family: var(--mono); font-size: 10px; color: var(--faint); }
+
+/* The new note, and the thread of a note */
+.popover {
+    position: fixed;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--glass-line);
+    border-radius: 10px;
+    background: rgba(22, 21, 24, 0.96);
+    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(16px);
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45);
+    font-size: 14px;
+    line-height: 1.4;
+    cursor: default;
+    pointer-events: auto;
+}
+.popover .head { display: flex; align-items: center; gap: 8px; padding: 10px 10px 8px 12px; }
+.popover .head.--bordered { padding: 8px 8px 8px 12px; border-bottom: 1px solid var(--glass-line-soft); }
+.popover .title { font-size: 13px; font-weight: 600; }
+.popover .label { flex: 1; min-width: 0; font-family: var(--mono); font-size: 10px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.popover .text-button { height: 26px; padding: 0 8px; }
+.popover .text-button .icon { font-size: 15px; }
+.avatar {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    color: #18171a;
+    font-size: 11px;
+    font-weight: 700;
+}
+.icon-button {
+    flex: none;
+    width: 26px;
+    height: 26px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: #a199a1;
+}
+.icon-button .icon { font-size: 15px; }
+.icon-button:hover, .icon-button:focus-visible { background: var(--glass-hover); color: var(--text); outline: none; }
+.icon-button.--danger:hover, .icon-button.--danger.--on { color: #f2a3a0; }
+.icon-button.--danger.--on { background: var(--glass-hover); }
+.popover .confirm .title { font-size: 12px; }
+.popover .body { padding: 0 12px; }
+.popover textarea, .popover input {
+    width: 100%;
+    border: 1px solid var(--field-line);
+    border-radius: 6px;
+    background: var(--field);
+    color: var(--text);
+    font-family: inherit;
+    outline: none;
+}
+.popover textarea { display: block; resize: none; padding: 9px 10px; font-size: 14px; line-height: 1.45; }
+.popover textarea:focus, .popover input:focus { border-color: var(--accent); }
+.popover textarea::placeholder, .popover input::placeholder { color: var(--fainter); }
+.popover .foot { display: flex; align-items: center; gap: 8px; padding: 10px 12px 12px; }
+.popover .commit, .commit-line { display: flex; align-items: center; gap: 5px; font-family: var(--mono); font-size: 10px; color: var(--faint); }
+.popover .commit .icon, .commit-line .icon { font-size: 13px; }
+.popover .foot .keys { margin-left: auto; font-family: var(--mono); font-size: 10px; color: var(--fainter); }
+.popover .foot .error { margin-left: auto; font-size: 11px; font-weight: 600; color: #f2a3a0; }
+.primary-button {
+    height: 30px;
+    padding: 0 14px;
+    border: none;
+    border-radius: 6px;
+    background: var(--pin);
+    color: #fff;
+    font-size: 13px;
+    font-weight: 600;
+}
+.primary-button:hover:not(:disabled) { filter: brightness(1.15); }
+.primary-button:disabled { background: var(--line); color: var(--faint); cursor: default; }
+.messages { display: flex; flex-direction: column; gap: 14px; max-height: 260px; padding: 12px; overflow: auto; }
+.message { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 9px; }
+.message .content { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.message .meta { display: flex; align-items: baseline; gap: 8px; }
+.message .author { font-size: 13px; font-weight: 700; }
+.message .agent {
+    padding: 0 5px;
+    border: 1px solid rgba(214, 189, 146, 0.4);
+    border-radius: 4px;
+    color: var(--old);
+    font-family: var(--mono);
+    font-size: 9px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+.message .when { font-size: 11px; color: var(--faint); }
+.message .text { font-size: 14px; line-height: 1.45; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.commit-line { padding: 0 12px 10px; color: var(--fainter); }
+.commit-line.--old { color: var(--old); }
+.reply { display: flex; align-items: center; gap: 6px; padding: 8px; border-top: 1px solid var(--glass-line-soft); }
+.popover .reply input { flex: 1; min-width: 0; height: 30px; padding: 0 10px; border-color: var(--line); font-size: 13px; }
+.send {
+    flex: none;
+    width: 30px;
+    height: 30px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    background: var(--line);
+    color: #fff;
+}
+.send.--ready { background: var(--pin); }
+.send .icon { font-size: 16px; }

@@ -323,6 +323,52 @@ func (application *Application) LookupCommit(id string) (hash string, commit *ob
 	return application.LookupCheckout(id)
 }
 
+// CommitsBetween counts the commits from ancestor (excluded) to head (included) through the
+// parents of head: 0 when they are the same commit, -1 when ancestor is not among the first
+// limit ancestors of head (or a commit cannot be read). The commits it reads are not
+// remembered (LookupCommit would keep them until the next fetch).
+func (application *Application) CommitsBetween(ancestor string, head string, limit int) int {
+	if ancestor == head {
+		return 0
+	}
+	application.RLock()
+	known := application.CommitMap
+	resolver := application.CommitResolver
+	application.RUnlock()
+	read := func(hash string) *object.Commit {
+		application.RLock()
+		commit := known[hash]
+		application.RUnlock()
+		if commit == nil && resolver != nil {
+			commit, _ = resolver(hash)
+		}
+		return commit
+	}
+	// Breadth first: the distance is the shortest path (merges have several)
+	distance := map[string]int{head: 0}
+	queue := []string{head}
+	for len(queue) > 0 && len(distance) <= limit {
+		hash := queue[0]
+		queue = queue[1:]
+		commit := read(hash)
+		if commit == nil {
+			return -1
+		}
+		for _, parent := range commit.ParentHashes {
+			p := parent.String()
+			if _, seen := distance[p]; seen {
+				continue
+			}
+			distance[p] = distance[hash] + 1
+			if p == ancestor {
+				return distance[p]
+			}
+			queue = append(queue, p)
+		}
+	}
+	return -1
+}
+
 func (application *Application) lookupCommit(id string, resolver func(string) (*object.Commit, error)) (string, *object.Commit, bool) {
 	if resolver == nil || !commitID.MatchString(id) {
 		return "", nil, false

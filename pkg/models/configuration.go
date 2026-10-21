@@ -33,6 +33,7 @@ type GlobalConfiguration struct {
 	Subdomains            SubdomainsConfiguration      `yaml:"subdomains" json:"subdomains"`
 	Auth                  AuthConfiguration            `yaml:"auth" json:"-"`
 	Webhooks              WebhooksConfiguration        `yaml:"webhooks" json:"-"`
+	MCP                   MCPConfiguration             `yaml:"mcp" json:"-"`
 	// TrustedProxies are the addresses (CIDRs, IPs, or private_ranges) whose X-Forwarded-*
 	// headers the sessions get as they are: those of anybody else are replaced by what
 	// Polo sees. Unset, the private ranges (loopback included) are trusted.
@@ -52,6 +53,13 @@ type WebhooksConfiguration struct {
 
 type WebhookConfiguration struct {
 	Secret string `yaml:"secret"`
+}
+
+// MCPConfiguration serves Polo's MCP server at /_polo_/mcp (Streamable HTTP), for coding
+// agents: they read the review notes left on the sessions' pages, and resolve them. Off by
+// default; with global.auth it takes the same tokens as the API (Authorization: Bearer …).
+type MCPConfiguration struct {
+	Enabled bool `yaml:"enabled"`
 }
 
 // AuthConfiguration protects Polo: with neither tokens nor OIDC, everything stays open (as before).

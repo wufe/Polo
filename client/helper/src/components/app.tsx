@@ -2,6 +2,7 @@ import { IAPISession } from '@polo/common/api/session';
 import React from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import styles from './helper.css?inline';
+import reviewStyles from './review/review.css?inline';
 import { HelperSession } from './session/helper-session';
 import { HelperStatusContext } from './contexts';
 import { HelperOverlay } from './overlay/helper-overlay';
@@ -47,7 +48,7 @@ const mount = (host: HTMLElement) => {
     const shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' });
     shadow.replaceChildren();
     const style = document.createElement('style');
-    style.textContent = styles;
+    style.textContent = styles + reviewStyles;
     const container = document.createElement('div');
     shadow.append(style, container);
     const root = createRoot(container);
