@@ -272,14 +272,23 @@ func TestDefaultHostsPickTheMainApplication(t *testing.T) {
 	}
 }
 
+// The session the helper gets in a page: base64 JSON, in a data block (v2: script policies of the
+// pages block inline scripts), or in an inline script (v1)
+var helperData = regexp.MustCompile(`id="polo-session-data">"([^"]*)"</script>|atob\(` + "`([^`]*)`" + `\)`)
+
+// hasHelper tells whether the helper was injected into a page
+func hasHelper(html string) bool {
+	return helperData.MatchString(html)
+}
+
 // helperSession decodes the session embedded by the helper into a page
 func helperSession(t *testing.T, html string) object {
 	t.Helper()
-	match := regexp.MustCompile("atob\\(`([^`]*)`\\)").FindStringSubmatch(html)
+	match := helperData.FindStringSubmatch(html)
 	if match == nil {
 		t.Fatalf("no session in the helper:\n%s", html)
 	}
-	decoded, err := base64.StdEncoding.DecodeString(match[1])
+	decoded, err := base64.StdEncoding.DecodeString(match[1] + match[2])
 	if err != nil {
 		t.Fatalf("helper session is not base64: %v", err)
 	}

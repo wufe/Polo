@@ -1,3 +1,4 @@
 <div data-pos-x="SESSION_HELPER_X" data-pos-y="SESSION_HELPER_Y" id="polo-session-helper"></div>
-<script>window.currentSession = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(`%%currentSession%%`), function (c) { return c.charCodeAt(0); })));</script>
+<!-- The session, as data: an inline script would be blocked by the pages' script policies (CSP) -->
+<script type="application/json" id="polo-session-data">"%%currentSession%%"</script>
 <script type="module" src="/helper/src/index.tsx"></script>

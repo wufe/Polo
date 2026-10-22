@@ -10,7 +10,7 @@ import { HelperStatusProvider } from './status/helper-status-provider';
 import { loadPlacement, placeHost, TPlacement } from './placement';
 
 type TProps = {
-    session: IAPISession;
+    session: IAPISession | null;
     placement: TPlacement;
 }
 export const App = (props: TProps) => {
@@ -35,6 +35,24 @@ export const App = (props: TProps) => {
     </HelperStatusProvider>
 };
 
+/**
+ * readSession reads the session Polo put into the page: base64 JSON, in a data block (a script
+ * of type application/json, which no script policy of the page blocks: nothing runs it)
+ */
+const readSession = (): IAPISession | null => {
+    try {
+        const encoded = JSON.parse(document.getElementById('polo-session-data')?.textContent ?? 'null');
+        if (typeof encoded !== 'string') return null;
+        const bytes = Uint8Array.from(atob(encoded), c => c.charCodeAt(0));
+        return JSON.parse(new TextDecoder().decode(bytes));
+    } catch {
+        return null;
+    }
+};
+
+// Read once: pages that rebuild their body may remove the data block with the helper
+const session = readSession();
+
 // The helper lives in a shadow root: the page's CSS cannot break it, and its own CSS
 // cannot leak into the page (F5)
 const mount = (host: HTMLElement) => {
@@ -52,7 +70,7 @@ const mount = (host: HTMLElement) => {
     const container = document.createElement('div');
     shadow.append(style, container);
     const root = createRoot(container);
-    root.render(<App session={window.currentSession} placement={placement} />);
+    root.render(<App session={session} placement={placement} />);
     return root;
 };
 
@@ -77,10 +95,3 @@ setInterval(() =>
         root = mount(helper);
     }
 }, 1000);
-
-
-declare global {
-    interface Window {
-        currentSession: IAPISession;
-    }
-}

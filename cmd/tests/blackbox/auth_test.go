@@ -218,10 +218,10 @@ func TestVisitorsWatchAPublicSessionStart(t *testing.T) {
 		t.Fatalf("visitor opening the application: %d %s", r.StatusCode, r.Body)
 	}
 	page := e.polo.Get("/page")
-	if page.StatusCode != http.StatusOK || !strings.Contains(string(page.Body), `<h1>`) || strings.Contains(string(page.Body), "atob(") {
+	if page.StatusCode != http.StatusOK || !strings.Contains(string(page.Body), `<h1>`) || hasHelper(string(page.Body)) {
 		t.Fatalf("visitor page: %d %s", page.StatusCode, page.Body)
 	}
-	if signedIn := e.polo.Get("/page", "Cookie", signIn(t, e, builderToken)); !strings.Contains(string(signedIn.Body), "atob(") &&
+	if signedIn := e.polo.Get("/page", "Cookie", signIn(t, e, builderToken)); !hasHelper(string(signedIn.Body)) &&
 		len(e.polo.Get("/_polo_/public/session-helper.html").Body) > 0 {
 		t.Fatalf("no helper for a signed-in builder: %s", signedIn.Body)
 	}
@@ -267,7 +267,7 @@ func TestPublicHelperShowsTheHelperToVisitors(t *testing.T) {
 	}
 	uuid := e.createSession("main", "app")["uuid"].(string)
 	e.waitForStatus(uuid, "started")
-	if page := e.polo.Get("/page", "Cookie", "PoloSession="+uuid); !strings.Contains(string(page.Body), "atob(") {
+	if page := e.polo.Get("/page", "Cookie", "PoloSession="+uuid); !hasHelper(string(page.Body)) {
 		t.Fatalf("no helper for a visitor: %s", page.Body)
 	}
 	if r := e.polo.Get("/_polo_/api/session/" + uuid + "/status"); r.StatusCode != http.StatusOK {
