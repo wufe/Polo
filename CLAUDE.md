@@ -103,7 +103,7 @@ Black-box tests (`cmd/tests/blackbox`, harness in `internal/polotest`) run the c
 
 ### HTTP Handling
 
-- `pkg/auth/` - Sign-in (`global.auth`: tokens, OIDC), builder/viewer roles, and what visitors may see with `public_sessions` (`visitors.go`: hardcoded for now, see TD-001)
+- `pkg/auth/` - Sign-in (`global.auth`: tokens, OIDC), builder/viewer roles, and what visitors may see with `public_sessions` (`visitors.go`: hardcoded for now, see TD-001); the sign-in page is the manager app (`/_polo_/auth/login`, `client/manager/src/components/sign-in/`, design: Polo Sign In), which reads `/_polo_/auth/methods` and posts the token to `/_polo_/auth/token` (JSON with `Accept: application/json`, redirects for a plain form); a failed sign-in comes back as `?error=<code>`, never as text. `permissions.go` is what a request may do once let through (`CanBuild`, `CanReadApplicationLogs`: visitors read the build logs only, not the lines of the `fire_and_forget` commands, `Log.Application`): handlers ask there rather than read the identity
 - `pkg/http/routing/` - Router setup with REST endpoints; `forwarded.go` sets `X-Forwarded-*` (`global.trusted_proxies`), the forward rules keep the client's `Host` with `preserve_host`; a request no session claims goes to the main branch of the application whose `default_hosts` lists its Host, else of the `is_default` one
 - `pkg/http/rest/` - REST handler implementation (query, integrations); `notes.go` is the review notes of the helper (`/_polo_/api/session/:uuid/notes`, `/_polo_/api/notes/:id`): anybody signed in reads them, builders write them
 - `pkg/http/proxy/` - HTTP reverse proxy logic for forwarding requests to running sessions

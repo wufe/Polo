@@ -11,7 +11,8 @@ import (
 // Visitors are the people who did not sign in. With public_sessions they use the
 // applications; of Polo itself they may only watch a session start, since that is where
 // Polo sends them while the application is not running yet (its build page, the logs of
-// its start, its health check, its failure). Everything else asks for a sign-in.
+// its start, its health check, its failure). Everything else asks for a sign-in. Of the
+// logs they get the build only, never the application's (CanReadApplicationLogs).
 //
 // These rules are hardcoded until Polo has capabilities (who may do what, anonymous
 // visitors included): see docs/tech-debt/TD-001-hardcoded-access-rules.md.
@@ -52,7 +53,7 @@ func (a *Authenticator) visitorMay(r *http.Request) bool {
 		}
 		if match := visitorSessionAPI.FindStringSubmatch(path); match != nil {
 			status, found := a.sessions(match[1])
-			// With the helper (public_helper) its "View logs" too: the logs of a running session
+			// With the helper (public_helper) its "View logs" too: the build logs of a running session
 			return found && (watchable(status) || (a.conf.PublicHelper && status.IsAlive()))
 		}
 		if match := visitorFailedAPI.FindStringSubmatch(path); match != nil {

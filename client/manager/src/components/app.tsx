@@ -7,8 +7,14 @@ import { useEventStream } from '@polo/common/state/events';
 const Home = React.lazy(() => import('@/components/home/home-page'));
 const Build = React.lazy(() => import('@/components/build/build-page'));
 const Failure = React.lazy(() => import('@/components/build/build-page').then(m => ({ default: m.FailurePage })));
+const SignIn = React.lazy(() => import('@/components/sign-in/sign-in-page'));
 
-export const App = () => {
+export const App = () => location.pathname.startsWith('/_polo_/auth/')
+    // The sign-in page asks Polo for nothing that needs a sign-in (the event stream does)
+    ? <React.Suspense fallback=""><SignIn /></React.Suspense>
+    : <Manager />;
+
+const Manager = () => {
     // Server-Sent Events refresh the status and the sessions as they change
     useEventStream();
 

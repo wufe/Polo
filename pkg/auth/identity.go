@@ -36,12 +36,6 @@ func FromRequest(r *http.Request) *Identity {
 	return identity
 }
 
-// CanBuild tells whether the sender of the request may create and delete sessions
-func CanBuild(r *http.Request) bool {
-	identity := FromRequest(r)
-	return identity != nil && identity.Role == Builder
-}
-
 // ParseRole reads a configured role (builder when empty)
 func ParseRole(role string) (Role, bool) {
 	switch role {

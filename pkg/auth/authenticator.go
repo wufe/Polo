@@ -128,6 +128,12 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
+		if path == "/_polo_/auth/login" {
+			// The sign-in page: the manager app, which reads /_polo_/auth/methods
+			w.Header().Set("Cache-Control", "no-store")
+			next.ServeHTTP(w, r)
+			return
+		}
 		if strings.HasPrefix(path, "/_polo_/auth/") {
 			a.serveAuth(w, r)
 			return

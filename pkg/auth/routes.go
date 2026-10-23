@@ -2,8 +2,9 @@ package auth
 
 import (
 	"context"
-	"html/template"
 	"net/http"
+	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -23,8 +24,18 @@ type flow struct {
 func (a *Authenticator) serveAuth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	switch strings.TrimPrefix(r.URL.Path, "/_polo_/auth/") {
-	case "login":
-		a.loginPage(w, r, "")
+	case "methods":
+		// What the sign-in page offers
+		provider := ""
+		if a.conf.OIDC != nil {
+			provider = a.conf.OIDC.ProviderName
+			if provider == "" {
+				provider = "your account"
+			}
+		}
+		writeJSON(w, http.StatusOK, map[string]interface{}{"message": "Ok", "result": map[string]interface{}{
+			"tokens": len(a.tokens) > 0, "oidc": a.conf.OIDC != nil, "provider": provider,
+		}})
 	case "token":
 		a.tokenLogin(w, r)
 	case "oidc":
@@ -52,17 +63,27 @@ func (a *Authenticator) tokenLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	// The sign-in page asks for JSON; a plain form gets redirects
+	page := strings.Contains(r.Header.Get("Accept"), "application/json")
+	next := a.safeNext(r, r.PostFormValue("next"))
 	identity := a.byToken(strings.TrimSpace(r.PostFormValue("token")))
 	if identity == nil {
-		w.WriteHeader(http.StatusUnauthorized)
-		a.loginPage(w, r, "That token is not valid.")
+		if page {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"message": "Sign in required", "reason": "invalid_token"})
+		} else {
+			http.Redirect(w, r, signInURL(next, "token"), http.StatusSeeOther)
+		}
 		return
 	}
 	if err := a.signIn(w, r, identity.Name, identity.Role); err != nil {
 		http.Error(w, "could not sign in", http.StatusInternalServerError)
 		return
 	}
-	http.Redirect(w, r, a.safeNext(r, r.PostFormValue("next")), http.StatusSeeOther)
+	if page {
+		writeJSON(w, http.StatusOK, map[string]interface{}{"message": "Ok", "result": map[string]string{"next": next}})
+		return
+	}
+	http.Redirect(w, r, next, http.StatusSeeOther)
 }
 
 func (a *Authenticator) oidcStart(w http.ResponseWriter, r *http.Request) {
@@ -94,19 +115,28 @@ func (a *Authenticator) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	fail := func(status int, reason string) {
-		w.WriteHeader(status)
-		a.loginPage(w, r, reason)
+	// A failure goes back to the sign-in page, which tells what happened
+	next := "/_polo_/"
+	fail := func(failure string, detail string) {
+		target := signInURL(next, failure)
+		if detail != "" {
+			target += "&detail=" + url.QueryEscape(detail)
+		}
+		http.Redirect(w, r, target, http.StatusSeeOther)
 	}
 	cookie, err := r.Cookie(flowCookie)
 	var f flow
 	if err != nil || verify(a.secret, cookie.Value, &f) != nil || expired(f.Expires) || f.State != r.URL.Query().Get("state") {
-		fail(http.StatusBadRequest, "The sign-in expired: try again.")
+		fail("expired", "")
 		return
 	}
+	next = f.Next
 	a.setCookie(w, r, flowCookie, "", -time.Second)
 	if e := r.URL.Query().Get("error"); e != "" {
-		fail(http.StatusUnauthorized, "The identity provider refused the sign-in: "+e)
+		if !providerError.MatchString(e) {
+			e = ""
+		}
+		fail("refused", e)
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 15*time.Second)
@@ -114,20 +144,20 @@ func (a *Authenticator) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	provider, config, err := a.oidcConfig(ctx)
 	if err != nil {
 		a.log.Errorf("%s", err)
-		fail(http.StatusBadGateway, "The identity provider cannot be reached.")
+		fail("unreachable", "")
 		return
 	}
 	exchanged, err := config.Exchange(ctx, r.URL.Query().Get("code"), oauth2.VerifierOption(f.Verifier))
 	if err != nil {
 		a.log.Warnf("OIDC code exchange: %s", err)
-		fail(http.StatusUnauthorized, "The sign-in could not be completed.")
+		fail("incomplete", "")
 		return
 	}
 	rawIDToken, _ := exchanged.Extra("id_token").(string)
 	idToken, err := provider.Verifier(&oidc.Config{ClientID: config.ClientID}).Verify(ctx, rawIDToken)
 	if err != nil || idToken.Nonce != f.Nonce {
 		a.log.Warnf("OIDC ID token: %v", err)
-		fail(http.StatusUnauthorized, "The sign-in could not be verified.")
+		fail("unverified", "")
 		return
 	}
 	var claims struct {
@@ -135,13 +165,13 @@ func (a *Authenticator) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		Verified *bool  `json:"email_verified"`
 	}
 	if err := idToken.Claims(&claims); err != nil || claims.Email == "" || (claims.Verified != nil && !*claims.Verified) {
-		fail(http.StatusForbidden, "The identity provider sent no verified e-mail address.")
+		fail("no_email", "")
 		return
 	}
 	o := a.conf.OIDC
 	if len(o.Allowed) > 0 && !matches(claims.Email, o.Allowed) {
 		a.log.Warnf("Sign-in refused: %s is not allowed", claims.Email)
-		fail(http.StatusForbidden, claims.Email+" may not use this Polo.")
+		fail("not_allowed", "")
 		return
 	}
 	role := Builder
@@ -155,47 +185,15 @@ func (a *Authenticator) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, f.Next, http.StatusFound)
 }
 
-var loginTemplate = template.Must(template.New("login").Parse(`<!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Sign in · Polo</title>
-<style>
-:root { --bg: #f4f5f7; --surface: #fff; --text: #1f2430; --muted: #6b7280; --accent: #5e81ac; --line: #e3e6eb; --danger: #bf616a; }
-@media (prefers-color-scheme: dark) { :root { --bg: #16181d; --surface: #20242c; --text: #e5e9f0; --muted: #9aa3b2; --accent: #88c0d0; --line: #2e3440; } }
-* { box-sizing: border-box; }
-body { margin: 0; min-height: 100vh; display: grid; place-items: center; background: var(--bg); color: var(--text);
-  font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 16px; }
-main { width: 100%; max-width: 380px; background: var(--surface); border: 1px solid var(--line); border-radius: 12px; padding: 28px; }
-h1 { margin: 0 0 4px; font-size: 22px; } p { margin: 0 0 20px; color: var(--muted); }
-a.button, button { display: block; width: 100%; text-align: center; padding: 10px 14px; border-radius: 8px; border: 0;
-  background: var(--accent); color: #fff; font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; }
-form { margin-top: 18px; padding-top: 18px; border-top: 1px solid var(--line); }
-form:first-child { border: 0; padding: 0; margin: 0; }
-label { display: block; font-size: 13px; color: var(--muted); margin-bottom: 6px; }
-input { width: 100%; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: inherit; font: inherit; margin-bottom: 12px; }
-.error { color: var(--danger); margin-bottom: 16px; }
-</style></head>
-<body><main>
-<h1>Polo</h1><p>Sign in to see the sessions.</p>
-{{if .Error}}<div class="error">{{.Error}}</div>{{end}}
-{{if .OIDC}}<a class="button" href="/_polo_/auth/oidc?next={{.Next}}">Sign in with {{.Provider}}</a>{{end}}
-{{if .Tokens}}<form method="post" action="/_polo_/auth/token">
-<input type="hidden" name="next" value="{{.Next}}">
-<label for="token">Access token</label><input id="token" name="token" type="password" autocomplete="current-password" required>
-<button type="submit">Sign in with a token</button></form>{{end}}
-</main></body></html>`))
-
-func (a *Authenticator) loginPage(w http.ResponseWriter, r *http.Request, failure string) {
-	next := r.URL.Query().Get("next")
-	if r.Method == http.MethodPost {
-		next = r.PostFormValue("next")
+// signInURL is the sign-in page (the manager app), with what failed (a code the page explains:
+// never text from the URL, which anybody could write)
+func signInURL(next string, failure string) string {
+	query := url.Values{"next": {next}}
+	if failure != "" {
+		query.Set("error", failure)
 	}
-	provider := "your account"
-	if a.conf.OIDC != nil && a.conf.OIDC.ProviderName != "" {
-		provider = a.conf.OIDC.ProviderName
-	}
-	w.Header().Set("Content-Type", "text/html; charset=utf-8")
-	loginTemplate.Execute(w, map[string]interface{}{
-		"Error": failure, "Next": a.safeNext(r, next), "OIDC": a.conf.OIDC != nil,
-		"Provider": provider, "Tokens": len(a.tokens) > 0,
-	})
+	return "/_polo_/auth/login?" + query.Encode()
 }
+
+// providerError is how an OAuth error code looks (access_denied): only those reach the page
+var providerError = regexp.MustCompile(`^[a-z_]{1,40}$`)

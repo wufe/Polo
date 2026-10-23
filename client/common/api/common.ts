@@ -45,7 +45,8 @@ export async function request<T>(method: string, url: string, body?: unknown): P
             credentials: 'same-origin',
         });
         const data = await response.json().catch(() => ({}));
-        if (response.status === 401 && location.pathname.startsWith('/_polo_/') && !location.pathname.startsWith('/_polo_/session/')) {
+        if (response.status === 401 && location.pathname.startsWith('/_polo_/') && !location.pathname.startsWith('/_polo_/session/')
+            && !location.pathname.startsWith('/_polo_/auth/')) {
             // Signed out (global.auth): the manager goes through the sign-in page again.
             // Not the session pages: visitors may watch a session start there (public_sessions),
             // and the page decides where to go once they may not

@@ -94,8 +94,14 @@ func newFakeProvider(t *testing.T) *fakeProvider {
 }
 
 // signInWithOIDC goes through the whole redirect dance as a browser would,
-// and returns the client (its cookies) and the status of the callback
+// and returns the client (its cookies) and the status of the callback: 302 signed in, or 303 back
+// to the sign-in page, whose error tells why (failure)
 func signInWithOIDC(t *testing.T, e *env, provider *fakeProvider, email string) (*http.Client, int) {
+	client, status, _ := signInWithOIDCFailure(t, e, provider, email)
+	return client, status
+}
+
+func signInWithOIDCFailure(t *testing.T, e *env, provider *fakeProvider, email string) (*http.Client, int, string) {
 	t.Helper()
 	provider.mutex.Lock()
 	provider.next = email
@@ -110,16 +116,23 @@ func signInWithOIDC(t *testing.T, e *env, provider *fakeProvider, email string) 
 			t.Fatal(err)
 		}
 		resp.Body.Close()
+		if resp.StatusCode == http.StatusSeeOther {
+			back, _ := url.Parse(resp.Header.Get("Location"))
+			if back == nil || back.Path != "/_polo_/auth/login" {
+				t.Fatalf("a failed sign-in went to %s", resp.Header.Get("Location"))
+			}
+			return client, resp.StatusCode, back.Query().Get("error")
+		}
 		if resp.StatusCode != http.StatusFound {
-			return client, resp.StatusCode
+			return client, resp.StatusCode, ""
 		}
 		location = resp.Header.Get("Location")
 		if location == next {
-			return client, http.StatusFound
+			return client, http.StatusFound, ""
 		}
 	}
 	t.Fatalf("too many redirects, last %s", location)
-	return nil, 0
+	return nil, 0, ""
 }
 
 func TestAuthWithOIDC(t *testing.T) {
@@ -173,9 +186,9 @@ func TestAuthWithOIDC(t *testing.T) {
 	}
 
 	// Outside of the allowed domain: refused
-	client, status = signInWithOIDC(t, e, provider, "someone@elsewhere.dev")
-	if status != http.StatusForbidden {
-		t.Fatalf("outsider sign-in: %d", status)
+	client, status, failure := signInWithOIDCFailure(t, e, provider, "someone@elsewhere.dev")
+	if status != http.StatusSeeOther || failure != "not_allowed" {
+		t.Fatalf("outsider sign-in: %d %q", status, failure)
 	}
 	if resp, _ := client.Get(e.polo.URL + "/_polo_/api/status"); resp.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("outsider API call: %d", resp.StatusCode)
@@ -187,7 +200,8 @@ func TestAuthWithOIDC(t *testing.T) {
 		t.Fatal(err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusBadRequest {
-		t.Fatalf("forged callback: %d", resp.StatusCode)
+	// Back to the sign-in page (http.Get follows it), which says the sign-in expired
+	if resp.StatusCode != http.StatusOK || resp.Request.URL.Path != "/_polo_/auth/login" || resp.Request.URL.Query().Get("error") != "expired" {
+		t.Fatalf("forged callback: %d %s", resp.StatusCode, resp.Request.URL)
 	}
 }

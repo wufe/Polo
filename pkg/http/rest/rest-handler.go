@@ -57,6 +57,8 @@ func NewHandler(
 
 	router.GET("/_polo_/", h.getManager(static, proxy))
 	router.GET("/_polo_/session/*catchall", h.getManager(static, proxy))
+	// The sign-in page (global.auth): the auth middleware lets it through
+	router.GET("/_polo_/auth/login", h.getManager(static, proxy))
 	router.GET("/_polo_/api/status", h.getStatusData(query))
 	router.POST("/_polo_/api/session/", h.addSession(request))
 	// TODO: Updated these routes to /sessions/failed/... after this PR gets merged
@@ -239,7 +241,7 @@ func (h *Handler) getSessionLogsAndStatus(query *services.QueryService) httprout
 				Logs   []models.Log         `json:"logs"`
 				Status models.SessionStatus `json:"status"`
 			}{
-				Logs:   logs,
+				Logs:   readableLogs(r, logs),
 				Status: status,
 			})
 		}
@@ -556,9 +558,18 @@ func (h *Handler) getFailedSessionLogs(query *services.QueryService) httprouter.
 		if err != nil {
 			write(h.r.NotFound())
 		} else {
-			write(h.r.Ok(logs))
+			write(h.r.Ok(readableLogs(r, logs)))
 		}
 	}
+}
+
+// readableLogs are the logs of a session the sender of the request may read: its build
+// only, unless they may read the application's logs too
+func readableLogs(r *http.Request, logs []models.Log) []models.Log {
+	if auth.CanReadApplicationLogs(r) {
+		return logs
+	}
+	return models.WithoutApplicationLogs(logs)
 }
 
 func (h *Handler) markFailedSessionAsAcknowledged(query *services.QueryService) httprouter.Handle {

@@ -5,7 +5,7 @@ import {
     IconLogin, IconLogout, IconMessage, IconMoodEmpty, IconRefresh, IconSelector, IconShare2, IconTag, IconTrash, IconX,
     IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLayoutGrid, IconChartDots, IconPlug, IconSettings,
     IconUsers, IconKey, IconShield, IconHelpCircle, IconArrowDown, IconArrowLeft, IconChevronRight, IconClock, IconFold,
-    IconSearch, IconTextWrap, IconPlayerPause, IconExternalLink, type Icon,
+    IconSearch, IconTextWrap, IconPlayerPause, IconExternalLink, IconEyeOff, IconAlertCircle, type Icon,
 } from '@tabler/icons-react';
 import React from 'react';
 
@@ -18,7 +18,7 @@ export {
     IconLogin, IconLogout, IconMessage, IconMoodEmpty, IconRefresh, IconSelector, IconShare2, IconTag, IconTrash, IconX,
     IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLayoutGrid, IconChartDots, IconPlug, IconSettings,
     IconUsers, IconKey, IconShield, IconHelpCircle, IconArrowDown, IconArrowLeft, IconChevronRight, IconClock, IconFold,
-    IconSearch, IconTextWrap, IconPlayerPause, IconExternalLink,
+    IconSearch, IconTextWrap, IconPlayerPause, IconExternalLink, IconEyeOff, IconAlertCircle,
 };
 
 /** The Polo mark: a mountain line */

@@ -4,8 +4,10 @@ package blackbox
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -282,5 +284,123 @@ func TestPublicHelperShowsTheHelperToVisitors(t *testing.T) {
 	}
 	if r := e.polo.Do(nil, http.MethodDelete, "/_polo_/api/session/"+uuid, nil); r.StatusCode != http.StatusUnauthorized {
 		t.Fatalf("visitor stopping the session: %d", r.StatusCode)
+	}
+}
+
+// Visitors read the build of a session, not the application running: neither the command left
+// running it (its arguments may be secrets) nor its output, alive or failed; anybody signed in
+// reads them (TD-001)
+func TestVisitorsReadTheBuildLogsOnly(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "visitors read the logs of the applications running in v1")
+	_, testapp := polotest.Binaries(t)
+	repo := polotest.NewRepository(t, map[string]string{"build.sh": polotest.BuildScript})
+	// Its server starts, then its start fails
+	repo.Commit("broken", "Broken after the start", map[string]string{"BREAK_AFTER_START": "yes"})
+	polo := polotest.Start(t, func(port int, home string) string {
+		return polotest.GlobalConfiguration(port, home,
+			"auth:",
+			"  cookie_secret: test-cookie-secret-0123456789abcdef",
+			"  public_sessions: true",
+			"  public_helper: true",
+			"  tokens:",
+			"    - name: ci",
+			"      token: "+builderToken,
+			"    - name: guest",
+			"      token: "+viewerToken,
+			"      role: viewer",
+		) + fmt.Sprintf(`applications:
+  - name: app
+    remote: %s
+    is_default: true
+    target: http://127.0.0.1:{{port}}
+    healthcheck:
+      url: /health
+      retry_interval: 0.5
+      max_retries: 20
+    startup:
+      timeout: 60
+    commands:
+      start:
+        - command: ./build.sh
+        - command: %s -port {{port}} -label secret-{{name}} -ppid %d
+          fire_and_forget: true
+        - command: test ! -f BREAK_AFTER_START
+`, repo.Path, testapp, os.Getpid())
+	})
+	builder := []string{"Authorization", "Bearer " + builderToken}
+	e := &env{t: t, polo: polo, repo: repo, testapp: testapp, auth: builder}
+	e.waitForApp("app")
+
+	uuid := e.createSession("main", "app")["uuid"].(string)
+	e.waitForStatus(uuid, "started")
+	polotest.Eventually(t, 10*time.Second, "the server output in the logs", func() bool {
+		return strings.Contains(strings.Join(e.sessionLogs(uuid, builder...), "\n"), "listening on 127.0.0.1")
+	})
+	// The helper's "View logs" (public_helper): the build, and Polo's lines
+	visitor := strings.Join(e.sessionLogs(uuid), "\n")
+	if !strings.Contains(visitor, "build: done") || !strings.Contains(visitor, "Running in the background") {
+		t.Fatalf("visitor without the build logs:\n%s", visitor)
+	}
+	if strings.Contains(visitor, "secret-") || strings.Contains(visitor, "listening on") {
+		t.Fatalf("visitor reading the logs of the application:\n%s", visitor)
+	}
+	viewer := strings.Join(e.sessionLogs(uuid, "Authorization", "Bearer "+viewerToken), "\n")
+	if !strings.Contains(viewer, "build: done") || !strings.Contains(viewer, "-label secret-") || !strings.Contains(viewer, "listening on") {
+		t.Fatalf("viewer without the logs of the application:\n%s", viewer)
+	}
+
+	broken := e.createSession("broken", "app")["uuid"].(string)
+	polotest.Eventually(t, 60*time.Second, "the failure to be listed", func() bool {
+		return e.polo.Get("/_polo_/api/failed/"+broken, builder...).StatusCode == http.StatusOK
+	})
+	failedLogs := func(headers ...string) string {
+		r := e.polo.Get("/_polo_/api/failed/"+broken+"/logs", headers...)
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("logs of the failure: %d %s", r.StatusCode, r.Body)
+		}
+		messages := []string{}
+		for _, log := range asArray(t, result(t, r)) {
+			messages = append(messages, asObject(t, log)["message"].(string))
+		}
+		return strings.Join(messages, "\n")
+	}
+	if logs := failedLogs(); !strings.Contains(logs, "build: done") || strings.Contains(logs, "secret-") {
+		t.Fatalf("visitor reading the failure:\n%s", logs)
+	}
+	if logs := failedLogs(builder...); !strings.Contains(logs, "-label secret-") {
+		t.Fatalf("builder without the logs of the application in the failure:\n%s", logs)
+	}
+}
+
+// The sign-in page is the manager app: it reads what Polo offers, and signs in with JSON
+// (a plain form still gets redirects)
+func TestSignInPageAPI(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "S1: v1 has no authentication")
+	e := authEnv(t)
+	if r := e.polo.Get("/_polo_/auth/login?next=%2F_polo_%2F", "Accept", "text/html"); r.StatusCode != http.StatusOK || r.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("sign-in page: %d %v", r.StatusCode, r.Header)
+	}
+	methods := asObject(t, result(t, e.polo.Get("/_polo_/auth/methods")))
+	if methods["tokens"] != true || methods["oidc"] != false {
+		t.Fatalf("methods = %v", methods)
+	}
+	post := func(token string, accept string) *polotest.Response {
+		form := url.Values{"token": {token}, "next": {"/_polo_/session/x"}}.Encode()
+		return e.polo.Do(nil, http.MethodPost, "/_polo_/auth/token", form, "Content-Type", "application/x-www-form-urlencoded", "Accept", accept)
+	}
+	if r := post("nope-nope-nope-nope", "application/json"); r.StatusCode != http.StatusUnauthorized || !strings.Contains(string(r.Body), "invalid_token") {
+		t.Fatalf("wrong token, JSON: %d %s", r.StatusCode, r.Body)
+	}
+	r := post(builderToken, "application/json")
+	if next := asObject(t, result(t, r))["next"]; r.StatusCode != http.StatusOK || next != "/_polo_/session/x" {
+		t.Fatalf("token, JSON: %d %s", r.StatusCode, r.Body)
+	}
+	if _, ok := cookieValue(r, "PoloAuth"); !ok {
+		t.Fatalf("no sign-in cookie: %v", r.Header)
+	}
+	if r := post("nope-nope-nope-nope", "text/html"); r.StatusCode != http.StatusSeeOther || r.Header.Get("Location") != "/_polo_/auth/login?error=token&next=%2F_polo_%2Fsession%2Fx" {
+		t.Fatalf("wrong token, form: %d %s", r.StatusCode, r.Header.Get("Location"))
 	}
 }

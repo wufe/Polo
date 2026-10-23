@@ -1,0 +1,181 @@
+/* The sign-in page (design: Polo Sign In, Split layout) */
+/* The manager's #app is a flex container: the page takes all of it */
+.si-page {
+    position: relative;
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 100vh;
+    display: flex;
+    flex-wrap: wrap;
+    background: #18171a;
+    color: #f2f0f2;
+    font-family: 'Quicksand', system-ui, -apple-system, 'Segoe UI', sans-serif;
+    -webkit-font-smoothing: antialiased;
+    overflow: hidden;
+}
+.si-page *, .si-page *::before, .si-page *::after { box-sizing: border-box; }
+.si-page .icon { width: 1em; height: 1em; flex: none; }
+
+/* The art: the mark, the branches of a repository, the wordmark */
+.si-art {
+    position: relative;
+    flex: 1 1 520px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 32px;
+    padding: clamp(28px, 4vw, 56px);
+    background: #141316;
+    border-right: 1px solid #2a272d;
+    overflow: hidden;
+}
+.si-graph { position: relative; flex: none; height: 260px; margin: 0 calc(-1 * clamp(28px, 4vw, 56px)); pointer-events: none; }
+.si-graph .si-seg { position: absolute; border-style: solid; }
+.si-graph .si-dot { position: absolute; border-radius: 50%; border: 2px solid; transform: translate(-50%, -50%); box-shadow: 0 0 0 3px #141316; }
+.si-graph .si-ring { position: absolute; width: 24px; height: 24px; margin: -12px 0 0 -12px; border-radius: 50%; border: 2px solid; }
+.si-graph .si-ring.--building { border-style: dashed; animation: si-spin 2.4s linear infinite; }
+.si-hero { position: relative; display: flex; flex-direction: column; gap: 18px; }
+.si-wordmark { font-family: 'Anton', sans-serif; font-size: clamp(96px, 13vw, 200px); line-height: 0.85; letter-spacing: 0.01em; color: #f6f4f6; }
+.si-tagline { max-width: 440px; font-size: clamp(18px, 1.6vw, 22px); font-weight: 300; line-height: 1.4; color: #bbb4bb; text-wrap: pretty; }
+
+/* The form */
+.si-side {
+    position: relative;
+    z-index: 1;
+    flex: 1 1 440px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    align-items: center;
+    padding: clamp(32px, 5vw, 72px) clamp(20px, 4vw, 56px) clamp(64px, 6vw, 88px);
+}
+.si-card { width: 100%; max-width: 400px; display: flex; flex-direction: column; gap: 32px; }
+.si-head { display: flex; flex-direction: column; gap: 10px; }
+.si-head h1 { margin: 0; font-weight: 300; font-size: clamp(32px, 3vw, 40px); line-height: 1.05; }
+.si-sub { min-height: 1.5em; font-size: 15px; line-height: 1.5; color: #a199a1; }
+.si-alert, .si-error { display: flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 600; color: #f2a39a; }
+.si-alert .icon, .si-error .icon { font-size: 15px; }
+.si-alert { margin-top: -12px; }
+
+.si-provider {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    height: 48px;
+    border: 1.5px solid #38343b;
+    border-radius: 8px;
+    background: #1e1c20;
+    color: #f2f0f2;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    text-decoration: none;
+    transition: background 0.15s, border-color 0.15s;
+}
+.si-provider:hover { background: #252228; border-color: #524a55; }
+.si-provider .icon { font-size: 17px; }
+.si-or { display: flex; align-items: center; gap: 12px; margin: -16px 0; font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: #756c75; }
+.si-or::before, .si-or::after { content: ''; flex: 1; height: 1px; background: #2e2a31; }
+
+.si-form { display: flex; flex-direction: column; gap: 14px; margin: 0; }
+.si-field-group { display: flex; flex-direction: column; gap: 8px; }
+.si-field-group label { font-family: 'IBM Plex Mono', monospace; font-size: 11px; letter-spacing: 0.14em; text-transform: uppercase; color: #8b828b; }
+.si-field {
+    display: flex;
+    align-items: center;
+    height: 48px;
+    border: 1.5px solid #38343b;
+    border-radius: 8px;
+    background: #0d0c0e;
+    transition: border-color 0.15s, box-shadow 0.15s;
+}
+.si-field .si-key { width: 44px; font-size: 17px; color: #756c75; }
+.si-field.--focus { border-color: #9b3c41; box-shadow: 0 0 0 4px rgba(155, 60, 65, 0.18); }
+.si-field.--focus .si-key { color: #e09a9a; }
+.si-field.--error { border-color: #c4645a; box-shadow: 0 0 0 4px rgba(224, 122, 108, 0.14); animation: si-shake 0.35s ease; }
+.si-field.--error .si-key { color: #e07a6c; }
+.si-field.--ok { border-color: #3f6249; }
+.si-field.--ok .si-key { color: #8fc79c; }
+.si-field input {
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    padding: 0;
+    border: none;
+    background: transparent;
+    color: #f2f0f2;
+    font-family: 'IBM Plex Mono', monospace;
+    font-size: 14px;
+    outline: none;
+}
+.si-field input.--masked { letter-spacing: 0.12em; }
+.si-field input::placeholder { color: #5c5560; letter-spacing: 0; }
+.si-show {
+    flex: none;
+    width: 40px;
+    height: 40px;
+    margin-right: 3px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: #8b828b;
+    cursor: pointer;
+}
+.si-show:hover, .si-show:focus-visible { background: #221f24; color: #f2f0f2; outline: none; }
+.si-show .icon { font-size: 17px; }
+
+.si-submit {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    height: 48px;
+    padding: 0 18px;
+    border: none;
+    border-radius: 8px;
+    background: #8a2e33;
+    color: #fff;
+    font-family: inherit;
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    cursor: pointer;
+    transition: background 0.15s;
+}
+.si-submit:hover:not(:disabled) { filter: brightness(1.12); }
+.si-submit .icon { font-size: 17px; }
+.si-submit.--empty { background: #2a272d; color: #756c75; cursor: default; }
+.si-submit.--busy { background: #5e2327; color: #f2c3c1; cursor: progress; }
+.si-submit.--ok { background: #2c5a3a; color: #dff3e4; cursor: default; }
+.si-spin { width: 15px; height: 15px; border-radius: 50%; border: 2px dashed currentColor; animation: si-spin 1.6s linear infinite; }
+
+.si-powered {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 22px;
+    display: flex;
+    justify-content: center;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: #756c75;
+}
+.si-powered b { font-weight: 700; color: #bbb4bb; }
+
+@keyframes si-spin { to { transform: rotate(360deg); } }
+@keyframes si-shake {
+    0%, 100% { transform: translateX(0); }
+    20%, 60% { transform: translateX(-6px); }
+    40%, 80% { transform: translateX(6px); }
+}
+@media (prefers-reduced-motion: reduce) {
+    .si-graph .si-ring.--building, .si-spin, .si-field.--error { animation: none; }
+}
