@@ -54,3 +54,30 @@ func TestSessionLinesInPolosLog(t *testing.T) {
 		}
 	}
 }
+
+// The lines of the application running (a fire_and_forget command) are told apart from its
+// build: WithoutApplicationLogs leaves the build and Polo's lines
+func TestApplicationLogsAreToldApart(t *testing.T) {
+	session := newSession(&Session{UUID: "3f6cd9c1-0000-4000-8000-000000000000", ApplicationName: "ibis"},
+		func() utils.RWLocker { return &sync.RWMutex{} }, logging.New(&bytes.Buffer{}, slog.LevelInfo), false)
+	session.LogStdin([]byte("go build ."))
+	session.LogStdout([]byte("compiled"))
+	session.LogApplicationStdin([]byte("go run . -admin secret"))
+	session.LogInfo([]byte("Running in the background (pid 42)"))
+	session.LogApplicationOutput([]byte("listening on :12300"))
+
+	logs := session.GetLogs()
+	if len(logs) != 5 || logs[2].Type != LogTypeStdin || logs[4].Type != LogTypeStdout || !logs[2].Application || !logs[4].Application || logs[1].Application {
+		t.Fatalf("session logs = %+v", logs)
+	}
+	build := []string{}
+	for _, log := range WithoutApplicationLogs(logs) {
+		build = append(build, log.Message)
+	}
+	if want := "go build .|compiled|Running in the background (pid 42)"; strings.Join(build, "|") != want {
+		t.Fatalf("build logs = %q, want %q", strings.Join(build, "|"), want)
+	}
+	if len(session.GetLogs()) != 5 {
+		t.Fatal("the session lost its application logs")
+	}
+}

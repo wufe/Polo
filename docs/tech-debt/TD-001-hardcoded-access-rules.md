@@ -25,11 +25,16 @@ A visitor, with `public_sessions: true`:
 
 - gets the applications, **without the helper** (`pkg/http/routing/routing-handler.go`, `buildSessionEnhancerProxy`),
   unless `public_helper: true`: then the helper too, and what it uses: the status of its session,
-  `DELETE …/track` to leave it, and its "View logs" (the session and its logs **while it runs**, its
-  runtime output included); the manager still needs a sign-in;
+  `DELETE …/track` to leave it, and its "View logs" (the session and its build logs **while it runs**);
+  the manager still needs a sign-in;
 - may open the session pages (`/_polo_/session/...`: the page itself holds no data);
 - may read, through the API, the session, its health check and its logs **while it is starting, degraded
   or failed to start**, and the failure (`/_polo_/api/failed/:uuid`, `/logs`) of a session that failed;
+- reads **the build logs only**, never the application's: the lines of the commands left running it
+  (`fire_and_forget`: their command line, whose arguments may be secrets, and their output) are left
+  out (`Log.Application`, `models.WithoutApplicationLogs`); anybody signed in reads them all. Polo's own
+  lines stay (the health check, "Running in the background (pid N)", "Session available"): the build
+  page reads its phases from them;
 - may track (`POST .../track`) a session that is alive: the same as visiting it;
 - when nothing serves the request: is sent to the failure page when the last session of the main
   branch of the default application (the one whose `default_hosts` lists the host, when one does)
@@ -46,7 +51,19 @@ A session waiting for a confirmation (`recycle.replace: confirm`): only builders
 never learn of it (the status of their session hides `pendingReplacement`), and the helper of viewers
 does not show it.
 
-The server side lives in `pkg/auth/visitors.go` (the rules) and `pkg/app.go` (the session lookup it uses).
+The server side decides in `pkg/auth`, the handlers ask it:
+
+- `visitors.go`: which requests visitors may send at all (the middleware), with the session lookup
+  from `pkg/app.go`;
+- `permissions.go`: what the sender of a request may do once let through: `CanBuild` (the actions,
+  the notes, and starting sessions by URL or subdomain), `CanReadApplicationLogs` (the two log endpoints of
+  `pkg/http/rest/rest-handler.go`, `readableLogs`);
+- still decided in place, by `auth.FromRequest(r) == nil` ("a visitor"): the helper injection and the
+  waiting page (`pkg/http/routing/routing-handler.go`, `buildSessionEnhancerProxy`, `serveNowhere`),
+  the `pendingReplacement` hidden from visitors (`getSessionStatus`), and who signs the notes and the
+  MCP tools (`pkg/http/rest/notes.go`, `pkg/mcp/server.go`). They move to `permissions.go` with the
+  capabilities.
+
 The client mirrors it: `client/common/state/me.ts` (`useVisitor`: `/_polo_/auth/me` answers 401),
 `client/common/api/common.ts` (no sign-in redirect on the session pages), and the build page
 (`client/manager/src/components/build/build-page.tsx`: no actions, no branch history, no acknowledgement,
@@ -59,8 +76,10 @@ logs until the session started, and the application once the API says no).
 - **The rules are in two places.** The client guesses "visitor" from a 401 and hides what the server
   would refuse; nothing keeps the two in step.
 - **Known trade-offs of the current rules**:
-  1. While a session is *degraded* (it ran, then stopped answering) visitors read its whole log, its
-     runtime output included (up to 10,000 lines), not only its start.
+  1. ~~While a session is *degraded* (it ran, then stopped answering) visitors read its whole log, its
+     runtime output included (up to 10,000 lines), not only its start.~~ Fixed 2026-10-22: visitors
+     read the build logs only, degraded, failed or (`public_helper`) running. What a build command
+     prints is still theirs to read: a build that echoes a secret shows it to them.
   2. The session JSON that visitors read includes its variables, its folder and the commit author's
      e-mail. Signed-in users get the same JSON in the helper.
   3. A visitor may follow the start of any session whose UUID they know, of any application and branch,

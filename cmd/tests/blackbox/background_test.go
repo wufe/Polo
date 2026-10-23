@@ -16,10 +16,10 @@ import (
 	"github.com/wufe/polo/internal/polotest"
 )
 
-// sessionLogs returns the messages of the logs of an alive session
-func (e *env) sessionLogs(uuid string) []string {
+// sessionLogs returns the messages of the logs of an alive session (read with headers)
+func (e *env) sessionLogs(uuid string, headers ...string) []string {
 	e.t.Helper()
-	r := e.polo.Get("/_polo_/api/session/" + uuid + "/logs/<none>")
+	r := e.polo.Get("/_polo_/api/session/"+uuid+"/logs/<none>", headers...)
 	if r.StatusCode != http.StatusOK {
 		e.t.Fatalf("logs of %s: %d %s", uuid, r.StatusCode, r.Body)
 	}

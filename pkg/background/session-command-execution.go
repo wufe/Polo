@@ -165,7 +165,8 @@ func (ce *sessionCommandExecutionImpl) startBackground(command *models.Command, 
 	cmd.Env = append(os.Environ(), ce.buildEnvironmentVariables(command.Environment, session)...)
 	cmd.Dir = getWorkingDir(session.Folder, command.WorkingDir)
 
-	session.LogStdin([]byte(builtCommand))
+	// What runs in the background is the application: its line and its output are its logs
+	session.LogApplicationStdin([]byte(builtCommand))
 	pid, exited, err := execution.StartBackground(cmd, logPath)
 	if err != nil {
 		return fmt.Errorf("could not start the background command: %w", err)
@@ -218,7 +219,7 @@ func (ce *sessionCommandExecutionImpl) follow(session *models.Session, command *
 	advanced := ce.configuration.Global.FeaturesPreview.AdvancedTerminalOutput
 	lines := execution.NewLineWriter(func(line string) {
 		if !advanced {
-			session.LogStdout([]byte(line))
+			session.LogApplicationOutput([]byte(line))
 		}
 		parseSessionCommandOuput(session, command, line)
 	})

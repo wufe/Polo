@@ -577,6 +577,16 @@ func (session *Session) LogTrace(message []byte) {
 
 // LogStdin logs a command being started ("[ibis 3f6cd9c1] $ make build") and stores it in the session logs slice
 func (session *Session) LogStdin(message []byte) {
+	session.logStdin(message, false)
+}
+
+// LogApplicationStdin is LogStdin for a command left running the application (fire_and_forget):
+// its line goes with the application's logs (Log.Application), its arguments may be secrets
+func (session *Session) LogApplicationStdin(message []byte) {
+	session.logStdin(message, true)
+}
+
+func (session *Session) logStdin(message []byte, application bool) {
 	session.Lock()
 	defer session.Unlock()
 	session.log.Infof("[%s] $ %s", session.LogTag(), message)
@@ -584,7 +594,9 @@ func (session *Session) LogStdin(message []byte) {
 	if session.advancedTerminalOutput {
 		session.logFormattedOutput(stdinColor.Sprint(string(message)))
 	} else {
-		session.appendLog(NewLog(string(message), LogTypeStdin))
+		log := NewLog(string(message), LogTypeStdin)
+		log.Application = application
+		session.appendLog(log)
 	}
 }
 
@@ -605,28 +617,32 @@ func (session *Session) logFormattedOutput(message string) error {
 // LogStdout stores a line printed by a command in the session logs slice,
 // and logs it at debug level ("[ibis 3f6cd9c1 stdout] line")
 func (session *Session) LogStdout(message []byte) {
-	session.Lock()
-	defer session.Unlock()
-	session.log.Debugf("[%s stdout] %s", session.LogTag(), message)
-
-	if session.advancedTerminalOutput {
-		session.tty.Write(append(message, '\r', '\n'))
-	} else {
-		session.appendLog(NewLog(string(message), LogTypeStdout))
-	}
+	session.logOutput(message, LogTypeStdout, false)
 }
 
 // LogStderr stores a line a command printed on its stderr in the session logs slice,
 // and logs it at debug level ("[ibis 3f6cd9c1 stderr] line")
 func (session *Session) LogStderr(message []byte) {
+	session.logOutput(message, LogTypeStderr, false)
+}
+
+// LogApplicationOutput is LogStdout for what the application prints while it runs (the output
+// of a fire_and_forget command): it goes with the application's logs (Log.Application)
+func (session *Session) LogApplicationOutput(message []byte) {
+	session.logOutput(message, LogTypeStdout, true)
+}
+
+func (session *Session) logOutput(message []byte, logType LogType, application bool) {
 	session.Lock()
 	defer session.Unlock()
-	session.log.Debugf("[%s stderr] %s", session.LogTag(), message)
+	session.log.Debugf("[%s %s] %s", session.LogTag(), logType, message)
 
 	if session.advancedTerminalOutput {
 		session.tty.Write(append(message, '\r', '\n'))
 	} else {
-		session.appendLog(NewLog(string(message), LogTypeStderr))
+		log := NewLog(string(message), logType)
+		log.Application = application
+		session.appendLog(log)
 	}
 }
 
