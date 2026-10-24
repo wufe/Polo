@@ -166,17 +166,20 @@ function graph() {
         { y: 210, from: 58, to: null, color: '#a0c49a', commits: [68, 78, 92], ring: 92, building: true },
         { y: 14, from: 64, to: null, color: '#d79aa8', commits: [74, 88] },
     ];
-    const segs = [{ left: '0%', top: main + 'px', w: '100%', h: '0px', bw: '1.5px 0 0 0', r: '0', color: '#5c5560' }];
+    const segs = [{ left: '0%', top: main + 'px', w: '100%', h: '0px', bw: '2px 0 0 0', r: '0', color: '#5c5560' }];
     const dots = [4, 12, 22, 34, 46, 58, 62, 72, 82, 96].map(x => ({ left: x + '%', top: main + 'px', size: '9px', fill: '#9a929c', color: '#9a929c' }));
     const rings: { left: string; top: string; color: string; building: boolean }[] = [];
     for (const l of lanes) {
-        const up = l.y < main, top = Math.min(l.y, main), h = Math.abs(main - l.y);
-        segs.push({ left: l.from + '%', top: top + 'px', w: r + 'px', h: h + 'px', color: l.color, bw: up ? '1.5px 0 0 1.5px' : '0 0 1.5px 1.5px', r: up ? `${r}px 0 0 0` : `0 0 0 ${r}px` });
+        // A border is drawn inside its box: below main, a corner reaches a line's width further down,
+        // or its bottom border would sit above the lane it turns into. Lines are 2px: a width that
+        // falls on whole device pixels, or corners and lanes would round apart
+        const up = l.y < main, top = Math.min(l.y, main), h = Math.abs(main - l.y) + (up ? 0 : 2);
+        segs.push({ left: l.from + '%', top: top + 'px', w: r + 'px', h: h + 'px', color: l.color, bw: up ? '2px 0 0 2px' : '0 0 2px 2px', r: up ? `${r}px 0 0 0` : `0 0 0 ${r}px` });
         segs.push({
-            left: `calc(${l.from}% + ${r - 1}px)`, top: l.y + 'px', h: '0px', bw: '1.5px 0 0 0', r: '0', color: l.color,
+            left: `calc(${l.from}% + ${r - 1}px)`, top: l.y + 'px', h: '0px', bw: '2px 0 0 0', r: '0', color: l.color,
             w: l.to == null ? `calc(${100 - l.from}% - ${r - 1}px)` : `calc(${l.to - l.from}% - ${2 * r - 2}px)`,
         });
-        if (l.to != null) segs.push({ left: `calc(${l.to}% - ${r}px)`, top: top + 'px', w: r + 'px', h: h + 'px', color: l.color, bw: up ? '1.5px 1.5px 0 0' : '0 1.5px 1.5px 0', r: up ? `0 ${r}px 0 0` : `0 0 ${r}px 0` });
+        if (l.to != null) segs.push({ left: `calc(${l.to}% - ${r}px)`, top: top + 'px', w: r + 'px', h: h + 'px', color: l.color, bw: up ? '2px 2px 0 0' : '0 2px 2px 0', r: up ? `0 ${r}px 0 0` : `0 0 ${r}px 0` });
         for (const x of l.commits) dots.push({ left: x + '%', top: l.y + 'px', size: x === l.ring ? '12px' : '9px', fill: x === l.ring ? '#f2f0f2' : l.color, color: l.color });
         if (l.ring) rings.push({ left: l.ring + '%', top: l.y + 'px', color: l.building ? '#dcd7dc' : '#8fc79c', building: !!l.building });
     }

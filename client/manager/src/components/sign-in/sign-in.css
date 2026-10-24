@@ -170,6 +170,19 @@
 }
 .si-powered b { font-weight: 700; color: #bbb4bb; }
 
+/* Phones: the art above the form, tighter, so that the form fits under it */
+@media (max-width: 640px) {
+    /* A column: the art as tall as what it holds, the form in the rest */
+    .si-page { flex-direction: column; flex-wrap: nowrap; }
+    .si-art { flex: none; gap: 10px; padding: 20px 20px 24px; border-right: none; border-bottom: 1px solid #2a272d; }
+    .si-graph { margin-top: -24px; }
+    .si-hero { gap: 10px; }
+    .si-wordmark { font-size: 72px; }
+    .si-tagline { font-size: 17px; }
+    .si-side { flex: 1 0 auto; padding: 28px 20px 64px; }
+    .si-card { gap: 24px; }
+}
+
 @keyframes si-spin { to { transform: rotate(360deg); } }
 @keyframes si-shake {
     0%, 100% { transform: translateX(0); }
