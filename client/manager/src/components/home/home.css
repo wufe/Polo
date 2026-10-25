@@ -290,6 +290,8 @@ body:has(> #app > .ph) { background: #18171a; }
 .ph-powered { display: flex; justify-content: flex-end; font-size: 11px; font-weight: 500; letter-spacing: 0.18em; text-transform: uppercase; color: var(--faint); }
 .ph-powered b { font-weight: 700; color: var(--text); }
 .ph-powered:hover { text-decoration: none; }
+/* At the bottom of the page, however short the board */
+.ph-content > .ph-powered { margin-top: auto; }
 
 /* Build point sheet */
 .ph-scrim { position: fixed; inset: 0; z-index: 40; background: rgba(10, 9, 12, 0.55); backdrop-filter: blur(2px); }
