@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/wufe/polo/pkg/integrations"
+	"github.com/wufe/polo/pkg/logging"
 	"github.com/wufe/polo/pkg/models"
 )
 
@@ -23,6 +24,9 @@ func getWorkingDir(baseDir string, commandWorkingDir string) string {
 }
 
 func parseSessionCommandOuput(session *models.Session, command *models.Command, output string) {
+	// The values are read without the colours of the line (global.force_colors, or a tool that
+	// colours anyway): the logs keep them
+	output = logging.StripANSI(output)
 	session.SetVariable("last_output", output)
 
 	// Looking for declared variables in the output

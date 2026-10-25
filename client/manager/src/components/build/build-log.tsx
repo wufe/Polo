@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useSta
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ISessionLog } from '@polo/common/state/types';
 import { IconArrowDown, IconChevronDown, IconChevronRight, IconClock, IconFold, IconSearch, IconTextWrap } from '../home/icons';
+import { painted } from './ansi';
 import { blocksOf, ILogLine, seconds, timeOfDay, TBlock } from './log-model';
 
 type TProps = {
@@ -34,8 +35,18 @@ const estimates = { polo: 26, head: 40, line: 21 };
 function rowsOf(blocks: TBlock[], q: string, open: Record<string, boolean>, building: boolean) {
     const rows: TRow[] = [];
     const last = blocks[blocks.length - 1];
-    let lines = 0, matches = 0, afterCmd = false;
+    let lines = 0, matches = 0, afterCmd = false, afterOut = false;
     for (const block of blocks) {
+        if (block.kind === 'out') {
+            lines++;
+            if (q && !block.line.text.toLowerCase().includes(q)) continue;
+            if (q) matches++;
+            rows.push({ kind: 'line', key: block.uuid, line: block.line, pad: [afterOut ? 0 : 4, 0] });
+            afterCmd = false;
+            afterOut = true;
+            continue;
+        }
+        afterOut = false;
         if (block.kind === 'polo') {
             lines++;
             if (q && !block.text.toLowerCase().includes(q)) continue;
@@ -139,7 +150,7 @@ export const BuildLog = ({ logs, building, now, terminal }: TProps) => {
             const { line } = row, warn = /\bwarn(ing)?\b/i.test(line.text);
             return <div className="pb-line">
                 <span className="ts">{ts(line.when)}</span>
-                <span className={`text ${line.stream === 'stderr' ? '--err' : ''} ${warn ? '--warn' : ''}`} title={line.stream}>{line.text}</span>
+                <span className={`text ${line.stream === 'stderr' ? '--err' : ''} ${warn ? '--warn' : ''}`} title={line.stream}>{line.spans ? painted(line.spans) : line.text}</span>
             </div>;
         }
         const { block, open: isOpen, running } = row;

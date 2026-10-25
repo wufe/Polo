@@ -66,10 +66,7 @@ func (ce *sessionCommandExecutionImpl) ExecCommand(ctx context.Context, command 
 	}
 
 	cmd := ParseCommandContext(cmdCtx, builtCommand)
-	cmd.Env = append(
-		os.Environ(),
-		ce.buildEnvironmentVariables(command.Environment, session)...,
-	)
+	cmd.Env = ce.environment(command, session)
 	cmd.Dir = getWorkingDir(session.Folder, command.WorkingDir)
 
 	session.LogStdin([]byte(builtCommand))
@@ -98,6 +95,38 @@ func (ce *sessionCommandExecutionImpl) ExecCommand(ctx context.Context, command 
 	}
 
 	return err
+}
+
+// environment is what a command runs with: Polo's environment, then the command's variables
+// (of two with the same name, the last one counts); with global.force_colors, the variables that
+// turn the colours on come first, so that either may set them otherwise
+func (ce *sessionCommandExecutionImpl) environment(command *models.Command, session *models.Session) []string {
+	variables := ce.buildEnvironmentVariables(command.Environment, session)
+	environ := os.Environ()
+	var env []string
+	if ce.configuration.Global.ForceColors {
+		env = append(env, colorEnvironment(environ, variables)...)
+	}
+	env = append(env, environ...)
+	return append(env, variables...)
+}
+
+// forcedColors turn the colours on in the tools that leave them out when their output is not a
+// terminal: Node's (chalk, picocolors: pnpm, Vite) with FORCE_COLOR, those following
+// https://bixense.com/clicolors/ (termenv, Rust's) with CLICOLOR_FORCE. Go's fatih/color
+// ignores both: it colours on a terminal only
+var forcedColors = []string{"FORCE_COLOR=1", "CLICOLOR_FORCE=1"}
+
+// colorEnvironment is forcedColors, or nothing when an environment sets NO_COLOR (https://no-color.org)
+func colorEnvironment(environments ...[]string) []string {
+	for _, environment := range environments {
+		for _, variable := range environment {
+			if value, ok := strings.CutPrefix(variable, "NO_COLOR="); ok && value != "" {
+				return nil
+			}
+		}
+	}
+	return forcedColors
 }
 
 func (ce *sessionCommandExecutionImpl) buildEnvironmentVariables(variables []string, session *models.Session) []string {
@@ -162,7 +191,7 @@ func (ce *sessionCommandExecutionImpl) startBackground(command *models.Command, 
 	logPath := filepath.Join(logFolder, fmt.Sprintf("%s-%d.log", session.UUID, len(session.GetBackgroundProcesses())))
 
 	cmd := ParseCommandContext(context.Background(), builtCommand)
-	cmd.Env = append(os.Environ(), ce.buildEnvironmentVariables(command.Environment, session)...)
+	cmd.Env = ce.environment(command, session)
 	cmd.Dir = getWorkingDir(session.Folder, command.WorkingDir)
 
 	// What runs in the background is the application: its line and its output are its logs

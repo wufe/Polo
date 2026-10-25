@@ -6,6 +6,7 @@ import {
 } from './icons';
 import { colors, elapsed, firstLine, hoursAgo, IBoardSession, phaseLabels, rel, shortDate, short, timeLeft } from './model';
 import { useBuildProgress } from './progress';
+import { painted, spansOf } from '../build/ansi';
 
 export type TSheet = {
     /** The branch (or tag) the commit was picked from, null for a commit on its own */
@@ -237,16 +238,15 @@ export const Sheet = (p: TProps) => {
     </>;
 };
 
-const ansi = /\x1b\[[0-9;?]*[A-Za-z]/g;
-
 /** LogTail is the end of the build log, the way a person reads it: commands, Polo's steps, output */
 const LogTail = ({ logs }: { logs: { uuid: string; type: string; message: string }[] }) =>
     <div className="ph-tail">
         {logs.slice(-40).map(log => {
-            const text = log.message.replace(ansi, '');
+            const spans = spansOf(log.message);
+            const text = spans ? spans.map(s => s.text).join('') : log.message;
             if (log.type === 'stdin') return <div key={log.uuid} className="--cmd" title="Command (stdin)"><span className="prefix">$</span><span className="text">{text}</span></div>;
             if (log.type === 'stdout' || log.type === 'stderr') {
-                return <div key={log.uuid} className={`--out ${log.type === 'stderr' ? '--err' : ''}`} title={`Output (${log.type})`}><span className="prefix" /><span className="text">{text}</span></div>;
+                return <div key={log.uuid} className={`--out ${log.type === 'stderr' ? '--err' : ''}`} title={`Output (${log.type})`}><span className="prefix" /><span className="text">{spans ? painted(spans) : text}</span></div>;
             }
             const bad = /fail|error|abort/i.test(text) || log.type === 'error' || log.type === 'critical';
             const good = /passed|available|started/i.test(text);

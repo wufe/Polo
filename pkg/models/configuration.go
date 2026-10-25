@@ -38,6 +38,10 @@ type GlobalConfiguration struct {
 	// headers the sessions get as they are: those of anybody else are replaced by what
 	// Polo sees. Unset, the private ranges (loopback included) are trusted.
 	TrustedProxies []string `yaml:"trusted_proxies" json:"-"`
+	// ForceColors has the tools of the commands colour their output, which most of them leave
+	// plain when it does not go to a terminal: the manager draws the colours. FORCE_COLOR and
+	// CLICOLOR_FORCE are set, unless NO_COLOR is (in Polo's environment or the command's)
+	ForceColors bool `yaml:"force_colors" json:"-"`
 }
 
 // WebhooksConfiguration receives the push and pull request events of git hosts at

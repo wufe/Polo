@@ -131,7 +131,11 @@ The build page (`client/manager/src/components/build/`) follows a session at `/_
 until it opens `<path>` (after a 5 s countdown when the build was watched); `/_polo_/session/<uuid>/logs/<path>`
 is the same page that never redirects (the helper's "View logs" opens it), and
 `/_polo_/session/failing/<uuid>` shows a failed session the same way. It groups the log by command and reads the
-phase from the log, the session's metrics (nanoseconds) and `GET .../session/:uuid/healthcheck`. The log is
+phase from the log, the session's metrics (nanoseconds) and `GET .../session/:uuid/healthcheck`. The output keeps
+its colours: Polo stores the lines as printed, and `build/ansi.tsx` draws their SGR sequences (the 16 colours in the
+manager's tones, 256, truecolor) and drops the others; search reads the text without them. Most tools colour only
+on a terminal: `global.force_colors` sets `FORCE_COLOR`/`CLICOLOR_FORCE` for the commands (unless `NO_COLOR`), and
+the values Polo reads from the output (`polo[KEY=value]`, `output_variable`) are taken without the colours. The log is
 virtualized (`@tanstack/react-virtual`, rows measured once drawn): only the rows in view are in the page, so keep
 it that way. Polo keeps the last 10,000 lines of a session (`maxSessionLogs`); a page open during the build keeps
 all it receives.

@@ -1,20 +1,22 @@
 import { ISessionLog, SessionStatus } from '@polo/common/state/types';
-
-const ansi = /\x1b\[[0-9;?]*[A-Za-z]/g;
-export const clean = (text: string) => text.replace(ansi, '');
+import { ISpan, spansOf } from './ansi';
 
 export type TTone = 'bad' | 'good' | 'warn' | '';
 
 export interface ILogLine {
     uuid  : string;
     when  : number;
+    /** Without its escape sequences: what is searched */
     text  : string;
+    /** Its colours (the escape sequences of the output), null when it has none */
+    spans : ISpan[] | null;
     stream: 'stdout' | 'stderr';
 }
 
-/** A block of the log: a line of Polo, or a command with its output */
+/** A block of the log: a line of Polo, a command with its output, or output after a line of Polo (a background command's) */
 export type TBlock =
     | { kind: 'polo'; uuid: string; when: number; text: string; tone: TTone }
+    | { kind: 'out'; uuid: string; when: number; line: ILogLine }
     | { kind: 'cmd'; uuid: string; when: number; cmd: string; lines: ILogLine[]; end: number | null; cut?: boolean };
 
 const toneOf = (log: ISessionLog, text: string): TTone => {
@@ -29,7 +31,9 @@ const read = new WeakMap<ISessionLog, ILogLine>();
 const lineOf = (log: ISessionLog) => {
     let line = read.get(log);
     if (!line) {
-        line = { uuid: log.uuid, when: Date.parse(log.when), text: clean(log.message), stream: log.type === 'stderr' ? 'stderr' : 'stdout' };
+        const spans = spansOf(log.message);
+        const text = spans ? spans.map(s => s.text).join('') : log.message;
+        line = { uuid: log.uuid, when: Date.parse(log.when), text, spans, stream: log.type === 'stderr' ? 'stderr' : 'stdout' };
         read.set(log, line);
     }
     return line;
@@ -55,7 +59,7 @@ export function blocksOf(logs: ISessionLog[]): TBlock[] {
             if (current) {
                 current.lines.push(line);
             } else {
-                blocks.push({ kind: 'polo', uuid: log.uuid, when, text, tone: '' });
+                blocks.push({ kind: 'out', uuid: log.uuid, when, line });
             }
         } else {
             if (current) current.end = when;

@@ -39,6 +39,10 @@ global:
   #     provider_name: Google
   #     allowed: ["@example.com"]
   #     builders: [lead@example.com]
+  # The manager draws the colours of the output; most tools leave them out when their output is
+  # not a terminal. true sets FORCE_COLOR=1 (Node: pnpm, Vite) and CLICOLOR_FORCE=1 (termenv, Rust)
+  # for every command, unless NO_COLOR is set (Polo's environment, or the command's)
+  # force_colors: true
   # Proxies in front of Polo whose X-Forwarded-For/-Host/-Proto reach the sessions as they are
   # (CIDRs, addresses, or private_ranges: the default); anybody else's are replaced by what Polo sees
   # trusted_proxies:
