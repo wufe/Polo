@@ -117,6 +117,8 @@ export interface IGraphCommit {
     date       : string;
     committedAt: string;
     merge      : boolean;
+    /** Only for an application with paths: whether the commit changes something there */
+    touchesPaths?: boolean;
 }
 
 /** A branch or a tag with its recent commits, oldest first (GET .../graph) */
@@ -140,6 +142,8 @@ export interface IGraph {
     main       : string;
     fetchedAt  : string | null;
     refs       : IGraphRef[];
+    /** The folders the sessions get, when not the whole repository */
+    paths?     : string[];
 }
 
 export interface IStatusData {

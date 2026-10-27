@@ -4,6 +4,7 @@ import (
 	"path"
 
 	"github.com/wufe/polo/pkg/models/output"
+	"github.com/wufe/polo/pkg/utils"
 )
 
 func mapApplication(model *Application) *output.Application {
@@ -27,10 +28,11 @@ func mapApplication(model *Application) *output.Application {
 
 func mapApplicationConfiguration(model ApplicationConfiguration) output.ApplicationConfiguration {
 	return output.ApplicationConfiguration{
-		Name:                  model.Name,
-		Hash:                  model.Hash,
-		ID:                    model.ID,
-		Remote:                model.Remote,
+		Name: model.Name,
+		Hash: model.Hash,
+		ID:   model.ID,
+		// Its secret masked, if it still has one: the manager shows it, visitors included
+		Remote:                utils.RedactSecrets(model.Remote),
 		Target:                model.Target,
 		Host:                  model.Host,
 		Fetch:                 mapFetch(model.Fetch),
@@ -48,6 +50,7 @@ func mapApplicationConfiguration(model ApplicationConfiguration) output.Applicat
 		UseFolderCopy:         model.UseFolderCopy,
 		CleanOnExit:           *model.CleanOnExit,
 		Warmup:                mapWarmups(model.Warmup),
+		Paths:                 model.Paths,
 	}
 }
 

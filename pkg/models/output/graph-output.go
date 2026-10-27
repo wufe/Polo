@@ -10,6 +10,9 @@ type ApplicationGraph struct {
 	// FetchedAt is when the remote was last fetched, null before the first fetch
 	FetchedAt *time.Time `json:"fetchedAt"`
 	Refs      []GraphRef `json:"refs"`
+	// Paths are the application's paths, absent without: its commits then tell whether they
+	// change something there (touchesPaths)
+	Paths []string `json:"paths,omitempty"`
 }
 
 type GraphRef struct {
@@ -39,6 +42,9 @@ type GraphCommit struct {
 	Date        time.Time `json:"date"`
 	CommittedAt time.Time `json:"committedAt"`
 	Merge       bool      `json:"merge"`
+	// TouchesPaths, for an application with paths: whether the commit changes something in
+	// their checkout. A watched branch is not built again for one that does not.
+	TouchesPaths *bool `json:"touchesPaths,omitempty"`
 }
 
 // SessionHealthcheck is how the health of a session is checked (GET .../session/:uuid/healthcheck),

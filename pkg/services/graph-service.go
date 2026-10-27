@@ -53,11 +53,11 @@ func (s *GraphService) Graph(name string) (*output.ApplicationGraph, error) {
 	})
 	main := s.mainBranch(conf, branches)
 
-	graph, err := s.cached(name, main, baseFolder, branches, tags)
+	graph, err := s.cached(name, main, baseFolder, branches, tags, conf.Paths)
 	if err != nil {
 		return nil, err
 	}
-	result := &output.ApplicationGraph{Application: conf.Name, Main: main, Refs: []output.GraphRef{}}
+	result := &output.ApplicationGraph{Application: conf.Name, Main: main, Refs: []output.GraphRef{}, Paths: conf.Paths}
 	if fetchedAt := application.GetFetchedAt(); !fetchedAt.IsZero() {
 		result.FetchedAt = &fetchedAt
 	}
@@ -97,15 +97,15 @@ func (s *GraphService) Commit(name string, id string) (*output.GraphCommit, erro
 	return &c, nil
 }
 
-func (s *GraphService) cached(name, main, baseFolder string, branches, tags map[string]string) (*versioning.Graph, error) {
-	key := graphKey(main, branches, tags)
+func (s *GraphService) cached(name, main, baseFolder string, branches, tags map[string]string, paths []string) (*versioning.Graph, error) {
+	key := graphKey(main, branches, tags) + "\npaths:" + strings.Join(paths, ":")
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cached, ok := s.cache[name]
 	if ok && cached.key == key {
 		return cached.graph, nil
 	}
-	graph, err := versioning.BuildGraph(baseFolder, versioning.GraphOptions{Main: main, Branches: branches, Tags: tags})
+	graph, err := versioning.BuildGraph(baseFolder, versioning.GraphOptions{Main: main, Branches: branches, Tags: tags, Paths: paths})
 	if err != nil {
 		if ok {
 			// A fetch may be writing the repository: the last graph is still good
@@ -153,6 +153,6 @@ func graphKey(main string, branches, tags map[string]string) string {
 func graphCommit(c versioning.GraphCommit) output.GraphCommit {
 	return output.GraphCommit{
 		Hash: c.Hash, Message: c.Message, Author: c.Author, AuthorEmail: c.AuthorEmail,
-		Date: c.Date, CommittedAt: c.CommittedAt, Merge: c.Merge,
+		Date: c.Date, CommittedAt: c.CommittedAt, Merge: c.Merge, TouchesPaths: c.TouchesPaths,
 	}
 }

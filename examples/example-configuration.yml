@@ -70,6 +70,24 @@ applications:
     # default_hosts:
     #   - hello.example.com
     remote: https://github.com/nginxinc/NGINX-Demos # Mandatory
+    # What Polo's own git commands (clone, fetch, reset) sign in to an http(s) remote with, so that
+    # its URL holds no secret: only those commands get them, never the build's. The password reads
+    # the environment (${VARIABLE}); the username defaults to git (ibis ignores it). Only the
+    # remote's host gets them (git 2.31 or later). A password left in the remote's URL is masked
+    # wherever Polo shows it, but git keeps it in the .git/config of every clone: use this instead.
+    # credentials:
+    #   username: git
+    #   password: ${GIT_PASSWORD}
+    # The folders of the repository the sessions get (a monorepo): only they, the files at its root
+    # and those directly in the folders above them are checked out (git's sparse checkout), and only
+    # their contents downloaded (a partial clone, when the remote is not a folder of this machine and
+    # serves one). A watched branch is built again only for commits that change something there; any
+    # commit can still be built by hand. Commands still run from the root of the repository.
+    # The application's own git commands that need contents outside the paths (git show, git log -p)
+    # fetch them from the remote, without the credentials above.
+    # paths:
+    #   - apps/web
+    #   - packages/ui
     use_folder_copy: false # Copy files and directories instead of cloning
     clean_on_exit: true
     helper:

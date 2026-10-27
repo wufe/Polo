@@ -12,6 +12,11 @@ import (
 	"github.com/wufe/polo/pkg/versioning"
 )
 
+// What sessions get of the repository with paths: git's sparse checkout of them (cone mode),
+// in clones that are partial when the remote is not a folder of this machine: commits and
+// trees, and only the contents of the files the checkout of the session holds. Its build
+// commands still run from the root of the repository. See versioning/sparse.go.
+
 type SessionFilesystemWorker struct {
 	gitClient versioning.GitClient
 	mediator  *Mediator
@@ -74,10 +79,31 @@ func (w *SessionFilesystemWorker) buildStructureCopying(session *models.Session,
 		}
 	}
 
+	credentials := gitCredentials(conf)
+	// The paths, if they changed since the last fetch applied them
+	if err := w.gitClient.Sparse(
+		applicationBaseFolder,
+		conf.Paths,
+		versioning.WithSparsePartial(partialClone(conf)),
+		versioning.WithSparseDisableTerminalPrompt(disableTerminalPrompt),
+		versioning.WithSparseCredentials(credentials),
+	); err != nil {
+		session.LogError([]byte(fmt.Sprintf("Error while applying the paths: %s", withGitHint(err, conf))))
+		return "", err
+	}
+
 	session.LogInfo([]byte("Performing an hard reset to the selected commit"))
-	err := w.gitClient.HardReset(applicationBaseFolder, sessionCommit, versioning.WithHardResetDisableTerminalPrompt(disableTerminalPrompt))
+	err := w.gitClient.HardReset(
+		applicationBaseFolder,
+		sessionCommit,
+		versioning.WithHardResetDisableTerminalPrompt(disableTerminalPrompt),
+		versioning.WithHardResetCredentials(credentials),
+	)
 	if err != nil {
-		session.LogError([]byte(fmt.Sprintf("Error while performing hard reset: %s", err.Error())))
+		session.LogError([]byte(fmt.Sprintf("Error while performing hard reset: %s", withGitHint(err, conf))))
+		return "", err
+	}
+	if err := w.updateSubmodules(session, applicationBaseFolder); err != nil {
 		return "", err
 	}
 
@@ -108,35 +134,90 @@ func (w *SessionFilesystemWorker) buildStructureCloning(session *models.Session,
 
 	sessionCommitFolder := filepath.Join(appFolder, checkout)
 	sessionCommit := session.CommitID
+	credentials := gitCredentials(conf)
 
 	if _, err := os.Stat(sessionCommitFolder); os.IsNotExist(err) {
-		session.LogInfo([]byte(fmt.Sprintf("Cloning from remote %s into %s", appRemote, sessionCommitFolder)))
+		session.LogInfo([]byte(fmt.Sprintf("Cloning from remote %s into %s", utils.RedactSecrets(appRemote), sessionCommitFolder)))
 		err := w.gitClient.Clone(
 			appFolder,
 			checkout,
 			appRemote,
 			versioning.WithCloneDisableTerminalPrompt(disableTerminalPrompt),
 			versioning.WithCloneRecurseSubmodules(recurseSubmodules),
+			versioning.WithCloneCredentials(credentials),
+			versioning.WithCloneSparse(conf.Paths, partialClone(conf)),
 		)
 		if err != nil {
-			session.LogError([]byte(fmt.Sprintf("Error while cloning: %s", err.Error())))
+			session.LogError([]byte(fmt.Sprintf("Error while cloning: %s", withGitHint(err, conf))))
 			return "", err
 		}
 	}
 
 	session.LogInfo([]byte("Fetching from remote"))
-	err := w.gitClient.FetchAll(sessionCommitFolder, versioning.WithFetchAllDisableTerminalPrompt(disableTerminalPrompt))
+	err := w.gitClient.FetchAll(
+		sessionCommitFolder,
+		versioning.WithFetchAllDisableTerminalPrompt(disableTerminalPrompt),
+		versioning.WithFetchAllCredentials(credentials),
+	)
 	if err != nil {
-		session.LogError([]byte(fmt.Sprintf("Error while fetching from remote: %s", err.Error())))
+		session.LogError([]byte(fmt.Sprintf("Error while fetching from remote: %s", withGitHint(err, conf))))
 		return "", err
 	}
 
 	session.LogInfo([]byte("Performing an hard reset to the selected commit"))
-	err = w.gitClient.HardReset(sessionCommitFolder, sessionCommit, versioning.WithHardResetDisableTerminalPrompt(disableTerminalPrompt))
+	err = w.gitClient.HardReset(
+		sessionCommitFolder,
+		sessionCommit,
+		versioning.WithHardResetDisableTerminalPrompt(disableTerminalPrompt),
+		versioning.WithHardResetCredentials(credentials),
+	)
 	if err != nil {
-		session.LogError([]byte(fmt.Sprintf("Error while performing hard reset: %s", err.Error())))
+		session.LogError([]byte(fmt.Sprintf("Error while performing hard reset: %s", withGitHint(err, conf))))
+		return "", err
+	}
+	// A folder of this commit checked out with other paths (they changed since it was cloned)
+	if versioning.SparsePatterns(sessionCommitFolder) != versioning.ConePatterns(conf.Paths) {
+		session.LogInfo([]byte("Applying the paths, changed since this folder was cloned"))
+		err = w.gitClient.Sparse(
+			sessionCommitFolder,
+			conf.Paths,
+			versioning.WithSparsePartial(partialClone(conf)),
+			versioning.WithSparseDisableTerminalPrompt(disableTerminalPrompt),
+			versioning.WithSparseCredentials(credentials),
+		)
+		if err != nil {
+			// A file a build left where one of the new paths puts one: cloned again
+			session.LogWarn([]byte(fmt.Sprintf("Could not apply them (%s): cloning the folder again", withGitHint(err, conf))))
+			if err := os.RemoveAll(sessionCommitFolder); err != nil {
+				session.LogError([]byte(fmt.Sprintf("Error while deleting commit folder: %s", err.Error())))
+				return "", err
+			}
+			return w.buildStructureCloning(session, checkout)
+		}
+	}
+	if err := w.updateSubmodules(session, sessionCommitFolder); err != nil {
 		return "", err
 	}
 
 	return sessionCommitFolder, nil
+}
+
+// updateSubmodules checks out the submodules under the paths, at the commit of the session.
+// A sparse clone checks nothing out by itself, and git would clone those outside the paths
+// too; without paths, the clone (--recurse-submodules) took care of them, as it always did.
+func (w *SessionFilesystemWorker) updateSubmodules(session *models.Session, repoFolder string) error {
+	conf := session.GetConfiguration()
+	if len(conf.Paths) == 0 || !*conf.RecurseSubmodules {
+		return nil
+	}
+	err := w.gitClient.UpdateSubmodules(
+		repoFolder,
+		conf.Paths,
+		versioning.WithSubmodulesDisableTerminalPrompt(*conf.DisableTerminalPrompt),
+		versioning.WithSubmodulesCredentials(gitCredentials(conf)),
+	)
+	if err != nil {
+		session.LogError([]byte(fmt.Sprintf("Error while checking out the submodules: %s", withGitHint(err, conf))))
+	}
+	return err
 }

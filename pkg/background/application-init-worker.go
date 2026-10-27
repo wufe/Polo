@@ -115,6 +115,9 @@ func (w *ApplicationInitWorker) InitApplication(application *models.Application)
 			remote,
 			versioning.WithCloneDisableTerminalPrompt(disableTerminalPrompt),
 			versioning.WithCloneRecurseSubmodules(recurseSubmodules),
+			versioning.WithCloneCredentials(gitCredentials(conf)),
+			// With paths, commits and trees only: the graph and the watch read nothing else
+			versioning.WithCloneSparse(conf.Paths, partialClone(conf)),
 		)
 		if err != nil {
 
@@ -125,7 +128,7 @@ func (w *ApplicationInitWorker) InitApplication(application *models.Application)
 
 			application.AddNotification(
 				models.ApplicationNotificationTypeGitClone,
-				fmt.Sprintf("%s\n\nEnsure your git cli can do a `clone`: Polo tries again by itself, every minute at most%s", err.Error(), additionalErrorInstructions),
+				fmt.Sprintf("%s\n\nEnsure your git cli can do a `clone`: Polo tries again by itself, every minute at most%s", withGitHint(err, conf), additionalErrorInstructions),
 				models.ApplicationNotificationLevelCritical,
 				true,
 			)

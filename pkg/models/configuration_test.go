@@ -197,3 +197,104 @@ func TestDefaultHostsAreHostNames(t *testing.T) {
 		}
 	}
 }
+
+func TestPathsAreNormalized(t *testing.T) {
+	c := minimalConfiguration()
+	c.Paths = []string{"packages/ui/", "./apps/web", "apps/web", "apps/web/src", "/abs", "docs/*", "../up", "a/../b", "", "."}
+	conf, err := NewApplicationConfiguration(c, testMutexBuilder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := "apps/web packages/ui"; strings.Join(conf.Paths, " ") != want {
+		t.Fatalf("paths = %q, want %q", conf.Paths, want)
+	}
+	// apps/web/src (inside), /abs, docs/*, ../up, a/../b, "" and "."
+	if len(conf.Warnings) != 7 {
+		t.Fatalf("warnings: %q", conf.Warnings)
+	}
+
+	c = minimalConfiguration()
+	c.Paths = []string{"/"}
+	if conf, _ = NewApplicationConfiguration(c, testMutexBuilder); conf.Paths != nil {
+		t.Fatalf("no valid path left should mean the whole repository: %q", conf.Paths)
+	}
+}
+
+// The variables the secrets of the configuration read, for the builds to go without them
+func TestSecretVariables(t *testing.T) {
+	global := GlobalConfiguration{
+		Auth: AuthConfiguration{
+			Tokens:       []AuthToken{{Name: "owner", Token: "${POLO_OWNER_TOKEN}"}, {Name: "ci", Token: "literal-token"}},
+			CookieSecret: " ${POLO_COOKIE_SECRET} ",
+			OIDC:         &OIDCConfiguration{ClientSecret: "${OIDC_SECRET}"},
+		},
+		Webhooks: WebhooksConfiguration{GitHub: WebhookConfiguration{Secret: "${GITHUB_WEBHOOK}"}},
+	}
+	if got, want := strings.Join(global.SecretVariables(), " "), "POLO_COOKIE_SECRET GITHUB_WEBHOOK POLO_OWNER_TOKEN OIDC_SECRET"; got != want {
+		t.Errorf("global: %q, want %q", got, want)
+	}
+	app := ApplicationConfiguration{Credentials: &Credentials{Password: "${IBIS_GIT_KEY}"}}
+	if got := app.SecretVariables(); len(got) != 1 || got[0] != "IBIS_GIT_KEY" {
+		t.Errorf("application: %q", got)
+	}
+	if got := (ApplicationConfiguration{}).SecretVariables(); len(got) != 0 {
+		t.Errorf("no credentials: %q", got)
+	}
+}
+
+func TestCredentials(t *testing.T) {
+	c := minimalConfiguration()
+	c.Credentials = &Credentials{Password: "${IBIS_GIT_KEY}"}
+	conf, err := NewApplicationConfiguration(c, testMutexBuilder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if conf.Credentials == nil || conf.Credentials.Username != "git" || conf.Credentials.Password != "${IBIS_GIT_KEY}" {
+		t.Fatalf("credentials: %+v", conf.Credentials)
+	}
+	if len(conf.Warnings) != 0 {
+		t.Fatalf("warnings: %q", conf.Warnings)
+	}
+
+	// Not for an ssh remote, nor without a password
+	c = minimalConfiguration()
+	c.Remote = "git@github.com:wufe/polo.git"
+	c.Credentials = &Credentials{Password: "x"}
+	if conf, _ = NewApplicationConfiguration(c, testMutexBuilder); conf.Credentials != nil || len(conf.Warnings) != 1 {
+		t.Fatalf("ssh remote: %+v %q", conf.Credentials, conf.Warnings)
+	}
+	c = minimalConfiguration()
+	c.Credentials = &Credentials{Username: "git"}
+	if conf, _ = NewApplicationConfiguration(c, testMutexBuilder); conf.Credentials != nil || len(conf.Warnings) != 1 {
+		t.Fatalf("no password: %+v %q", conf.Credentials, conf.Warnings)
+	}
+	c = minimalConfiguration()
+	c.Credentials = &Credentials{Password: "a\nb"}
+	if _, err := NewApplicationConfiguration(c, testMutexBuilder); err == nil {
+		t.Fatal("a line break in the password should be refused")
+	}
+}
+
+// A secret left in a remote's URL is warned about once, at load, and masked where Polo
+// shows the remote; a remote without one comes out as it is
+func TestSecretInRemote(t *testing.T) {
+	c := minimalConfiguration()
+	c.Remote = "https://git:s3cret-key@ibis.example/git/Projects/mono"
+	conf, err := NewApplicationConfiguration(c, testMutexBuilder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(conf.Warnings) != 1 || !strings.Contains(conf.Warnings[0], "credentials.password") || strings.Contains(conf.Warnings[0], "s3cret") {
+		t.Fatalf("warnings: %q", conf.Warnings)
+	}
+	if got := conf.ToOutput().Remote; got != "https://git:***@ibis.example/git/Projects/mono" {
+		t.Fatalf("output remote: %q", got)
+	}
+	plain, err := NewApplicationConfiguration(minimalConfiguration(), testMutexBuilder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := plain.ToOutput().Remote; got != "https://example.com/repo.git" {
+		t.Fatalf("a remote without a secret changed: %q", got)
+	}
+}

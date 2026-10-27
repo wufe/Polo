@@ -13,6 +13,7 @@ import (
 	"github.com/wufe/polo/pkg/models"
 	"github.com/wufe/polo/pkg/services"
 	"github.com/wufe/polo/pkg/storage"
+	"github.com/wufe/polo/pkg/utils"
 )
 
 type tools struct {
@@ -216,7 +217,8 @@ func (t *tools) head(application string, checkout string) checkoutHead {
 	if app == nil {
 		return checkoutHead{}
 	}
-	head := checkoutHead{remote: app.GetConfiguration().Remote}
+	// What an agent is handed, and keeps in its transcript: never a secret left in the URL
+	head := checkoutHead{remote: utils.RedactSecrets(app.GetConfiguration().Remote)}
 	app.RLock()
 	if branch, ok := app.BranchesMap[checkout]; ok && branch != nil {
 		head.hash, head.message = branch.Hash, branch.Message

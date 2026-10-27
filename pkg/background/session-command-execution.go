@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"time"
 
@@ -16,6 +17,7 @@ import (
 	"github.com/wufe/polo/pkg/execution"
 	"github.com/wufe/polo/pkg/http/net"
 	"github.com/wufe/polo/pkg/models"
+	"github.com/wufe/polo/pkg/storage"
 )
 
 type SessionCommandExecution interface {
@@ -31,18 +33,22 @@ type sessionCommandExecutionImpl struct {
 	portRetriever net.PortRetriever
 	commandRunner execution.CommandRunner
 	configuration *models.RootConfiguration
-	log           logging.Logger
+	// applications are read for the secrets of their configurations (see environment)
+	applications *storage.Application
+	log          logging.Logger
 }
 
 func NewSessionCommandExecution(
 	portRetriever net.PortRetriever,
 	commandRunner execution.CommandRunner,
 	configuration *models.RootConfiguration,
+	applications *storage.Application,
 	log logging.Logger,
 ) SessionCommandExecution {
 	return &sessionCommandExecutionImpl{
 		portRetriever: portRetriever,
 		commandRunner: commandRunner,
+		applications:  applications,
 		configuration: configuration,
 		log:           log,
 	}
@@ -99,16 +105,51 @@ func (ce *sessionCommandExecutionImpl) ExecCommand(ctx context.Context, command 
 
 // environment is what a command runs with: Polo's environment, then the command's variables
 // (of two with the same name, the last one counts); with global.force_colors, the variables that
-// turn the colours on come first, so that either may set them otherwise
+// turn the colours on come first, so that either may set them otherwise.
+//
+// Polo's environment is that of its service (SelfHost: polo/.env), with the secrets its
+// configuration reads: the variables those name (${ENV_VAR}: the tokens and the cookie secret of
+// global.auth, the OIDC and webhook secrets, the password of every application's credentials)
+// are left out. A build runs code nobody reads (the install scripts of its dependencies), and a
+// builder's token, or the key of a remote, would let it act as that builder or on the vault.
+// Only Polo's git commands get the password (see TD-007). A command that does need one of them
+// names it in its own environment.
 func (ce *sessionCommandExecutionImpl) environment(command *models.Command, session *models.Session) []string {
 	variables := ce.buildEnvironmentVariables(command.Environment, session)
-	environ := os.Environ()
+	environ := withoutVariables(os.Environ(), ce.secretVariables(session))
 	var env []string
 	if ce.configuration.Global.ForceColors {
 		env = append(env, colorEnvironment(environ, variables)...)
 	}
 	env = append(env, environ...)
 	return append(env, variables...)
+}
+
+// secretVariables are the variables the secrets of the configuration read, of every
+// application: one application's build must not see another's key either
+func (ce *sessionCommandExecutionImpl) secretVariables(session *models.Session) []string {
+	names := []string{}
+	if ce.configuration != nil {
+		names = append(names, ce.configuration.Global.SecretVariables()...)
+	}
+	// Its own as it is now (the configuration may have changed since the storage's copy)
+	names = append(names, session.GetConfiguration().SecretVariables()...)
+	if ce.applications != nil {
+		for _, application := range ce.applications.GetAll() {
+			names = append(names, application.GetConfiguration().SecretVariables()...)
+		}
+	}
+	return names
+}
+
+func withoutVariables(environ []string, names []string) []string {
+	if len(names) == 0 {
+		return environ
+	}
+	return slices.DeleteFunc(environ, func(variable string) bool {
+		name, _, _ := strings.Cut(variable, "=")
+		return slices.Contains(names, name)
+	})
 }
 
 // forcedColors turn the colours on in the tools that leave them out when their output is not a

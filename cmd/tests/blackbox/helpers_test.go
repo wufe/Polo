@@ -84,6 +84,8 @@ type envOptions struct {
 	integrations int // port of the integrations server, 0 when disabled
 	// auth are the headers the helpers send (Authorization: Bearer …)
 	auth []string
+	// env are more environment variables for Polo (KEY=value)
+	env []string
 }
 
 // startEnv creates a repository holding build.sh (plus files) and starts Polo with the
@@ -106,7 +108,7 @@ func startEnv(t *testing.T, opts envOptions) *env {
 		}
 	}
 	apps := opts.apps(repo.Path)
-	polo := polotest.Start(t, func(port int, home string) string {
+	polo := polotest.StartWithEnv(t, opts.env, func(port int, home string) string {
 		// POLO_PORT in the global lines is the port of the instance
 		global := make([]string, len(opts.globalExtra))
 		for i, line := range opts.globalExtra {

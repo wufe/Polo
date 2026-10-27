@@ -14,13 +14,15 @@ type ApplicationFetchWorker struct {
 	sessionStorage    *storage.Session
 	mediator          *Mediator
 	repositoryFetcher versioning.RepositoryFetcher
+	gitClient         versioning.GitClient
 	log               logging.Logger
 }
 
-func NewApplicationFetchWorker(sessionStorage *storage.Session, repositoryFetcher versioning.RepositoryFetcher, mediator *Mediator, log logging.Logger) *ApplicationFetchWorker {
+func NewApplicationFetchWorker(sessionStorage *storage.Session, repositoryFetcher versioning.RepositoryFetcher, gitClient versioning.GitClient, mediator *Mediator, log logging.Logger) *ApplicationFetchWorker {
 	worker := &ApplicationFetchWorker{
 		sessionStorage:    sessionStorage,
 		repositoryFetcher: repositoryFetcher,
+		gitClient:         gitClient,
 		mediator:          mediator,
 		log:               log,
 	}
@@ -59,8 +61,27 @@ func (w *ApplicationFetchWorker) FetchApplicationRemote(application *models.Appl
 	appName := conf.Name
 	appID := conf.ID
 	disableTerminalPrompt := *conf.DisableTerminalPrompt
+	credentials := gitCredentials(conf)
 
-	fetchResult, errors := w.repositoryFetcher.Fetch(baseFolder, disableTerminalPrompt)
+	// The configuration's paths, changed since the clone (or added to an application cloned
+	// whole): applied before the fetch, which then leaves out what the clone no longer needs
+	if baseFolder != "" {
+		if err := w.gitClient.Sparse(
+			baseFolder,
+			conf.Paths,
+			versioning.WithSparsePartial(partialClone(conf)),
+			versioning.WithSparseDisableTerminalPrompt(disableTerminalPrompt),
+			versioning.WithSparseCredentials(credentials),
+		); err != nil {
+			w.log.Warnf("[APP:%s] Applying the paths to %s: %s", appName, baseFolder, err)
+		}
+	}
+
+	fetchResult, errors := w.repositoryFetcher.Fetch(
+		baseFolder,
+		versioning.WithFetchAllDisableTerminalPrompt(disableTerminalPrompt),
+		versioning.WithFetchAllCredentials(credentials),
+	)
 	if len(errors) > 0 {
 		for _, err := range errors {
 			w.log.Errorf("Error while loading application: %s", err.Error.Error())
@@ -68,7 +89,7 @@ func (w *ApplicationFetchWorker) FetchApplicationRemote(application *models.Appl
 			if err.Critical {
 				application.AddNotification(
 					models.ApplicationNotificationTypeGitFetch,
-					err.Error.Error(),
+					withGitHint(err.Error, conf),
 					models.ApplicationNotificationLevelCritical,
 					true,
 				)
@@ -146,6 +167,10 @@ func (w *ApplicationFetchWorker) FetchApplicationRemote(application *models.Appl
 		if lastSession != nil {
 			sessionCommitID := lastSession.CommitID
 			if sessionCommitID != hash {
+				if !w.changesUnderPaths(baseFolder, conf.Paths, sessionCommitID, hash) {
+					w.log.Debugf("[APP:%s][WATCH] %s is at %s: nothing changed under paths since %s, which its session was built from", appName, checkout, hash, sessionCommitID)
+					continue
+				}
 				w.log.Infof("[APP:%s][WATCH] Detected new commit on %s", appName, checkout)
 				// FEATURE: Hot swap
 				// Set the previous' session kill-reason to "replaced"
@@ -161,6 +186,22 @@ func (w *ApplicationFetchWorker) FetchApplicationRemote(application *models.Appl
 			buildSession(w.mediator, nil, w.getAllAppSessionsToBeReplaced(appID, appName, checkout))
 		}
 	}
+}
+
+// changesUnderPaths tells whether the head of a watched branch changes something in the
+// checkout of the application's paths since the commit its last session was built from:
+// several commits may have arrived with one fetch. Without paths, or when the two commits
+// cannot be compared (the session's is gone, after a force push), it does: the branch is built.
+func (w *ApplicationFetchWorker) changesUnderPaths(baseFolder string, paths []string, from string, to string) bool {
+	if len(paths) == 0 {
+		return true
+	}
+	changed, err := w.repositoryFetcher.ChangedFiles(baseFolder, from, to)
+	if err != nil {
+		w.log.Debugf("Comparing %s with %s: %s", from, to, err)
+		return true
+	}
+	return versioning.ChangesUnderPaths(changed, paths)
 }
 
 func (w *ApplicationFetchWorker) getAllAppSessionsToBeReplaced(appID, appName string, checkout string) []*models.Session {

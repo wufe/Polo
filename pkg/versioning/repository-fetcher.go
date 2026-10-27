@@ -16,9 +16,11 @@ type FetcherError struct {
 }
 
 type RepositoryFetcher interface {
-	Fetch(baseFolder string, disableTerminalPrompt bool) (*FetchResult, []*FetcherError)
+	Fetch(baseFolder string, opts ...GitFetchAllOpt) (*FetchResult, []*FetcherError)
 	// Commit finds a commit by its ID (or a prefix of it) in the repository
 	Commit(baseFolder string, id string) (*object.Commit, error)
+	// ChangedFiles are the files that differ between two commits (paths from the root)
+	ChangedFiles(baseFolder string, from string, to string) ([]string, error)
 }
 type RepositoryFetcherImpl struct {
 	gitClient GitClient
@@ -56,7 +58,53 @@ func (fetcher *RepositoryFetcherImpl) Commit(baseFolder string, id string) (*obj
 	return repo.CommitObject(*hash)
 }
 
-func (fetcher *RepositoryFetcherImpl) Fetch(baseFolder string, disableTerminalPrompt bool) (*FetchResult, []*FetcherError) {
+// ChangedFiles compares the trees of two commits, without looking for renames: that would
+// read the contents of the files, which a partial clone does not have. Trees are all there.
+func (fetcher *RepositoryFetcherImpl) ChangedFiles(baseFolder string, from string, to string) ([]string, error) {
+	repo, err := git.PlainOpen(baseFolder)
+	if err != nil {
+		return nil, err
+	}
+	return changedFiles(repo, from, to)
+}
+
+func changedFiles(repo *git.Repository, from string, to string) ([]string, error) {
+	tree := func(hash string) (*object.Tree, error) {
+		c, err := repo.CommitObject(plumbing.NewHash(hash))
+		if err != nil {
+			return nil, err
+		}
+		return c.Tree()
+	}
+	fromTree, err := tree(from)
+	if err != nil {
+		return nil, err
+	}
+	toTree, err := tree(to)
+	if err != nil {
+		return nil, err
+	}
+	return diffTrees(fromTree, toTree)
+}
+
+func diffTrees(fromTree, toTree *object.Tree) ([]string, error) {
+	changes, err := object.DiffTree(fromTree, toTree)
+	if err != nil {
+		return nil, err
+	}
+	files := []string{}
+	for _, change := range changes {
+		if change.From.Name != "" {
+			files = append(files, change.From.Name)
+		}
+		if change.To.Name != "" && change.To.Name != change.From.Name {
+			files = append(files, change.To.Name)
+		}
+	}
+	return files, nil
+}
+
+func (fetcher *RepositoryFetcherImpl) Fetch(baseFolder string, opts ...GitFetchAllOpt) (*FetchResult, []*FetcherError) {
 	objectsToHashMap := make(map[string]string)
 	hashToObjectsMap := make(map[string]*models.RemoteObject)
 	appBranches := make(map[string]*models.Branch)
@@ -86,7 +134,7 @@ func (fetcher *RepositoryFetcherImpl) Fetch(baseFolder string, disableTerminalPr
 	}
 
 	// Fetch
-	err = fetcher.gitClient.FetchAll(baseFolder, WithFetchAllDisableTerminalPrompt(disableTerminalPrompt))
+	err = fetcher.gitClient.FetchAll(baseFolder, opts...)
 	if err != nil && err != git.NoErrAlreadyUpToDate {
 		errors = append(errors, &FetcherError{
 			Error:    fmt.Errorf("%s\n\nEnsure your git cli can do a `fetch` inside %s", err.Error(), baseFolder),

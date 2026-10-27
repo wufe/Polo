@@ -1,6 +1,7 @@
 package versioning_fixture
 
 import (
+	"errors"
 	"strings"
 	"time"
 
@@ -14,6 +15,8 @@ import (
 type FixtureRepositoryFetcher struct {
 	result *versioning.FetchResult
 	author object.Signature
+	// changedFiles are the files SetChangedFiles said two commits differ by
+	changedFiles map[string][]string
 }
 
 func NewRepositoryFetcher() *FixtureRepositoryFetcher {
@@ -35,8 +38,25 @@ func NewRepositoryFetcher() *FixtureRepositoryFetcher {
 	}
 }
 
-func (f *FixtureRepositoryFetcher) Fetch(baseFolder string, disableTerminalPrompt bool) (*versioning.FetchResult, []*versioning.FetcherError) {
+func (f *FixtureRepositoryFetcher) Fetch(baseFolder string, opts ...versioning.GitFetchAllOpt) (*versioning.FetchResult, []*versioning.FetcherError) {
 	return f.result, []*versioning.FetcherError{}
+}
+
+// ChangedFiles answers what SetChangedFiles said, and fails for other commits: the watch
+// then builds them, as it does when it cannot compare two commits
+func (f *FixtureRepositoryFetcher) ChangedFiles(baseFolder string, from string, to string) ([]string, error) {
+	if files, ok := f.changedFiles[from+".."+to]; ok {
+		return files, nil
+	}
+	return nil, errors.New("no changes recorded between these commits")
+}
+
+// SetChangedFiles records the files two commits differ by
+func (f *FixtureRepositoryFetcher) SetChangedFiles(from *object.Commit, to *object.Commit, files ...string) {
+	if f.changedFiles == nil {
+		f.changedFiles = map[string][]string{}
+	}
+	f.changedFiles[from.Hash.String()+".."+to.Hash.String()] = files
 }
 
 func (f *FixtureRepositoryFetcher) Commit(baseFolder string, id string) (*object.Commit, error) {

@@ -1,6 +1,7 @@
 package versioning
 
 import (
+	"errors"
 	"path/filepath"
 
 	"github.com/go-git/go-git/v5"
@@ -71,4 +72,19 @@ func (client *EmbeddedGitClient) FetchAll(repoFolder string, opts ...GitFetchAll
 		return err
 	}
 	return nil
+}
+
+// errNotEmbedded: the embedded client is not wired into Polo (GetGitClient returns the CLI
+// one), and go-git cannot write a sparse checkout without the extension it then refuses
+var errNotEmbedded = errors.New("not supported by the embedded git client: Polo uses the git command line")
+
+func (client *EmbeddedGitClient) Sparse(repoFolder string, paths []string, opts ...GitSparseOpt) error {
+	if len(paths) == 0 {
+		return nil
+	}
+	return errNotEmbedded
+}
+
+func (client *EmbeddedGitClient) UpdateSubmodules(repoFolder string, paths []string, opts ...GitSubmodulesOpt) error {
+	return errNotEmbedded
 }

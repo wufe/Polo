@@ -58,6 +58,27 @@ You can find an example of a configuration file with all the options in the fold
 
 ***
 
+## Monorepos and private remotes
+
+`paths` gives the sessions of an application only some folders of its repository (plus the files at
+its root, which builds need): only their contents are downloaded, and a watched branch is rebuilt only
+for the commits that change something there. `credentials` signs Polo's own git commands in to a
+remote that asks for a password (an [ibis](https://ibis.bminds.io) git server takes an API key), so
+that the remote's URL holds no secret:
+
+```yaml
+applications:
+  - name: web
+    remote: https://ibis.example.com/git/Projects/monorepo
+    credentials:
+      password: ${IBIS_GIT_KEY}   # from Polo's environment; never given to the build
+    paths:
+      - apps/web
+      - packages/ui
+```
+
+***
+
 ## Review notes and coding agents
 
 On the page of a session, the helper's **Review** lets builders click any element and leave a note on it.

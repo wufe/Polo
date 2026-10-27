@@ -20,6 +20,9 @@ type GraphCommit struct {
 	CommittedAt time.Time
 	// Merge is set on commits with more than one parent
 	Merge bool
+	// TouchesPaths tells whether the commit changes something in the checkout of the
+	// application's paths (compared with its first parent); nil when it has none
+	TouchesPaths *bool
 }
 
 // GraphRef is a branch or a tag with its recent commits, oldest first
@@ -53,6 +56,8 @@ type GraphOptions struct {
 	PerRef int
 	// MainDepth is how many commits of the main branch the fork points are looked for in
 	MainDepth int
+	// Paths are the application's paths: each commit then tells whether it changes them
+	Paths []string
 }
 
 // BuildGraph reads the history of the refs from the repository in baseFolder.
@@ -181,7 +186,50 @@ func BuildGraph(baseFolder string, opts GraphOptions) (*Graph, error) {
 		hash := c.Hash.String()
 		graph.Refs = append(graph.Refs, GraphRef{Name: name, Tag: true, Head: hash, Commits: []GraphCommit{graphCommit(c)}, Merged: onMain[hash]})
 	}
+
+	if len(opts.Paths) > 0 {
+		touches := map[string]*bool{}
+		for i := range graph.Refs {
+			for j := range graph.Refs[i].Commits {
+				hash := graph.Refs[i].Commits[j].Hash
+				if _, ok := touches[hash]; !ok {
+					touches[hash] = touchesPaths(commits[hash], commit, opts.Paths)
+				}
+				graph.Refs[i].Commits[j].TouchesPaths = touches[hash]
+			}
+		}
+	}
 	return graph, nil
+}
+
+// touchesPaths tells whether c changes something in the checkout of paths since its first
+// parent (a merge: what it brought in); a first commit does. Nil when the trees cannot be read.
+func touchesPaths(c *object.Commit, commit func(string) (*object.Commit, error), paths []string) *bool {
+	yes := true
+	if c == nil {
+		return nil
+	}
+	if c.NumParents() == 0 {
+		return &yes
+	}
+	parent, err := commit(c.ParentHashes[0].String())
+	if err != nil {
+		return nil
+	}
+	parentTree, err := parent.Tree()
+	if err != nil {
+		return nil
+	}
+	tree, err := c.Tree()
+	if err != nil {
+		return nil
+	}
+	files, err := diffTrees(parentTree, tree)
+	if err != nil {
+		return nil
+	}
+	touches := ChangesUnderPaths(files, paths)
+	return &touches
 }
 
 var errNoParent = errors.New("no parent")

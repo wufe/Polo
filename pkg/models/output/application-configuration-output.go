@@ -24,6 +24,8 @@ type ApplicationConfiguration struct {
 	Warmup                Warmups           `json:"warmups"`
 	// DefaultHosts are the hosts the application is the default one on (absent when none)
 	DefaultHosts []string `json:"defaultHosts,omitempty"`
+	// Paths are the folders its sessions get (absent when the whole repository)
+	Paths []string `json:"paths,omitempty"`
 }
 
 type Fetch struct {

@@ -24,3 +24,13 @@ func (c *FixtureGitClient) HardReset(repoFolder string, commit string, opts ...v
 	// NOOP
 	return nil
 }
+
+func (c *FixtureGitClient) Sparse(repoFolder string, paths []string, opts ...versioning.GitSparseOpt) error {
+	// NOOP
+	return nil
+}
+
+func (c *FixtureGitClient) UpdateSubmodules(repoFolder string, paths []string, opts ...versioning.GitSubmodulesOpt) error {
+	// NOOP
+	return nil
+}

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+
+	"github.com/wufe/polo/pkg/utils"
 )
 
 var (
@@ -86,6 +88,29 @@ type AuthConfiguration struct {
 	// PublicHelper shows the helper to the visitors of the public sessions too (who did not
 	// sign in): its session status and its exit work for them, its other links ask for a sign-in
 	PublicHelper bool `yaml:"public_helper"`
+}
+
+// SecretVariables are the environment variables the secrets of the global configuration read
+// (${ENV_VAR}): left out of the commands of the sessions, which must not see them
+func (g GlobalConfiguration) SecretVariables() []string {
+	secrets := []string{g.Auth.CookieSecret, g.Webhooks.GitHub.Secret, g.Webhooks.GitLab.Secret}
+	for _, token := range g.Auth.Tokens {
+		secrets = append(secrets, token.Token)
+	}
+	if g.Auth.OIDC != nil {
+		secrets = append(secrets, g.Auth.OIDC.ClientSecret)
+	}
+	return secretVariables(secrets...)
+}
+
+func secretVariables(secrets ...string) []string {
+	names := []string{}
+	for _, secret := range secrets {
+		if name, ok := utils.SecretVariable(secret); ok {
+			names = append(names, name)
+		}
+	}
+	return names
 }
 
 type AuthToken struct {

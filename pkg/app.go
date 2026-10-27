@@ -130,7 +130,7 @@ func NewApp(options AppOptions) *App {
 	if portRetriever == nil {
 		portRetriever = net.NewPortRetriever(logger)
 	}
-	sessionCommandExecution := background.NewSessionCommandExecution(portRetriever, commandRunner, configuration, logger)
+	sessionCommandExecution := background.NewSessionCommandExecution(portRetriever, commandRunner, configuration, applicationStorage, logger)
 	// Where sessions run: the commands on this host by default
 	shellRuntime := background.NewShellRuntime(sessionCommandExecution)
 	runtimes := runtime.NewRegistry(shellRuntime)
@@ -202,7 +202,7 @@ func NewApp(options AppOptions) *App {
 		SessionDestroyWorker:     background.NewSessionDestroyWorker(mediator, runtimes),
 		SessionHealthcheckWorker: background.NewSessionHealthcheckWorker(mediator, runtimes, logger),
 		ApplicationInitWorker:    background.NewApplicationInitWorker(&configuration.Global, gitClient, mediator, logger),
-		ApplicationFetchWorker:   background.NewApplicationFetchWorker(sessionStorage, repositoryFetcher, mediator, logger),
+		ApplicationFetchWorker:   background.NewApplicationFetchWorker(sessionStorage, repositoryFetcher, gitClient, mediator, logger),
 	})
 
 	return &App{

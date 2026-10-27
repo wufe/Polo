@@ -37,6 +37,14 @@ type ApplicationConfiguration struct {
 	// Runtime is where the sessions run: shell (the default: the commands, on this host) or kubernetes
 	Runtime    string                   `yaml:"runtime" json:"runtime"`
 	Kubernetes *KubernetesConfiguration `yaml:"kubernetes" json:"kubernetes,omitempty"`
+	// Paths are the folders of the repository its sessions get, with the files at its root and
+	// directly in each folder above them (see versioning/sparse.go); empty: the whole of it.
+	// Only those contents are downloaded, and a watched branch is built again only for the
+	// commits that change something there.
+	Paths []string `yaml:"paths" json:"paths,omitempty"`
+	// Credentials sign Polo's own git commands (clone, fetch, reset) in to an http(s) remote,
+	// so that its URL holds no secret. The commands of the sessions never get them.
+	Credentials *Credentials `yaml:"credentials" json:"-"`
 	// Warnings are the problems found in the configuration that don't prevent it from loading
 	Warnings []string `yaml:"-" json:"-"`
 }
@@ -68,6 +76,14 @@ func NewApplicationConfiguration(configuration *ApplicationConfiguration, mutexB
 	warn := func(format string, args ...interface{}) {
 		configuration.Warnings = append(configuration.Warnings, fmt.Sprintf(format, args...))
 	}
+	paths, pathWarnings := NormalizePaths(configuration.Paths)
+	for _, warning := range pathWarnings {
+		warn("application.paths: %s", warning)
+	}
+	configuration.Paths = paths
+	if err := configuration.normalizeCredentials(warn); err != nil {
+		return nil, err
+	}
 	forwards, err := normalizeForwards(configuration.Forwards, "application.forwards", warn)
 	if err != nil {
 		return nil, err
@@ -89,6 +105,9 @@ func NewApplicationConfiguration(configuration *ApplicationConfiguration, mutexB
 	}
 	for i, branch := range configuration.Branches {
 		prefix := fmt.Sprintf("application.branches[%d]", i)
+		if utils.HasSecret(branch.Remote) {
+			warn("%s.remote has a password or token in its URL: %s", prefix, secretInRemote)
+		}
 		// An invalid pattern used to crash every build of the application
 		if _, err := compilePattern(branch.Test); err != nil {
 			return nil, fmt.Errorf("%s.test is not a valid regex: %s", prefix, err.Error())
