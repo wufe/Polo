@@ -9,6 +9,7 @@ import { loadHidden, moveHost, placeHost, placementAt, saveHidden, savePlacement
 import { NotesPanel, pendingNoteKey, useLocated } from '../review/notes-panel';
 import { ReviewLayer, TSelection } from '../review/review-layer';
 import { useNotes } from '../review/use-notes';
+import { CommitMessage, Peek, usePeek } from './commit-message';
 import { usePendingSwitch } from './use-pending-switch';
 
 type TView = 'collapsed' | 'menu' | 'confirm';
@@ -64,6 +65,8 @@ export const HelperSession = ({ session, placement: initial }: TProps) => {
     const [notesOpen, setNotesOpen] = useState(false);
     const [selection, setSelection] = useState<TSelection>(null);
     const open = view !== 'collapsed';
+    // A commit message cut short, in full over its line
+    const peek = usePeek();
     const { ref, placement, handle, dragging } = useDraggable(initial, hidden, () => {
         setView('collapsed');
         setNotesOpen(false);
@@ -212,6 +215,7 @@ export const HelperSession = ({ session, placement: initial }: TProps) => {
     return <><div ref={ref} className={classes}>
         {reviewMode && notesOpen && <NotesPanel notes={notes} located={located} session={session}
             current={selection && 'note' in selection ? selection.note : null} open={id => setSelection({ note: id })} />}
+        {open && <Peek peek={peek} />}
         {open && <div className="panel" role="dialog" aria-label="Polo session">
             <div className="details">
                 <div className="row">
@@ -219,14 +223,14 @@ export const HelperSession = ({ session, placement: initial }: TProps) => {
                     <span className="name" title={session.displayName}>{session.displayName}</span>
                     {timer}
                 </div>
-                {session.commitMessage && <span className="message" title={session.commitMessage}>{session.commitMessage.split('\n')[0]}</span>}
+                {session.commitMessage && <CommitMessage className="message" message={session.commitMessage} peek={peek} />}
                 <span className="ids">{session.commitID.slice(0, 7)} · {session.uuid.slice(0, 8)}</span>
             </div>
             {pending && <div className="pending" title="Switching stops this session, then starts the new one">
                 <Icon name="switch" className="switch-icon" />
                 <span className="what">
                     <span className="head"><b>{pending.commitID.slice(0, 7)}</b> is built, waiting</span>
-                    {pending.commitMessage && <span className="message">{pending.commitMessage.split('\n')[0]}</span>}
+                    {pending.commitMessage && <CommitMessage className="message" message={pending.commitMessage} peek={peek} />}
                 </span>
                 <button className="switch-button" onClick={switchTo} disabled={switching}>{switching ? 'Switching…' : 'Switch'}</button>
             </div>}

@@ -128,6 +128,32 @@ button {
 .details .time { font-family: var(--mono); font-size: 11px; }
 .details .message { font-size: 12px; font-weight: 500; font-style: italic; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .details .ids { font-family: var(--mono); font-size: 10px; color: var(--fainter); }
+/* A commit message cut short shows in full over its line (commit-message.tsx): out of the
+   panel, which clips what overflows it */
+.message.--peekable { cursor: default; }
+.peek {
+    position: fixed;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 5px 12px 8px;
+    border: 1px solid rgba(255, 255, 255, 0.12);
+    border-radius: 10px;
+    background: #1b1a1d;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    font-size: 12px;
+    line-height: 1.45;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    animation: helper-peek 0.12s ease-out;
+}
+.peek .subject { font-weight: 500; font-style: italic; color: var(--text); }
+.peek .body { color: var(--muted); }
+@keyframes helper-peek { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .peek { animation: none; } }
 
 .tools {
     display: grid;
