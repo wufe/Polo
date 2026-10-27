@@ -1,6 +1,7 @@
 package background
 
 import (
+	"slices"
 	"time"
 
 	"github.com/go-git/go-git/v5/plumbing/object"
@@ -69,7 +70,7 @@ func (w *ApplicationFetchWorker) FetchApplicationRemote(application *models.Appl
 		if err := w.gitClient.Sparse(
 			baseFolder,
 			conf.Paths,
-			versioning.WithSparsePartial(partialClone(conf)),
+			versioning.WithSparsePartial(partialClone(conf.Remote, conf.Paths)),
 			versioning.WithSparseDisableTerminalPrompt(disableTerminalPrompt),
 			versioning.WithSparseCredentials(credentials),
 		); err != nil {
@@ -166,12 +167,21 @@ func (w *ApplicationFetchWorker) FetchApplicationRemote(application *models.Appl
 		buildSession := requestSessionBuilder(application, checkout)
 		if lastSession != nil {
 			sessionCommitID := lastSession.CommitID
-			if sessionCommitID != hash {
-				if !w.changesUnderPaths(baseFolder, conf.Paths, sessionCommitID, hash) {
+			// A watched branch whose session was checked out with other paths than the
+			// configuration's now is built again, new commit or not: a folder added to the paths
+			// (one its build failed without) is not waited for until a commit touches it. Once:
+			// the new session has the new paths, built or not
+			newPaths := branches.BranchIsBeingWatched(checkout, w.log) && !slices.Equal(lastSession.GetPaths(), conf.Paths)
+			if sessionCommitID != hash || newPaths {
+				if !newPaths && !w.changesUnderPaths(baseFolder, conf.Paths, sessionCommitID, hash) {
 					w.log.Debugf("[APP:%s][WATCH] %s is at %s: nothing changed under paths since %s, which its session was built from", appName, checkout, hash, sessionCommitID)
 					continue
 				}
-				w.log.Infof("[APP:%s][WATCH] Detected new commit on %s", appName, checkout)
+				if newPaths {
+					w.log.Infof("[APP:%s][WATCH] The paths changed since the session of %s was built: building it again", appName, checkout)
+				} else {
+					w.log.Infof("[APP:%s][WATCH] Detected new commit on %s", appName, checkout)
+				}
 				// FEATURE: Hot swap
 				// Set the previous' session kill-reason to "replaced"
 				// and create a new session.

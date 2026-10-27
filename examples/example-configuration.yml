@@ -81,8 +81,9 @@ applications:
     # The folders of the repository the sessions get (a monorepo): only they, the files at its root
     # and those directly in the folders above them are checked out (git's sparse checkout), and only
     # their contents downloaded (a partial clone, when the remote is not a folder of this machine and
-    # serves one). A watched branch is built again only for commits that change something there; any
-    # commit can still be built by hand. Commands still run from the root of the repository.
+    # serves one). A watched branch is built again only for commits that change something there, and
+    # once when the paths change (a folder its build needed); any commit can still be built by hand.
+    # Commands still run from the root of the repository.
     # The application's own git commands that need contents outside the paths (git show, git log -p)
     # fetch them from the remote, without the credentials above.
     # paths:

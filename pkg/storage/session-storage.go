@@ -2,6 +2,7 @@ package storage
 
 import (
 	"encoding/json"
+	"slices"
 	"sort"
 
 	"github.com/wufe/polo/pkg/logging"
@@ -319,6 +320,22 @@ func (s *Session) GetAliveApplicationSessionByCheckout(checkout string, applicat
 			if foundSession == nil || !session.IsHeld() {
 				foundSession = session
 			}
+		}
+	}
+	return foundSession
+}
+
+// GetAliveApplicationSessionByCommitIDAndPaths is GetAliveApplicationSessionByCommitID for a
+// session checked out with paths: one of the same commit with other paths (the configuration's
+// before they changed) is not it
+func (s *Session) GetAliveApplicationSessionByCommitIDAndPaths(commitID string, application *models.Application, paths []string) *models.Session {
+	var foundSession *models.Session
+	s.RLock()
+	sessions := s.sessions
+	s.RUnlock()
+	for _, session := range sessions {
+		if session.Application == application && session.CommitID == commitID && session.Status.IsAlive() && slices.Equal(session.GetPaths(), paths) {
+			foundSession = session
 		}
 	}
 	return foundSession

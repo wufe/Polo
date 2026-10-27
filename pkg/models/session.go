@@ -121,8 +121,12 @@ type Session struct {
 	// Held is set on a new commit of a branch with recycle.replace: confirm, built and waiting
 	// for a builder to switch to it: confirmed, it stops the sessions it replaces (HeldReplaces,
 	// their UUIDs) and starts serving. Both are kept, so that a restart waits again
-	Held           bool          `json:"held,omitempty"`
-	HeldReplaces   []string      `json:"heldReplaces,omitempty"`
+	Held         bool     `json:"held,omitempty"`
+	HeldReplaces []string `json:"heldReplaces,omitempty"`
+	// Paths are the application's paths the session is checked out with (none: the whole
+	// repository). Kept, so that the watch builds a watched branch again once they change,
+	// even without a new commit, restarts included
+	Paths          []string      `json:"paths,omitempty"`
 	Context        *contextStore `json:"-"`
 	L4Forwards     []*L4Forward  `json:"-"`
 	logs           []Log
@@ -415,6 +419,20 @@ func (session *Session) Unhold() bool {
 		r.Unlock()
 	}
 	return true
+}
+
+// GetPaths returns the application's paths the session is checked out with
+func (session *Session) GetPaths() []string {
+	session.RLock()
+	defer session.RUnlock()
+	return session.Paths
+}
+
+// SetPaths records the application's paths the session is checked out with
+func (session *Session) SetPaths(paths []string) {
+	session.Lock()
+	defer session.Unlock()
+	session.Paths = paths
 }
 
 // IsHeld tells whether the session waits for a builder to switch to it

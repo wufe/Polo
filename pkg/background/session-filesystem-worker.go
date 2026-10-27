@@ -1,6 +1,8 @@
 package background
 
 import (
+	"crypto/sha1"
+	"encoding/hex"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -52,7 +54,7 @@ func (w *SessionFilesystemWorker) buildSessionCommitStructure(session *models.Se
 	useFolderCopy := conf.UseFolderCopy
 
 	session.LogInfo([]byte(fmt.Sprintf("Trying to build session commit structure in folder %s", session.Application.Folder)))
-	checkout := sanitize.Name(session.CommitID)
+	checkout := commitFolderName(session.CommitID, session.GetPaths())
 
 	if useFolderCopy {
 		return w.buildStructureCopying(session, checkout)
@@ -60,9 +62,24 @@ func (w *SessionFilesystemWorker) buildSessionCommitStructure(session *models.Se
 	return w.buildStructureCloning(session, checkout)
 }
 
+// commitFolderName is the folder of the sessions of a commit: <commit>, and with paths
+// <commit>-<8 hex digits of their patterns>. A session checked out with other paths (they
+// changed: the watch builds the branch again at the same commit) never shares the folder of the
+// one it replaces, which goes with it when it stops, and which it would otherwise check out
+// again under it while it still serves.
+func commitFolderName(commit string, paths []string) string {
+	name := sanitize.Name(commit)
+	if len(paths) == 0 {
+		return name
+	}
+	sum := sha1.Sum([]byte(versioning.ConePatterns(paths)))
+	return name + "-" + hex.EncodeToString(sum[:4])
+}
+
 func (w *SessionFilesystemWorker) buildStructureCopying(session *models.Session, checkout string) (string, error) {
 
 	conf := session.GetConfiguration()
+	paths := session.GetPaths()
 	applicationBaseFolder := session.Application.BaseFolder
 	disableTerminalPrompt := *conf.DisableTerminalPrompt
 	sessionCommitFolder := filepath.Join(session.Application.Folder, checkout)
@@ -80,11 +97,11 @@ func (w *SessionFilesystemWorker) buildStructureCopying(session *models.Session,
 	}
 
 	credentials := gitCredentials(conf)
-	// The paths, if they changed since the last fetch applied them
+	// The session's paths, if the last fetch applied others
 	if err := w.gitClient.Sparse(
 		applicationBaseFolder,
-		conf.Paths,
-		versioning.WithSparsePartial(partialClone(conf)),
+		paths,
+		versioning.WithSparsePartial(partialClone(conf.Remote, paths)),
 		versioning.WithSparseDisableTerminalPrompt(disableTerminalPrompt),
 		versioning.WithSparseCredentials(credentials),
 	); err != nil {
@@ -128,6 +145,7 @@ func (w *SessionFilesystemWorker) buildStructureCloning(session *models.Session,
 		appFolder = a.Folder
 	})
 	conf := session.GetConfiguration()
+	paths := session.GetPaths()
 	appRemote := conf.Remote
 	disableTerminalPrompt := *conf.DisableTerminalPrompt
 	recurseSubmodules := *conf.RecurseSubmodules
@@ -145,7 +163,7 @@ func (w *SessionFilesystemWorker) buildStructureCloning(session *models.Session,
 			versioning.WithCloneDisableTerminalPrompt(disableTerminalPrompt),
 			versioning.WithCloneRecurseSubmodules(recurseSubmodules),
 			versioning.WithCloneCredentials(credentials),
-			versioning.WithCloneSparse(conf.Paths, partialClone(conf)),
+			versioning.WithCloneSparse(paths, partialClone(appRemote, paths)),
 		)
 		if err != nil {
 			session.LogError([]byte(fmt.Sprintf("Error while cloning: %s", withGitHint(err, conf))))
@@ -175,13 +193,14 @@ func (w *SessionFilesystemWorker) buildStructureCloning(session *models.Session,
 		session.LogError([]byte(fmt.Sprintf("Error while performing hard reset: %s", withGitHint(err, conf))))
 		return "", err
 	}
-	// A folder of this commit checked out with other paths (they changed since it was cloned)
-	if versioning.SparsePatterns(sessionCommitFolder) != versioning.ConePatterns(conf.Paths) {
+	// A folder of this commit checked out with other paths (one cloned before the folders of
+	// sessions with paths were named after them, see commitFolderName)
+	if versioning.SparsePatterns(sessionCommitFolder) != versioning.ConePatterns(paths) {
 		session.LogInfo([]byte("Applying the paths, changed since this folder was cloned"))
 		err = w.gitClient.Sparse(
 			sessionCommitFolder,
-			conf.Paths,
-			versioning.WithSparsePartial(partialClone(conf)),
+			paths,
+			versioning.WithSparsePartial(partialClone(appRemote, paths)),
 			versioning.WithSparseDisableTerminalPrompt(disableTerminalPrompt),
 			versioning.WithSparseCredentials(credentials),
 		)
@@ -207,12 +226,13 @@ func (w *SessionFilesystemWorker) buildStructureCloning(session *models.Session,
 // too; without paths, the clone (--recurse-submodules) took care of them, as it always did.
 func (w *SessionFilesystemWorker) updateSubmodules(session *models.Session, repoFolder string) error {
 	conf := session.GetConfiguration()
-	if len(conf.Paths) == 0 || !*conf.RecurseSubmodules {
+	paths := session.GetPaths()
+	if len(paths) == 0 || !*conf.RecurseSubmodules {
 		return nil
 	}
 	err := w.gitClient.UpdateSubmodules(
 		repoFolder,
-		conf.Paths,
+		paths,
 		versioning.WithSubmodulesDisableTerminalPrompt(*conf.DisableTerminalPrompt),
 		versioning.WithSubmodulesCredentials(gitCredentials(conf)),
 	)

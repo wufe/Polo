@@ -117,7 +117,7 @@ func (w *ApplicationInitWorker) InitApplication(application *models.Application)
 			versioning.WithCloneRecurseSubmodules(recurseSubmodules),
 			versioning.WithCloneCredentials(gitCredentials(conf)),
 			// With paths, commits and trees only: the graph and the watch read nothing else
-			versioning.WithCloneSparse(conf.Paths, partialClone(conf)),
+			versioning.WithCloneSparse(conf.Paths, partialClone(conf.Remote, conf.Paths)),
 		)
 		if err != nil {
 

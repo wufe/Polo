@@ -50,11 +50,6 @@ func fileRemote(apps ...polotest.App) func(remote string) []polotest.App {
 	}
 }
 
-// sessionFolder is where the session of commit is checked out
-func (e *env) sessionFolder(app string, commit string) string {
-	return filepath.Join(e.polo.Home, ".sessions", app, commit)
-}
-
 // filesIn are the files of a checkout, from its root, without .git
 func filesIn(t *testing.T, folder string) []string {
 	t.Helper()
@@ -118,12 +113,19 @@ func missingContents(t *testing.T, folder string) int {
 	return count
 }
 
-// builtSession creates a session of checkout and waits until it serves
+// builtSession creates a session of checkout, waits until it serves and returns it as the
+// status lists it (its folder included)
 func (e *env) builtSession(checkout string) object {
 	e.t.Helper()
-	session := e.createSession(checkout, "app")
-	e.waitForStatus(session["uuid"].(string), "started")
-	return session
+	uuid := e.createSession(checkout, "app")["uuid"].(string)
+	e.waitForStatus(uuid, "started")
+	for _, s := range e.aliveSessions() {
+		if s["uuid"] == uuid {
+			return s
+		}
+	}
+	e.t.Fatalf("session %s is not alive", uuid)
+	return nil
 }
 
 func (e *env) graph() object {
@@ -171,7 +173,7 @@ func TestPathsCheckOutOnlyTheirFolders(t *testing.T) {
 		apps: fileRemote(polotest.App{Name: "app", IsDefault: true, Extra: pathsConfiguration})})
 
 	session := e.builtSession("main")
-	folder := e.sessionFolder("app", session["commitID"].(string))
+	folder := session["folder"].(string)
 	assertCheckout(t, folder, inPaths, outPaths)
 
 	// Partial clones: commits and trees, and only the contents the checkouts needed
@@ -201,7 +203,7 @@ func TestPathsWithAFolderAsRemote(t *testing.T) {
 		}})
 
 	session := e.builtSession("main")
-	folder := e.sessionFolder("app", session["commitID"].(string))
+	folder := session["folder"].(string)
 	assertCheckout(t, folder, inPaths, outPaths)
 	if missing := missingContents(t, folder); missing != 0 {
 		t.Errorf("a clone of a folder is never partial: %d objects missing", missing)
@@ -269,7 +271,7 @@ func TestWatchedBranchesRebuildOnlyForChangesUnderPaths(t *testing.T) {
 
 	// Any commit can still be built by hand
 	byHand := e.builtSession(outside1)
-	assertCheckout(t, e.sessionFolder("app", byHand["commitID"].(string)), inPaths, outPaths)
+	assertCheckout(t, byHand["folder"].(string), inPaths, outPaths)
 }
 
 // recycle.replace: confirm holds a new commit's session until a switch: not for a commit that
@@ -311,7 +313,7 @@ func TestChangedPathsApplyToNewSessions(t *testing.T) {
 	e := startEnv(t, envOptions{files: monorepo, prepare: servedOverFile,
 		apps: fileRemote(polotest.App{Name: "app", IsDefault: true, Extra: "fetch:\n  interval: 1\n" + pathsConfiguration})})
 	first := e.builtSession("main")
-	firstFolder := e.sessionFolder("app", first["commitID"].(string))
+	firstFolder := first["folder"].(string)
 	assertCheckout(t, firstFolder, inPaths, outPaths)
 
 	file := filepath.Join(e.polo.Home, "polo.yml")
@@ -333,7 +335,7 @@ func TestChangedPathsApplyToNewSessions(t *testing.T) {
 		return e.graphCommit("main", commit) != nil
 	})
 	second := e.builtSession(commit)
-	assertCheckout(t, e.sessionFolder("app", commit),
+	assertCheckout(t, second["folder"].(string),
 		[]string{"package.json", "apps/README.md", "apps/api/api.txt", "packages/other/other.txt"},
 		[]string{"apps/web/index.txt", "packages/ui/ui.txt"})
 	if second["uuid"] == first["uuid"] {
@@ -359,8 +361,7 @@ func TestChangedPathsApplyToNewSessions(t *testing.T) {
 	polotest.Eventually(t, 20*time.Second, "the commit fetched", func() bool {
 		return e.graphCommit("main", whole) != nil
 	})
-	e.builtSession(whole)
-	assertCheckout(t, e.sessionFolder("app", whole), append(inPaths, outPaths...), nil)
+	assertCheckout(t, e.builtSession(whole)["folder"].(string), append(inPaths, outPaths...), nil)
 	if _, err := os.Stat(filepath.Join(base, ".git", "info", "sparse-checkout")); !os.IsNotExist(err) {
 		t.Fatalf("_base is still sparse: %v", err)
 	}
@@ -386,9 +387,124 @@ func TestPathsCheckOutOnlyTheSubmodulesUnderThem(t *testing.T) {
 		// Submodules of local folders: git refuses them unless the file protocol is allowed
 		env: []string{"GIT_CONFIG_COUNT=1", "GIT_CONFIG_KEY_0=protocol.file.allow", "GIT_CONFIG_VALUE_0=always"}})
 	session := e.builtSession("main")
-	folder := e.sessionFolder("app", session["commitID"].(string))
+	folder := session["folder"].(string)
 	assertCheckout(t, folder, []string{"apps/web/vendor/sub.txt", ".gitmodules"}, []string{"apps/api/vendor/sub.txt"})
 	if _, err := os.Stat(filepath.Join(folder, ".git", "modules", "apps", "api")); !os.IsNotExist(err) {
 		t.Fatalf("the submodule outside the paths was cloned: %v", err)
+	}
+}
+
+const watchedDev = "fetch:\n  interval: 1\nbranches:\n  - test: ^dev$\n    watch: true\npaths:\n  - apps/web\n"
+
+// setPaths rewrites the paths of the configuration (watchedDev's) and waits for Polo to read them
+func (e *env) setPaths(paths ...string) {
+	e.t.Helper()
+	file := filepath.Join(e.polo.Home, "polo.yml")
+	content, err := os.ReadFile(file)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	at := strings.Index(string(content), "    paths:")
+	lines := []string{"    paths:"}
+	for _, p := range paths {
+		lines = append(lines, "      - "+p)
+	}
+	if err := os.WriteFile(file, []byte(string(content[:at])+strings.Join(lines, "\n")+"\n"), 0644); err != nil {
+		e.t.Fatal(err)
+	}
+	polotest.Eventually(e.t, 20*time.Second, "the new paths in the configuration", func() bool {
+		got, _ := asObject(e.t, e.application("app")["configuration"])["paths"].([]interface{})
+		return len(got) == len(paths)
+	})
+}
+
+// A watched branch whose session was checked out with other paths than the configuration's is
+// built again at the same commit, once, in a folder of its own: the replaced session takes its
+// folder away when it stops, and the new one keeps serving
+func TestWatchedBranchesFollowChangedPaths(t *testing.T) {
+	fixedSince(t, "paths are new in v2")
+	t.Parallel()
+	e := startEnv(t, envOptions{files: monorepo,
+		prepare: func(repo *polotest.Repository) {
+			servedOverFile(repo)
+			repo.Commit("dev", "Dev branch", map[string]string{"apps/web/index.txt": "web dev\n"})
+		},
+		apps: fileRemote(polotest.App{Name: "app", IsDefault: true, Extra: watchedDev})})
+
+	var first object
+	polotest.Eventually(t, 60*time.Second, "the watched branch to start", func() bool {
+		first = e.sessionByCheckout("dev")
+		return first != nil && first["status"] == "started"
+	})
+	firstFolder := first["folder"].(string)
+	assertCheckout(t, firstFolder, []string{"apps/web/index.txt"}, []string{"packages/ui/ui.txt"})
+
+	e.setPaths("apps/web", "packages/ui")
+	var second object
+	polotest.Eventually(t, 90*time.Second, "the branch to be built again with the new paths", func() bool {
+		second = e.sessionByCheckout("dev")
+		return second != nil && second["uuid"] != first["uuid"] && second["status"] == "started"
+	})
+	if second["commitID"] != first["commitID"] {
+		t.Fatalf("built at %v instead of %v", second["commitID"], first["commitID"])
+	}
+	e.waitForStatus(first["uuid"].(string), "stopped")
+	polotest.Eventually(t, 20*time.Second, "the replaced session's folder to go", func() bool {
+		_, err := os.Stat(firstFolder)
+		return os.IsNotExist(err)
+	})
+	secondFolder := second["folder"].(string)
+	if secondFolder == firstFolder {
+		t.Fatalf("both sessions in %s", firstFolder)
+	}
+	assertCheckout(t, secondFolder, []string{"apps/web/index.txt", "packages/ui/ui.txt", "build.sh"}, nil)
+
+	// Once, and a restart does not build it again either: the session keeps its paths
+	stable := func(what string) {
+		never(t, 4*time.Second, what, func() bool {
+			s := e.sessionByCheckout("dev")
+			return s != nil && s["uuid"] != second["uuid"]
+		})
+	}
+	stable("the branch was built again with the same paths")
+	e.polo.Restart()
+	e.waitForApp("app")
+	stable("the branch was built again after a restart")
+}
+
+// A watched branch whose build failed without a folder outside the paths is built again as
+// soon as the folder is added to them, without waiting for a commit that touches it
+func TestAFailedBuildIsRetriedWhenItsFolderJoinsThePaths(t *testing.T) {
+	fixedSince(t, "paths are new in v2")
+	t.Parallel()
+	e := startEnv(t, envOptions{files: monorepo,
+		prepare: func(repo *polotest.Repository) {
+			servedOverFile(repo)
+			repo.Commit("dev", "Dev branch", map[string]string{"apps/web/index.txt": "web dev\n"})
+		},
+		apps: fileRemote(polotest.App{Name: "app", IsDefault: true,
+			ExtraCommands: []string{"test -f packages/ui/ui.txt"}, Extra: watchedDev})})
+
+	failures := func() int {
+		count := 0
+		for _, f := range asArray(t, asObject(t, e.status()["failures"])["unacknowledged"]) {
+			if asObject(t, f)["checkout"] == "dev" {
+				count++
+			}
+		}
+		return count
+	}
+	polotest.Eventually(t, 60*time.Second, "the build without packages/ui to fail", func() bool { return failures() == 1 })
+	never(t, 3*time.Second, "the failed build was tried again with the same paths", func() bool {
+		return failures() > 1 || e.sessionByCheckout("dev") != nil
+	})
+
+	e.setPaths("apps/web", "packages/ui")
+	polotest.Eventually(t, 90*time.Second, "the branch to be built again, and start", func() bool {
+		s := e.sessionByCheckout("dev")
+		return s != nil && s["status"] == "started"
+	})
+	if failures() != 1 {
+		t.Fatalf("%d failed builds, want the first one only", failures())
 	}
 }

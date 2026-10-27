@@ -135,3 +135,19 @@ func TestStopReplacedWaitsForTheOldSession(t *testing.T) {
 		t.Fatal("waited past the end of the build")
 	}
 }
+
+// Sessions of a commit checked out with other paths never share a folder
+func TestCommitFolderName(t *testing.T) {
+	commit := "817ee899231baa10d5f6036bcbf9602f336273c8"
+	if got := commitFolderName(commit, nil); got != commit {
+		t.Fatalf("without paths: %s", got)
+	}
+	web := commitFolderName(commit, []string{"apps/web"})
+	both := commitFolderName(commit, []string{"apps/web", "packages/ui"})
+	if len(web) != len(commit)+9 || web[:len(commit)+1] != commit+"-" || web == both {
+		t.Fatalf("with paths: %s, %s", web, both)
+	}
+	if again := commitFolderName(commit, []string{"apps/web"}); again != web {
+		t.Fatalf("the same paths gave %s and %s", web, again)
+	}
+}

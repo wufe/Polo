@@ -26,10 +26,10 @@ func gitCredentials(conf models.ApplicationConfiguration) *versioning.Credential
 	return &versioning.Credentials{Remote: conf.Remote, Username: conf.Credentials.Username, Password: password}
 }
 
-// partialClone tells whether the clones of the application leave out the contents of the
-// files outside its paths (git ignores --filter for a remote that is a local folder)
-func partialClone(conf models.ApplicationConfiguration) bool {
-	return len(conf.Paths) > 0 && !versioning.IsLocalRemote(conf.Remote)
+// partialClone tells whether the clones of a remote checked out with paths leave out the
+// contents of the files outside them (git ignores --filter for a remote that is a local folder)
+func partialClone(remote string, paths []string) bool {
+	return len(paths) > 0 && !versioning.IsLocalRemote(remote)
 }
 
 // withGitHint is the message of a failed git command, with what git does not say about it

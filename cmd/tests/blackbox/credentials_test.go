@@ -146,7 +146,7 @@ func TestCredentialsSignInPolosGitCommandsAlone(t *testing.T) {
 	})
 
 	session := e.builtSession("main")
-	folder := e.sessionFolder("app", session["commitID"].(string))
+	folder := session["folder"].(string)
 	assertCheckout(t, folder, inPaths, outPaths)
 	if missingContents(t, folder) < len(outPaths) {
 		t.Errorf("the session's clone is not partial")

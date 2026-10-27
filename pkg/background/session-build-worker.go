@@ -171,9 +171,12 @@ func (w *SessionBuildWorker) acceptSessionBuild(input *queues.SessionBuildInput)
 		// looking through all open session and comparing applications and checkouts.
 		// Done before the limits: at the limit, asking for a session that already
 		// exists used to fail
-		sessionAlreadyBeingBuilt := w.sessionStorage.GetAliveApplicationSessionByCommitID(
+		// With the paths it would be checked out with: after they changed, the session of the
+		// same commit checked out with the old ones is built again (see the watch)
+		sessionAlreadyBeingBuilt := w.sessionStorage.GetAliveApplicationSessionByCommitIDAndPaths(
 			commitID,
 			input.Application,
+			input.Application.GetConfiguration().Paths,
 		)
 		if sessionAlreadyBeingBuilt != nil {
 			// Not in the session logs: forward links ask for their session on every request
@@ -239,6 +242,9 @@ func (w *SessionBuildWorker) acceptSessionBuild(input *queues.SessionBuildInput)
 	// Getting configuration matching this session
 	conf = session.GetConfiguration()
 	appPort := conf.Port
+	// What it is checked out with: from now, whatever the configuration becomes (a retry
+	// takes the configuration's again)
+	session.SetPaths(conf.Paths)
 
 	if !commitFound {
 		return &queues.SessionBuildResult{
