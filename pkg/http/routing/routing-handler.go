@@ -352,7 +352,25 @@ var bodyTagPattern = regexp.MustCompile(`<body([^>]*?)>`)
 func (h *Handler) buildSessionEnhancerProxy(session *models.Session) proxy.Builder {
 	return func(url *url.URL) *httputil.ReverseProxy {
 		reverseProxy := proxy.HandleErrors(httputil.NewSingleHostReverseProxy(url), h.logger, session.LogTag())
+		// A page that gets the helper is asked with the application's validators only when the
+		// browser's copy carries this helper (validators.go): otherwise it comes whole
+		version := h.helperVersion(session)
+		pages := func(r *http.Request) bool {
+			return h.getsHelper(r) && strings.Contains(r.Header.Get("Accept"), "text/html")
+		}
+		director := reverseProxy.Director
+		reverseProxy.Director = func(r *http.Request) {
+			director(r)
+			if pages(r) {
+				applicationConditions(version, r.Header)
+			}
+		}
 		reverseProxy.ModifyResponse = func(r *http.Response) error {
+			// The application confirms the browser's copy, which carries this helper
+			if r.StatusCode == http.StatusNotModified && pages(r.Request) {
+				h.helperValidators(r.Header, version, session)
+				return nil
+			}
 			// Only signed-in people see it (access): no shared cache keeps it
 			if h.authEnabled && !h.SessionIsPublic(session) {
 				r.Header.Set("Cache-Control", privateCacheControl(r.Header.Get("Cache-Control")))
@@ -362,7 +380,7 @@ func (h *Handler) buildSessionEnhancerProxy(session *models.Session) proxy.Build
 			}
 			// The helper is Polo's: visitors who did not sign in (global.auth with
 			// public_sessions) get the application alone, unless public_helper (TD-001)
-			if auth.FromRequest(r.Request) == nil && !h.publicHelper {
+			if !h.getsHelper(r.Request) {
 				return nil
 			}
 			raw, err := io.ReadAll(r.Body)
@@ -389,6 +407,10 @@ func (h *Handler) buildSessionEnhancerProxy(session *models.Session) proxy.Build
 			conf := session.GetConfiguration()
 			helper := renderHelper(h.static.GetSessionHelperContent(), session.ToOutput(), conf.Helper.Position)
 			page := injectHelper(string(body), helper, conf.Helper.Injection.Always, conf.CompiledHelperInjectionPatterns(), r.Request.URL.Path)
+			if page != string(body) {
+				// The application's validators are of the page without the helper
+				h.helperValidators(r.Header, version, session)
+			}
 
 			if gzipped {
 				if zipped, _, err := tryZipBody(page); err != nil {
@@ -405,6 +427,12 @@ func (h *Handler) buildSessionEnhancerProxy(session *models.Session) proxy.Build
 		}
 		return reverseProxy
 	}
+}
+
+// getsHelper tells whether the sender of r gets the helper in the pages: anybody signed in, and
+// visitors with public_helper
+func (h *Handler) getsHelper(r *http.Request) bool {
+	return auth.FromRequest(r) != nil || h.publicHelper
 }
 
 func setBody(r *http.Response, body []byte) {

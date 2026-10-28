@@ -149,7 +149,11 @@ all it receives.
 The helper's Review (`client/helper/src/components/review/`, design: Polo Review Notes; Alt+Shift+R starts and stops it,
 Alt+Shift+P hides the helper, both taken in the capture phase but not while typing in the helper) leaves notes on the
 elements of a session's page: while reviewing, the page's clicks are taken (window capture listeners), the
-element under the pointer is outlined, and a click opens a note. `describe.ts` is what a note keeps of its
+element under the pointer is outlined, and a click opens a note; the open notes whose element is on the page show as red
+dents on its right edge, beside the scrollbar (the page's, or the one of the box that scrolls the element: `note-rail.tsx`),
+where their elements are in the page, and a click scrolls there. A page that gets the helper carries Polo's ETag (the
+application's validator with the helper's version, `pkg/http/routing/validators.go`) and `Cache-Control: no-cache`: the
+browser checks it every time and gets the application's 304 while its copy has the helper of now, the page whole otherwise. `describe.ts` is what a note keeps of its
 element (selector, DOM path, text, HTML, framework components and source file) and how it is found again on
 the next commits. The notes belong to the application and the checkout of the session, with the commit they
 were written on (`pkg/models/note.go`, the `notes` table of `polo.db`, `pkg/services/notes-service.go`, which

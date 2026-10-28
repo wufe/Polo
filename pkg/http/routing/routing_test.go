@@ -185,3 +185,27 @@ func TestPrivateCacheControl(t *testing.T) {
 		}
 	}
 }
+
+// A browser's copy of a page with the helper of now is confirmed by the application (its own
+// validator back); with another helper, or none, the page comes whole
+func TestPagesWithTheHelperKeepTheirValidators(t *testing.T) {
+	for _, app := range []http.Header{{"Etag": {`"abc"`}}, {"Last-Modified": {"Wed, 21 Oct 2026 07:28:00 GMT"}}} {
+		etag := helperETag("v1", app)
+		asked := http.Header{"If-None-Match": {`W/"other", ` + etag}, "If-Modified-Since": {"Wed, 21 Oct 2026 07:28:00 GMT"}}
+		applicationConditions("v1", asked)
+		if app.Get("Etag") != "" && (asked.Get("If-None-Match") != `"abc"` || asked.Get("If-Modified-Since") != "") {
+			t.Errorf("ETag back: %v", asked)
+		}
+		if app.Get("Last-Modified") != "" && (asked.Get("If-Modified-Since") != app.Get("Last-Modified") || asked.Get("If-None-Match") != "") {
+			t.Errorf("Last-Modified back: %v", asked)
+		}
+		stale := http.Header{"If-None-Match": {etag}, "If-Modified-Since": {"Wed, 21 Oct 2026 07:28:00 GMT"}}
+		applicationConditions("v2", stale)
+		if len(stale) != 0 {
+			t.Errorf("another helper's copy: %v", stale)
+		}
+	}
+	if helperETag("v1", http.Header{}) != "" {
+		t.Error("no validator of the application, no ETag")
+	}
+}
