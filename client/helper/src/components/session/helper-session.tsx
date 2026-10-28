@@ -32,6 +32,15 @@ const formatTime = (seconds: number) => {
 
 // Alt+Shift+P shows or hides it (the code, not the key: on a Mac, Alt+Shift+P types ∏)
 const isToggleKey = (e: KeyboardEvent) => e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyP';
+// Alt+Shift+R starts or stops reviewing (on a Mac it types ‰)
+const isReviewKey = (e: KeyboardEvent) => e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.code === 'KeyR';
+
+// Typing in a field of the helper (a note being written) is not a shortcut
+const typingIn = (host: Element | undefined, e: KeyboardEvent) => {
+    const path = e.composedPath(), target = path[0];
+    return !!host && path.includes(host) && target instanceof HTMLElement &&
+        (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName));
+};
 
 // Reviewing lasts while the tab browses the application (its pages, its reloads)
 const reviewingKey = 'polo-helper-reviewing';
@@ -125,14 +134,26 @@ export const HelperSession = ({ session, placement: initial }: TProps) => {
     }, [reviewMode, notes.notes]);
 
     // Esc closes what is open, the note first, and then stops reviewing; a click outside closes
-    // the menu; Alt+Shift+P hides or shows the helper
+    // the menu; Alt+Shift+P hides or shows the helper, Alt+Shift+R starts or stops reviewing
+    // (builders: they write the notes). The shortcuts are taken first (capture): a page whose
+    // editor keeps its keys keeps the others, not these
     useEffect(() => {
         const host = (ref.current?.getRootNode() as ShadowRoot | undefined)?.host;
-        const onKey = (e: KeyboardEvent) => {
+        const onShortcut = (e: KeyboardEvent) => {
+            if (typingIn(host, e)) return;
             if (isToggleKey(e)) {
                 e.preventDefault();
+                e.stopPropagation();
                 hide(!hidden);
-            } else if (e.key === 'Escape') {
+            } else if (isReviewKey(e) && notes.canWrite) {
+                e.preventDefault();
+                e.stopPropagation();
+                if (hidden) hide(false);
+                review(!reviewMode);
+            }
+        };
+        const onKey = (e: KeyboardEvent) => {
+            if (e.key === 'Escape') {
                 if (selection) setSelection(null);
                 else if (notesOpen) setNotesOpen(false);
                 else if (open) setView('collapsed');
@@ -143,13 +164,15 @@ export const HelperSession = ({ session, placement: initial }: TProps) => {
         const onDown = (e: PointerEvent) => {
             if (open && host && !e.composedPath().includes(host)) setView('collapsed');
         };
+        window.addEventListener('keydown', onShortcut, true);
         window.addEventListener('keydown', onKey);
         document.addEventListener('pointerdown', onDown, true);
         return () => {
+            window.removeEventListener('keydown', onShortcut, true);
             window.removeEventListener('keydown', onKey);
             document.removeEventListener('pointerdown', onDown, true);
         };
-    }, [open, hidden, selection, notesOpen, reviewMode]);
+    }, [open, hidden, selection, notesOpen, reviewMode, notes.canWrite]);
 
     const pathSuffix = () => {
         const path = location.pathname + location.search;
@@ -194,7 +217,7 @@ export const HelperSession = ({ session, placement: initial }: TProps) => {
     const tools: { name: string; icon: TIconName; title: string; go: () => void; done?: boolean; accent?: boolean }[] = [
         ...(session.smartURL ? [{ name: copied === 'link' ? 'Copied' : 'Link', icon: (copied === 'link' ? 'check' : 'clipboard') as TIconName, title: 'Copy link', go: () => copyURL('link'), done: copied === 'link' }] : []),
         { name: copied === 'perma' ? 'Copied' : 'Permalink', icon: copied === 'perma' ? 'check' : 'link', title: 'Copy permalink', go: () => copyURL('perma'), done: copied === 'perma' },
-        ...(notes.canWrite ? [{ name: 'Review', icon: 'review' as TIconName, title: 'Leave notes on the page', go: () => review(true), accent: true }] : []),
+        ...(notes.canWrite ? [{ name: 'Review', icon: 'review' as TIconName, title: 'Leave notes on the page · Alt+Shift+R', go: () => review(true), accent: true }] : []),
         { name: 'Logs', icon: 'logs', title: 'View the build log', go: viewLogs },
         { name: 'Hide', icon: 'hide', title: 'Tuck into the edge · Alt+Shift+P', go: () => hide(true) },
         { name: 'Exit', icon: 'exit', title: 'Exit the session', go: () => setView('confirm') },
@@ -258,7 +281,7 @@ export const HelperSession = ({ session, placement: initial }: TProps) => {
                     <button className={`count ${notesOpen ? '--on' : ''}`} onClick={() => setNotesOpen(o => !o)} title="All notes" aria-label={`All notes: ${openCount} open`}>
                         <Icon name="message" />{openCount}
                     </button>
-                    <button className="stop" onClick={() => review(false)} title="Stop reviewing · Esc" aria-label="Stop reviewing"><Icon name="close" /></button>
+                    <button className="stop" onClick={() => review(false)} title="Stop reviewing · Esc or Alt+Shift+R" aria-label="Stop reviewing"><Icon name="close" /></button>
                 </span>
             </div>
             // The dot: the mark in the ring of the time left; the branch and the time unfold away from the corner

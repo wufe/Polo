@@ -146,7 +146,8 @@ virtualized (`@tanstack/react-virtual`, rows measured once drawn): only the rows
 it that way. Polo keeps the last 10,000 lines of a session (`maxSessionLogs`); a page open during the build keeps
 all it receives.
 
-The helper's Review (`client/helper/src/components/review/`, design: Polo Review Notes) leaves notes on the
+The helper's Review (`client/helper/src/components/review/`, design: Polo Review Notes; Alt+Shift+R starts and stops it,
+Alt+Shift+P hides the helper, both taken in the capture phase but not while typing in the helper) leaves notes on the
 elements of a session's page: while reviewing, the page's clicks are taken (window capture listeners), the
 element under the pointer is outlined, and a click opens a note. `describe.ts` is what a note keeps of its
 element (selector, DOM path, text, HTML, framework components and source file) and how it is found again on

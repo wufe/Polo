@@ -99,7 +99,7 @@ applications:
 
 ## Review notes and coding agents
 
-On the page of a session, the helper's **Review** lets builders click any element and leave a note on it.
+On the page of a session, the helper's **Review** (or Alt+Shift+R, ⌥⇧R on a Mac) lets builders click any element and leave a note on it.
 A note keeps the element (a CSS selector, its DOM path, text and HTML, and the React, Vue or Svelte
 components when the page exposes them), the page, and the application, branch and commit it was written on.
 
