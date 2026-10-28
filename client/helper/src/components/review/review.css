@@ -192,6 +192,31 @@
 .pin:hover, .pin:focus-visible { transform: scale(1.12); outline: none; }
 .pin.--old { border: 2px dashed var(--muted); background: var(--wash); color: var(--text-2); }
 .pin.--active { box-shadow: 0 0 0 4px rgba(224, 154, 154, 0.35), 0 4px 12px rgba(0, 0, 0, 0.4); }
+/* The open notes of the page as red dents on its right edge, beside the scrollbar, where their
+   elements are in the page (note-rail.tsx): a click scrolls there. The button is the place to
+   aim at, its span the dent */
+.dent {
+    position: fixed;
+    width: 14px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    padding: 0;
+    border: none;
+    background: transparent;
+    cursor: pointer;
+    pointer-events: auto;
+}
+.dent span {
+    width: 5px;
+    border-radius: 3px 0 0 3px;
+    background: #e5484d;
+    box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.35), 0 0 6px rgba(229, 72, 77, 0.55);
+    transition: width 0.12s ease;
+}
+.dent:hover span, .dent:focus-visible span, .dent.--active span { width: 9px; }
+.dent:focus-visible { outline: none; }
+.dent.--old span { background: #b9605f; opacity: 0.75; }
 .hint {
     position: fixed;
     top: 16px;

@@ -4,6 +4,7 @@ import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 're
 import { Icon } from '../icons';
 import { describeElement, labelOf, pickTarget } from './describe';
 import { ago, authorName, avatarColor, commitText, initial } from './format';
+import { NoteRail } from './note-rail';
 import { TNotes } from './use-notes';
 
 /** What the review is on: a new note on an element, or the thread of a note */
@@ -152,6 +153,11 @@ export const ReviewLayer = ({ notes, located, session, selection, select, quiet,
             <button key={note.id} className={`pin ${note.behind !== 0 ? '--old' : ''} ${thread?.id === note.id ? '--active' : ''}`} style={{ top, left }}
                 onClick={() => select(thread?.id === note.id ? null : { note: note.id })}
                 title={note.behind !== 0 ? commitText(note) : note.text} aria-label={`Note ${note.number}`}>{note.number}</button>)}
+
+        <NoteRail notes={notes.notes} located={located} active={thread?.id ?? null} go={(note, el) => {
+            el.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+            select({ note: note.id });
+        }} />
 
         {!selection && !hover && !quiet && <div className="hint" role="status">
             <Icon name="pointer" />Click anything to leave a note<span className="keys">Esc to stop</span>
