@@ -154,7 +154,7 @@ func NewApp(options AppOptions) *App {
 	if err != nil {
 		logger.Fatalf("Authentication: %s", err)
 	}
-	authenticator.WithSessions(func(uuid string) (models.SessionStatus, bool) {
+	authenticator.WithSessions(func(uuid string) (models.SessionStatus, bool, bool) {
 		session := sessionStorage.GetByUUID(uuid)
 		if session == nil {
 			// Failures outlive the dead sessions kept in the storage
@@ -163,10 +163,12 @@ func NewApp(options AppOptions) *App {
 			}
 		}
 		if session == nil {
-			return "", false
+			return "", false, false
 		}
-		return session.GetStatus(), true
+		return session.GetStatus(), routingHandler.SessionIsPublic(session), true
 	})
+	// The applications that are not public (access) ask for a sign-in once routed
+	routingHandler.WithAuth(authenticator.Enabled(), authenticator.Challenge)
 	restHandler := rest.NewHandler(environment, staticService, routingHandler, proxyHandler, queryService, requestService, graphService, notesService, hub, health, authenticator, logger)
 	webhooks.NewHandler(configuration.Global.Webhooks, applicationStorage, sessionStorage, mediator, logger).Register(restHandler.Router)
 	if configuration.Global.MCP.Enabled {

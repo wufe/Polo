@@ -287,6 +287,111 @@ func TestPublicHelperShowsTheHelperToVisitors(t *testing.T) {
 	}
 }
 
+// access: signed_in keeps an application to the people signed in to Polo while public_sessions
+// leaves the others open: visitors are asked to sign in for its pages, its smart URLs, its main
+// branch and its build pages, and no shared cache keeps what it answers
+func TestAnApplicationCanAskVisitorsToSignIn(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "access is new in v2")
+	e := startEnv(t, envOptions{auth: []string{"Authorization", "Bearer " + builderToken}, globalExtra: []string{
+		"auth:",
+		"  cookie_secret: test-cookie-secret-0123456789abcdef",
+		"  public_sessions: true",
+		"  tokens:",
+		"    - name: ci",
+		"      token: " + builderToken,
+		"    - name: guest",
+		"      token: " + viewerToken,
+		"      role: viewer",
+	}, apps: func(remote string) []polotest.App {
+		return []polotest.App{
+			{Name: "secret", Remote: remote, IsDefault: true, ExtraCommands: []string{"sleep 2"},
+				Extra: "access: signed_in\nbranches:\n  - test: ^main$\n    main: true"},
+			{Name: "open", Remote: remote},
+		}
+	}})
+	signInPage := func(what string, r *polotest.Response) {
+		t.Helper()
+		if r.StatusCode != http.StatusFound || !strings.HasPrefix(r.Header.Get("Location"), "/_polo_/auth/login?next=") {
+			t.Fatalf("%s: %d %s", what, r.StatusCode, r.Header.Get("Location"))
+		}
+	}
+	// Nothing runs: no waiting page for it, the sign-in
+	signInPage("visitor before any session", e.polo.Get("/", "Accept", "text/html"))
+	signInPage("visitor smart URL with nothing running", e.polo.Get("/s/main/", "Accept", "text/html"))
+
+	secret := e.createSession("main", "secret")["uuid"].(string)
+	open := e.createSession("main", "open")["uuid"].(string)
+	// While it starts: neither its build page nor its data
+	signInPage("visitor opening its build page", e.polo.Get("/_polo_/session/"+secret+"/", "Accept", "text/html"))
+	if r := e.polo.Get("/_polo_/api/session/" + secret); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("visitor reading it while it starts: %d", r.StatusCode)
+	}
+	e.waitForStatus(secret, "started")
+	e.waitForStatus(open, "started")
+
+	signInPage("visitor of its session", e.polo.Get("/echo", "Cookie", "PoloSession="+secret, "Accept", "text/html"))
+	signInPage("visitor of its main branch", e.polo.Get("/echo", "Accept", "text/html"))
+	signInPage("visitor smart URL", e.polo.Get("/s/main/echo", "Accept", "text/html"))
+	if r := e.polo.Get("/echo", "Cookie", "PoloSession="+secret); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("API client of its session: %d", r.StatusCode)
+	}
+	if r := e.polo.Get("/_polo_/api/session/" + secret + "/status"); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("visitor reading its status: %d", r.StatusCode)
+	}
+
+	// Signed in, as a viewer too: served, kept out of shared caches
+	r := e.polo.Get("/echo", "Cookie", signIn(t, e, viewerToken)+"; PoloSession="+secret)
+	if r.StatusCode != http.StatusOK || !strings.HasPrefix(r.Header.Get("Cache-Control"), "private") {
+		t.Fatalf("viewer of its session: %d %q", r.StatusCode, r.Header.Get("Cache-Control"))
+	}
+	// The other application stays open, as it was
+	r = e.polo.Get("/echo", "Cookie", "PoloSession="+open)
+	if r.StatusCode != http.StatusOK || strings.Contains(r.Header.Get("Cache-Control"), "private") {
+		t.Fatalf("visitor of the public application: %d %q", r.StatusCode, r.Header.Get("Cache-Control"))
+	}
+}
+
+// access: public opens an application to visitors while public_sessions keeps the others to
+// the people signed in: its main branch, and its start
+func TestAnApplicationCanBePublicAlone(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "access is new in v2")
+	e := startEnv(t, envOptions{auth: []string{"Authorization", "Bearer " + builderToken}, globalExtra: []string{
+		"auth:",
+		"  cookie_secret: test-cookie-secret-0123456789abcdef",
+		"  tokens:",
+		"    - name: ci",
+		"      token: " + builderToken,
+	}, apps: func(remote string) []polotest.App {
+		return []polotest.App{
+			{Name: "app", Remote: remote, IsDefault: true, ExtraCommands: []string{"sleep 2"},
+				Extra: "access: public\nbranches:\n  - test: ^main$\n    main: true"},
+			{Name: "closed", Remote: remote},
+		}
+	}})
+	// Nothing runs: visitors wait for it
+	if r := e.polo.Get("/", "Accept", "text/html"); r.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("visitor before any session: %d %s", r.StatusCode, r.Header.Get("Location"))
+	}
+	uuid := e.createSession("main", "app")["uuid"].(string)
+	closed := e.createSession("main", "closed")["uuid"].(string)
+	if r := e.polo.Get("/_polo_/api/session/" + uuid); r.StatusCode != http.StatusOK {
+		t.Fatalf("visitor watching it start: %d", r.StatusCode)
+	}
+	e.waitForStatus(uuid, "started")
+	e.waitForStatus(closed, "started")
+	if r := e.polo.Get("/echo"); r.StatusCode != http.StatusOK {
+		t.Fatalf("visitor of its main branch: %d", r.StatusCode)
+	}
+	if r := e.polo.Get("/echo", "Cookie", "PoloSession="+closed, "Accept", "text/html"); r.StatusCode != http.StatusFound {
+		t.Fatalf("visitor of the other application: %d", r.StatusCode)
+	}
+	if r := e.polo.Get("/_polo_/api/status"); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("visitor reading Polo's status: %d", r.StatusCode)
+	}
+}
+
 // Visitors read the build of a session, not the application running: neither the command left
 // running it (its arguments may be secrets) nor its output, alive or failed; anybody signed in
 // reads them (TD-001)

@@ -468,15 +468,20 @@ func (session *Session) InitializeConfiguration() {
 	session.configuration = session.getMatchingConfiguration()
 }
 
-// getMatchingConfiguration cycles through all available configuration overrides
-// and returns the default one, with overrides applied
+// getMatchingConfiguration is the configuration of the session's application for its
+// checkout, with the overrides of its branch
 func (session *Session) getMatchingConfiguration() ApplicationConfiguration {
-	branches := session.Application.configuration.Branches
-	baseConfig := session.Application.GetConfiguration()
+	return session.Application.ConfigurationFor(session.Checkout)
+}
+
+// ConfigurationFor returns the configuration of the application for a checkout (a branch, a
+// tag, a commit): with the overrides of the first branch rule whose test matches it
+func (a *Application) ConfigurationFor(checkout string) ApplicationConfiguration {
+	baseConfig := a.GetConfiguration()
+	branches := baseConfig.Branches
 	if branches == nil {
 		return baseConfig
 	}
-	checkout := session.Checkout
 	found := false
 	var matchingConf SharedConfiguration
 	for _, conf := range branches {

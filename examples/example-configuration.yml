@@ -26,6 +26,7 @@ global:
   #                                       # its failure, and get the applications without the helper; of
   #                                       # the logs they read the build, not the application running (the
   #                                       # fire_and_forget commands): signing in shows them all
+  #                                       # (an application's access overrides it, below)
   #   public_helper: false                # true: visitors get the helper too (its status and its exit)
   #   tokens:                             # "Authorization: Bearer <token>", or pasted in the sign-in page
   #     - name: ci
@@ -69,6 +70,10 @@ applications:
     # Host names only (port and case ignored); a proxy in front of Polo must keep the client's Host.
     # default_hosts:
     #   - hello.example.com
+    # With global.auth: who uses its sessions. signed_in asks visitors to sign in (its pages, its
+    # smart URLs, its main branch, its build pages; no shared cache keeps what it answers), public
+    # opens it to them; unset, auth.public_sessions decides. A branch may set its own
+    # access: signed_in
     remote: https://github.com/nginxinc/NGINX-Demos # Mandatory
     # What Polo's own git commands (clone, fetch, reset) sign in to an http(s) remote with, so that
     # its URL holds no secret: only those commands get them, never the build's. The password reads

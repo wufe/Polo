@@ -44,7 +44,7 @@ type Authenticator struct {
 	tokens  []token
 	log     logging.Logger
 	// sessions looks sessions up for the visitors (see visitors.go)
-	sessions SessionStatus
+	sessions SessionLookup
 
 	oidcMutex sync.Mutex
 	provider  *oidc.Provider
@@ -149,7 +149,9 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 			stripCookie(r, CookieName)
 		}
 		if identity == nil {
-			if !polo && a.conf.PublicSessions {
+			// The applications: the router knows which one a request goes to, and asks for a
+			// sign-in unless it is public (access, or public_sessions; routing/access.go)
+			if !polo {
 				next.ServeHTTP(w, r)
 				return
 			}
@@ -195,7 +197,11 @@ func (a *Authenticator) byToken(value string) *Identity {
 	return found
 }
 
-// challenge sends browsers to the sign-in page, API clients a 401
+// Challenge sends browsers to the sign-in page, API clients a 401
+func (a *Authenticator) Challenge(w http.ResponseWriter, r *http.Request) {
+	a.challenge(w, r)
+}
+
 func (a *Authenticator) challenge(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet && strings.Contains(r.Header.Get("Accept"), "text/html") {
 		http.Redirect(w, r, "/_polo_/auth/login?next="+url.QueryEscape(requestURL(r)), http.StatusFound)

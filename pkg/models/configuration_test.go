@@ -298,3 +298,36 @@ func TestSecretInRemote(t *testing.T) {
 		t.Fatalf("a remote without a secret changed: %q", got)
 	}
 }
+
+// access: signed_in or public, per application and per branch; unset, auth.public_sessions
+// decides
+func TestAccess(t *testing.T) {
+	c := minimalConfiguration()
+	c.Access = "private"
+	if _, err := NewApplicationConfiguration(c, testMutexBuilder); err == nil || !strings.Contains(err.Error(), "application.access") {
+		t.Fatalf("unknown access: err = %v", err)
+	}
+	branch := BuildBranchConfigurationMatch("^preview/")
+	branch.Access = "everybody"
+	if _, err := NewApplicationConfiguration(minimalConfiguration().WithBranch(branch), testMutexBuilder); err == nil ||
+		!strings.Contains(err.Error(), "application.branches[0].access") {
+		t.Fatalf("unknown access of a branch: err = %v", err)
+	}
+
+	branch.Access = AccessSignedIn
+	conf, err := NewApplicationConfiguration(minimalConfiguration().WithBranch(branch), testMutexBuilder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !conf.IsPublic(true) || conf.IsPublic(false) {
+		t.Fatal("unset: public_sessions decides")
+	}
+	conf.OverrideWith(conf.Branches[0].SharedConfiguration)
+	if conf.IsPublic(true) {
+		t.Fatal("the branch's signed_in is public")
+	}
+	conf.OverrideWith(SharedConfiguration{Access: AccessPublic})
+	if !conf.IsPublic(false) {
+		t.Fatal("public needs public_sessions")
+	}
+}

@@ -19,9 +19,15 @@ Polo knows three kinds of requester, and what each may do is written in the code
 |---|---|---|
 | **everybody** | `global.auth` off | everything (a builder), as Polo always was |
 | **builder** / **viewer** | a token (`role`), or OIDC (`builders` list) | builders create and delete sessions, viewers look; both open the manager and the API |
-| **visitor** | did not sign in, with `public_sessions: true` | use the applications, and watch a session start (below) |
+| **visitor** | did not sign in | use the public applications, and watch a session of those start (below) |
 
-A visitor, with `public_sessions: true`:
+Which applications are public is configured (2026-10-28): an application's (or a branch's) `access`,
+`signed_in` or `public`, else `auth.public_sessions`. The router decides once it knows the
+application a request goes to (`pkg/http/routing/access.go`); the visitors' build pages and their API
+ask the same of the session (`visitors.go`, the lookup of `pkg/app.go`). What a visitor may do with a
+public application is still the hardcoded list below.
+
+A visitor, of a public application:
 
 - gets the applications, **without the helper** (`pkg/http/routing/routing-handler.go`, `buildSessionEnhancerProxy`),
   unless `public_helper: true`: then the helper too, and what it uses: the status of its session,

@@ -79,6 +79,24 @@ applications:
 
 ***
 
+## Private and public applications
+
+With a sign-in (`global.auth`: tokens or OIDC), `auth.public_sessions` decides whether people who did
+not sign in may use the applications. An application, or one of its branches, decides for itself
+with `access`: `signed_in` asks them to sign in first (its pages, its smart URLs, its main branch and
+its build pages, and no shared cache keeps what it answers), `public` opens it to them:
+
+```yaml
+global:
+  auth:
+    public_sessions: true      # the applications are open...
+applications:
+  - name: docs
+    access: signed_in          # ...but this one
+```
+
+***
+
 ## Review notes and coding agents
 
 On the page of a session, the helper's **Review** lets builders click any element and leave a note on it.

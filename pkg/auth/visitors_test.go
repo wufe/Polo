@@ -15,14 +15,16 @@ func TestVisitorsMayOnlyWatchSessionsStart(t *testing.T) {
 		failed   = "00000000-0000-0000-0000-000000000003"
 		running  = "00000000-0000-0000-0000-000000000004"
 		stopped  = "00000000-0000-0000-0000-000000000005"
+		// Of an application that is not public (access: signed_in)
+		private = "00000000-0000-0000-0000-000000000006"
 	)
 	statuses := map[string]models.SessionStatus{
 		starting: models.SessionStatusStarting, degraded: models.SessionStatusDegraded, failed: models.SessionStatusStartFailed,
-		running: models.SessionStatusStarted, stopped: models.SessionStatusStopped,
+		running: models.SessionStatusStarted, stopped: models.SessionStatusStopped, private: models.SessionStatusStarting,
 	}
-	lookup := func(uuid string) (models.SessionStatus, bool) {
+	lookup := func(uuid string) (models.SessionStatus, bool, bool) {
 		status, found := statuses[uuid]
-		return status, found
+		return status, uuid != private, found
 	}
 	conf := models.AuthConfiguration{Tokens: []models.AuthToken{{Name: "ci", Token: "0123456789abcdef0123"}}, PublicSessions: true}
 	a := newTestAuthenticator(t, conf).WithSessions(lookup)
@@ -58,6 +60,13 @@ func TestVisitorsMayOnlyWatchSessionsStart(t *testing.T) {
 		{"GET", "/_polo_/", false},
 		{"GET", "/_polo_/api/status", false},
 		{"GET", "/_polo_/api/events", false},
+
+		// The sessions of an application that is not public, even while they start
+		{"GET", "/_polo_/session/" + private + "/", false},
+		{"GET", "/_polo_/api/session/" + private, false},
+		{"GET", "/_polo_/api/session/" + private + "/logs/<none>", false},
+		{"POST", "/_polo_/api/session/" + private + "/track", false},
+		{"GET", "/_polo_/session/00000000-0000-0000-0000-000000000099/", false},
 	}
 	for _, c := range cases {
 		if got := a.visitorMay(httptest.NewRequest(c.method, "http://polo.test"+c.path, nil)); got != c.want {
@@ -65,18 +74,22 @@ func TestVisitorsMayOnlyWatchSessionsStart(t *testing.T) {
 		}
 	}
 
-	// Only with public_sessions: otherwise the sessions themselves need a sign-in
+	// The application decides (its access, or public_sessions as its default: the lookup's
+	// answer), not public_sessions alone
 	conf.PublicSessions = false
-	private := newTestAuthenticator(t, conf).WithSessions(lookup)
-	if private.visitorMay(httptest.NewRequest(http.MethodGet, "http://polo.test/_polo_/api/session/"+starting, nil)) {
-		t.Fatal("visitors watch a session start without public_sessions")
+	closed := newTestAuthenticator(t, conf).WithSessions(lookup)
+	if !closed.visitorMay(httptest.NewRequest(http.MethodGet, "http://polo.test/_polo_/api/session/"+starting, nil)) {
+		t.Fatal("visitors cannot watch the start of a public application without public_sessions")
+	}
+	if closed.visitorMay(httptest.NewRequest(http.MethodGet, "http://polo.test/_polo_/api/session/"+private, nil)) {
+		t.Fatal("visitors watch the start of an application that is not public")
 	}
 }
 
 func TestPublicHelperLetsVisitorsUseTheHelper(t *testing.T) {
 	const running = "00000000-0000-0000-0000-000000000004"
-	lookup := func(uuid string) (models.SessionStatus, bool) {
-		return models.SessionStatusStarted, uuid == running
+	lookup := func(uuid string) (models.SessionStatus, bool, bool) {
+		return models.SessionStatusStarted, true, uuid == running
 	}
 	conf := models.AuthConfiguration{Tokens: []models.AuthToken{{Name: "ci", Token: "0123456789abcdef0123"}}, PublicSessions: true}
 	without := newTestAuthenticator(t, conf).WithSessions(lookup)
@@ -89,7 +102,7 @@ func TestPublicHelperLetsVisitorsUseTheHelper(t *testing.T) {
 		{"GET", "/_polo_/api/session/" + running + "/status", true},
 		{"DELETE", "/_polo_/api/session/<none>/track", true},
 		{"GET", "/_polo_/api/session/00000000-0000-0000-0000-000000000099/status", false},
-		{"DELETE", "/_polo_/api/session/" + running, false}, // stopping it is for builders
+		{"DELETE", "/_polo_/api/session/" + running, false},              // stopping it is for builders
 		{"GET", "/_polo_/api/session/" + running + "/logs/<none>", true}, // "View logs"
 		{"GET", "/_polo_/api/session/" + running, true},
 	}

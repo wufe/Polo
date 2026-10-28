@@ -115,6 +115,9 @@ func NewApplicationConfiguration(configuration *ApplicationConfiguration, mutexB
 		if err := validateReplace(branch.Recycle.Replace, prefix); err != nil {
 			return nil, err
 		}
+		if err := validateAccess(branch.Access, prefix); err != nil {
+			return nil, err
+		}
 		if len(branch.Forwards) > 0 {
 			// Branch forwards were ignored before: a broken one is skipped, not fatal
 			valid := []Forward{}
@@ -143,6 +146,9 @@ func NewApplicationConfiguration(configuration *ApplicationConfiguration, mutexB
 	}
 	if configuration.Fetch.Interval <= 0 {
 		configuration.Fetch.Interval = 60
+	}
+	if err := validateAccess(configuration.Access, "application"); err != nil {
+		return nil, err
 	}
 	if err := validateReplace(configuration.Recycle.Replace, "application"); err != nil {
 		return nil, err
@@ -254,6 +260,9 @@ func (a *ApplicationConfiguration) OverrideWith(override SharedConfiguration) {
 	}
 	if override.Target != "" {
 		a.Target = override.Target
+	}
+	if override.Access != "" {
+		a.Access = override.Access
 	}
 	if override.PreserveHost != nil {
 		a.PreserveHost = override.PreserveHost

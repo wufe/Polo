@@ -167,3 +167,21 @@ func TestHostURL(t *testing.T) {
 		t.Fatalf("getHostURL = %q", got)
 	}
 }
+
+// What only signed-in people see stays out of shared caches
+func TestPrivateCacheControl(t *testing.T) {
+	cases := map[string]string{
+		"":                                "private",
+		"public, max-age=600":             "private, max-age=600",
+		"max-age=60, s-maxage=600":        "private, max-age=60",
+		"private, max-age=60":             "private, max-age=60",
+		"no-store":                        "no-store",
+		"no-cache, must-revalidate":       "private, no-cache, must-revalidate",
+		"Public,  Max-Age=10 , immutable": "private, Max-Age=10, immutable",
+	}
+	for in, want := range cases {
+		if got := privateCacheControl(in); got != want {
+			t.Errorf("%q: %q, want %q", in, got, want)
+		}
+	}
+}
