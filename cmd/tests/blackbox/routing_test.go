@@ -481,3 +481,22 @@ func TestHelperSessionSurvivesQuotesAndUnicode(t *testing.T) {
 		t.Fatalf("commit message in the helper = %q", embedded["commitMessage"])
 	}
 }
+
+// A request that is not a browser's (git, a page's own fetch) to a session still starting gets
+// a 503 to try again, not the build page; a browser's still goes to the build page
+func TestNonBrowsersWaitForAStartingSession(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "v1 redirected every request to the build page")
+	e := startEnv(t, envOptions{apps: func(remote string) []polotest.App {
+		return []polotest.App{{Name: "app", Remote: remote, IsDefault: true, ExtraCommands: []string{"sleep 3"}}}
+	}})
+	uuid := e.createSession("main", "app")["uuid"].(string)
+	r := e.polo.Get("/info/refs", "Cookie", "PoloSession="+uuid)
+	if r.StatusCode != http.StatusServiceUnavailable || r.Header.Get("Retry-After") == "" {
+		t.Fatalf("git while starting: %d %s", r.StatusCode, r.Header.Get("Location"))
+	}
+	r = e.polo.Get("/page", "Cookie", "PoloSession="+uuid, "Accept", "text/html")
+	if r.StatusCode != http.StatusTemporaryRedirect || !strings.HasPrefix(r.Header.Get("Location"), "/_polo_/session/"+uuid+"/") {
+		t.Fatalf("browser while starting: %d %s", r.StatusCode, r.Header.Get("Location"))
+	}
+}

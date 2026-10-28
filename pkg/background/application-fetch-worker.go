@@ -2,6 +2,8 @@ package background
 
 import (
 	"slices"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-git/go-git/v5/plumbing/object"
@@ -17,6 +19,33 @@ type ApplicationFetchWorker struct {
 	repositoryFetcher versioning.RepositoryFetcher
 	gitClient         versioning.GitClient
 	log               logging.Logger
+	// failed counts the fetches of each application that failed in a row, retried (fetchRetries)
+	failed   map[string]int
+	failedMu sync.Mutex
+}
+
+// fetchRetries are how long a failed fetch waits before it tries again: a remote that does not
+// answer for a moment (ibis swapped or restarting, or still starting behind this very Polo) is
+// not an error yet. Only a fetch that fails them all is reported
+var fetchRetries = []time.Duration{2 * time.Second, 5 * time.Second, 15 * time.Second}
+
+// retryFetch tells whether a failed fetch of the application tries again, and in how long
+func (w *ApplicationFetchWorker) retryFetch(appID string) (time.Duration, bool) {
+	w.failedMu.Lock()
+	defer w.failedMu.Unlock()
+	attempt := w.failed[appID]
+	if attempt >= len(fetchRetries) {
+		delete(w.failed, appID)
+		return 0, false
+	}
+	w.failed[appID] = attempt + 1
+	return fetchRetries[attempt], true
+}
+
+func (w *ApplicationFetchWorker) fetched(appID string) {
+	w.failedMu.Lock()
+	defer w.failedMu.Unlock()
+	delete(w.failed, appID)
 }
 
 func NewApplicationFetchWorker(sessionStorage *storage.Session, repositoryFetcher versioning.RepositoryFetcher, gitClient versioning.GitClient, mediator *Mediator, log logging.Logger) *ApplicationFetchWorker {
@@ -26,6 +55,7 @@ func NewApplicationFetchWorker(sessionStorage *storage.Session, repositoryFetche
 		gitClient:         gitClient,
 		mediator:          mediator,
 		log:               log,
+		failed:            map[string]int{},
 	}
 	return worker
 }
@@ -84,6 +114,11 @@ func (w *ApplicationFetchWorker) FetchApplicationRemote(application *models.Appl
 		versioning.WithFetchAllCredentials(credentials),
 	)
 	if len(errors) > 0 {
+		if delay, retry := w.retryFetch(appID); retry {
+			w.log.Debugf("[APP:%s] Fetch failed, trying again in %s: %s", appName, delay, firstLine(errors[0].Error.Error()))
+			time.AfterFunc(delay, func() { w.mediator.ApplicationFetch.Enqueue(application, watchObjects) })
+			return
+		}
 		for _, err := range errors {
 			w.log.Errorf("Error while loading application: %s", err.Error.Error())
 			w.defaultApplicationErrorLog(appName, err.Error)
@@ -97,6 +132,7 @@ func (w *ApplicationFetchWorker) FetchApplicationRemote(application *models.Appl
 			}
 		}
 	} else {
+		w.fetched(appID)
 		application.RemoveNotificationByType(models.ApplicationNotificationTypeGitFetch)
 	}
 
@@ -245,4 +281,10 @@ func (w *ApplicationFetchWorker) defaultApplicationErrorLog(name string, err err
 			w.log.Errorf("[APP:%s] %s", name, err.Error())
 		}
 	}
+}
+
+// firstLine is the first line of a message (git's errors run over several)
+func firstLine(message string) string {
+	line, _, _ := strings.Cut(message, "\n")
+	return line
 }
