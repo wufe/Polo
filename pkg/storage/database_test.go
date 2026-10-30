@@ -1,8 +1,14 @@
 package storage
 
 import (
+	"bytes"
+	"database/sql"
+	"errors"
+	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -160,5 +166,135 @@ func TestSQLiteDatabaseDeletesExpiredNotes(t *testing.T) {
 		if data, _ := db.LoadNote(id); (data != nil) != kept {
 			t.Errorf("%s kept: %v", id, data != nil)
 		}
+	}
+}
+
+// A database made before the schema had versions (v2 until the users) keeps what it has, gets
+// the tables after it, and is at the last version; opening it again changes nothing
+func TestDatabasesWithoutVersionsAreMigrated(t *testing.T) {
+	folder := t.TempDir()
+	old, err := sql.Open("sqlite", "file:"+filepath.Join(folder, databaseFile))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = old.Exec(`CREATE TABLE sessions (uuid TEXT PRIMARY KEY, data BLOB NOT NULL, updated_at INTEGER NOT NULL);
+		CREATE TABLE notes (id TEXT PRIMARY KEY, application TEXT NOT NULL, checkout TEXT NOT NULL, data BLOB NOT NULL,
+			created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, resolved_at INTEGER NOT NULL DEFAULT 0);
+		CREATE INDEX notes_by_checkout ON notes (application, checkout);
+		INSERT INTO sessions VALUES ('one', '{"uuid":"one"}', 1);
+		INSERT INTO notes VALUES ('n', 'app', 'main', '{"id":"n"}', 1, 1, 0)`)
+	old.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for range 2 {
+		db := NewDB(folder, logging.Discard())
+		if stored, _ := db.LoadSessions(); string(stored["one"]) != `{"uuid":"one"}` {
+			t.Fatalf("sessions = %v", stored)
+		}
+		if note, _ := db.LoadNote("n"); string(note) != `{"id":"n"}` {
+			t.Fatalf("note = %s", note)
+		}
+		if users, err := db.LoadUsers(); err != nil || len(users) != 0 {
+			t.Fatalf("users = %v, %v", users, err)
+		}
+		var version int
+		db.(*sqliteDatabase).db.QueryRow(`PRAGMA user_version`).Scan(&version)
+		db.Close()
+		if version != len(migrations) {
+			t.Fatalf("schema version %d, want %d", version, len(migrations))
+		}
+	}
+}
+
+// A database a later Polo migrated further opens, with a warning, and keeps its version
+func TestDatabasesOfALaterPoloOpen(t *testing.T) {
+	folder := t.TempDir()
+	db := NewDB(folder, logging.Discard())
+	db.SaveSession("one", []byte(`{}`))
+	db.(*sqliteDatabase).db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, len(migrations)+3))
+	db.Close()
+
+	var log bytes.Buffer
+	db = NewDB(folder, logging.New(&log, slog.LevelInfo))
+	defer db.Close()
+	if stored, _ := db.LoadSessions(); len(stored) != 1 {
+		t.Fatalf("sessions = %v", stored)
+	}
+	if !strings.Contains(log.String(), "schema of a later Polo") {
+		t.Fatalf("log = %q", log.String())
+	}
+	var version int
+	db.(*sqliteDatabase).db.QueryRow(`PRAGMA user_version`).Scan(&version)
+	if version != len(migrations)+3 {
+		t.Fatalf("schema version %d", version)
+	}
+}
+
+func TestSQLiteDatabaseKeepsUsers(t *testing.T) {
+	db := NewDB(t.TempDir(), logging.Discard())
+	defer db.Close()
+	at := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
+	save := func(user UserRecord) error {
+		user.CreatedAt, user.UpdatedAt = at, at
+		return db.SaveUser(user)
+	}
+	if err := save(UserRecord{ID: "1", Name: "simone", PasswordHash: "$argon2id$x", Role: "admin", Stamp: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := save(UserRecord{ID: "2", Name: "Bob", Role: "viewer", Stamp: "b", Disabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	// A name is taken whatever its case, by a new user as by another one renamed
+	if err := save(UserRecord{ID: "3", Name: "SIMONE", Role: "builder", Stamp: "c"}); !errors.Is(err, ErrNameTaken) {
+		t.Fatalf("new user with a taken name: %v", err)
+	}
+	if err := save(UserRecord{ID: "2", Name: "Simone", Role: "viewer", Stamp: "b"}); !errors.Is(err, ErrNameTaken) {
+		t.Fatalf("user renamed to a taken name: %v", err)
+	}
+	// Saved again: replaced, its creation kept
+	at = at.Add(time.Hour)
+	if err := db.SaveUser(UserRecord{ID: "1", Name: "simone", PasswordHash: "$argon2id$y", Role: "builder", Stamp: "d", CreatedAt: at, UpdatedAt: at}); err != nil {
+		t.Fatal(err)
+	}
+	users, err := db.LoadUsers()
+	if err != nil || len(users) != 2 {
+		t.Fatalf("users = %v, %v", users, err)
+	}
+	bob, simone := users[0], users[1]
+	if bob.Name != "Bob" || !bob.Disabled || bob.Role != "viewer" {
+		t.Fatalf("first by name = %+v", bob)
+	}
+	if simone.PasswordHash != "$argon2id$y" || simone.Role != "builder" || simone.Stamp != "d" || simone.Disabled ||
+		!simone.CreatedAt.Equal(at.Add(-time.Hour)) || !simone.UpdatedAt.Equal(at) {
+		t.Fatalf("updated user = %+v", simone)
+	}
+	if err := db.DeleteUser("2"); err != nil {
+		t.Fatal(err)
+	}
+	if users, _ := db.LoadUsers(); len(users) != 1 || users[0].ID != "1" {
+		t.Fatalf("users after the deletion = %v", users)
+	}
+}
+
+func TestSQLiteDatabaseKeepsKeys(t *testing.T) {
+	db := NewDB(t.TempDir(), logging.Discard())
+	defer db.Close()
+	if value, err := db.LoadKey("cookie"); value != nil || err != nil {
+		t.Fatalf("missing key = %v, %v", value, err)
+	}
+	// The first value stays
+	if value, err := db.EnsureKey("cookie", []byte("first")); string(value) != "first" || err != nil {
+		t.Fatalf("ensured = %q, %v", value, err)
+	}
+	if value, _ := db.EnsureKey("cookie", []byte("second")); string(value) != "first" {
+		t.Fatalf("ensured again = %q", value)
+	}
+	if err := db.SaveKey("cookie", []byte("third")); err != nil {
+		t.Fatal(err)
+	}
+	if value, _ := db.LoadKey("cookie"); string(value) != "third" {
+		t.Fatalf("saved = %q", value)
 	}
 }

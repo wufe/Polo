@@ -2,6 +2,7 @@ package storage
 
 import (
 	"database/sql"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,11 +12,12 @@ import (
 	"github.com/dgraph-io/badger/v3"
 	"github.com/google/uuid"
 	"github.com/wufe/polo/pkg/logging"
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
-// Database persists the alive sessions, so that a restarted Polo resumes them, and the
-// review notes left on them
+// Database persists the alive sessions, so that a restarted Polo resumes them, the
+// review notes left on them, the users who sign in with a password and Polo's keys
 type Database interface {
 	// LoadSessions returns every stored session, as the JSON it was saved as
 	LoadSessions() (map[string][]byte, error)
@@ -31,8 +33,38 @@ type Database interface {
 	// DeleteExpiredNotes removes the open notes untouched since openBefore, and the notes
 	// resolved before resolvedBefore; it returns how many it removed
 	DeleteExpiredNotes(openBefore time.Time, resolvedBefore time.Time) (int64, error)
+	// LoadUsers returns every user, by name
+	LoadUsers() ([]UserRecord, error)
+	// SaveUser creates or replaces a user (by its ID): ErrNameTaken when another has its name
+	SaveUser(user UserRecord) error
+	DeleteUser(id string) error
+	// LoadKey returns one of Polo's keys, nil when there is none
+	LoadKey(name string) ([]byte, error)
+	SaveKey(name string, value []byte) error
+	// EnsureKey returns the key of that name, storing value as that key first if there is none
+	// (two that ask at once get the same)
+	EnsureKey(name string, value []byte) ([]byte, error)
 	Close() error
 }
+
+// UserRecord is a user who signs in with a password, as the database keeps it
+type UserRecord struct {
+	ID string
+	// Name is what they sign in with: unique, without regard to case
+	Name string
+	// PasswordHash is argon2id in the PHC format; empty, the user has no password (yet)
+	PasswordHash string
+	// Role is admin, builder or viewer
+	Role string
+	// Stamp signs the user's sign-in cookies: a new one signs them out everywhere
+	Stamp     string
+	Disabled  bool
+	CreatedAt time.Time
+	UpdatedAt time.Time
+}
+
+// ErrNameTaken is a user saved with the name of another
+var ErrNameTaken = errors.New("another user has that name")
 
 // NoteRecord is a note as the database keeps it: the JSON of the note, and what it is found
 // and expired by
@@ -59,9 +91,14 @@ type sqliteDatabase struct {
 // NewDB opens (creating it if needed) the database in folder, migrating the
 // sessions of a Badger database left by an earlier version
 func NewDB(folder string, log logging.Logger) Database {
-	database, err := openSQLite("file:" + filepath.Join(folder, databaseFile) + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
+	database, found, err := openSQLite("file:" + filepath.Join(folder, databaseFile) + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
 	if err != nil {
 		log.Panicf("Error while opening database: %s", err.Error())
+	}
+	if found > len(migrations) {
+		log.Warnf("%s has the schema of a later Polo (version %d, this one knows %d): what that one added is left as it is", databaseFile, found, len(migrations))
+	} else if found < len(migrations) {
+		log.Debugf("%s: schema migrated from version %d to %d", databaseFile, found, len(migrations))
 	}
 	migrateBadger(filepath.Join(folder, "db"), database, log)
 	return database
@@ -69,44 +106,97 @@ func NewDB(folder string, log logging.Logger) Database {
 
 // NewMemoryDB returns a database living in memory only (tests use it)
 func NewMemoryDB() Database {
-	database, err := openSQLite("file:" + uuid.NewString() + "?mode=memory&cache=shared")
+	database, _, err := openSQLite("file:" + uuid.NewString() + "?mode=memory&cache=shared")
 	if err != nil {
 		panic(err)
 	}
 	return database
 }
 
-func openSQLite(dsn string) (*sqliteDatabase, error) {
+// openSQLite opens the database and brings its schema to the last version; it returns the
+// version the database had
+func openSQLite(dsn string) (*sqliteDatabase, int, error) {
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	// One connection: writes are rare and small, and an in-memory database lives in it
 	db.SetMaxOpenConns(1)
-	_, err = db.Exec(`CREATE TABLE IF NOT EXISTS sessions (
+	found, err := migrate(db)
+	if err != nil {
+		db.Close()
+		return nil, found, err
+	}
+	return &sqliteDatabase{db: db}, found, nil
+}
+
+// migrations are the versions of the schema, in order: a database is at the version of the last
+// one it got (PRAGMA user_version), and gets the ones after it when it opens. Add new ones at the
+// end, and never change one a release has run
+var migrations = []string{
+	// 1: the sessions, and the review notes by application and checkout; the times are Unix
+	// nanoseconds (resolved_at is 0 while the note is open). The databases made before the schema
+	// had versions have them already
+	`CREATE TABLE IF NOT EXISTS sessions (
 		uuid TEXT PRIMARY KEY,
 		data BLOB NOT NULL,
 		updated_at INTEGER NOT NULL
-	)`)
-	// The review notes, by application and checkout; the times are Unix nanoseconds
-	// (resolved_at is 0 while the note is open)
-	if err == nil {
-		_, err = db.Exec(`CREATE TABLE IF NOT EXISTS notes (
-			id TEXT PRIMARY KEY,
-			application TEXT NOT NULL,
-			checkout TEXT NOT NULL,
-			data BLOB NOT NULL,
-			created_at INTEGER NOT NULL,
-			updated_at INTEGER NOT NULL,
-			resolved_at INTEGER NOT NULL DEFAULT 0
-		);
-		CREATE INDEX IF NOT EXISTS notes_by_checkout ON notes (application, checkout)`)
+	);
+	CREATE TABLE IF NOT EXISTS notes (
+		id TEXT PRIMARY KEY,
+		application TEXT NOT NULL,
+		checkout TEXT NOT NULL,
+		data BLOB NOT NULL,
+		created_at INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL,
+		resolved_at INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE INDEX IF NOT EXISTS notes_by_checkout ON notes (application, checkout)`,
+	// 2: the users who sign in with a password (the times are Unix nanoseconds), and Polo's keys
+	`CREATE TABLE users (
+		id TEXT PRIMARY KEY,
+		name TEXT NOT NULL UNIQUE COLLATE NOCASE,
+		password_hash TEXT NOT NULL DEFAULT '',
+		role TEXT NOT NULL,
+		stamp TEXT NOT NULL,
+		disabled INTEGER NOT NULL DEFAULT 0,
+		created_at INTEGER NOT NULL,
+		updated_at INTEGER NOT NULL
+	);
+	CREATE TABLE keys (
+		name TEXT PRIMARY KEY,
+		value BLOB NOT NULL,
+		created_at INTEGER NOT NULL
+	)`,
+}
+
+// migrate runs the migrations the database has not had, each with its version in a transaction
+// of its own; it returns the version the database had
+func migrate(db *sql.DB) (int, error) {
+	var found int
+	if err := db.QueryRow(`PRAGMA user_version`).Scan(&found); err != nil {
+		return 0, err
 	}
-	if err != nil {
-		db.Close()
-		return nil, err
+	for version := found; version < len(migrations); version++ {
+		tx, err := db.Begin()
+		if err != nil {
+			return found, err
+		}
+		_, err = tx.Exec(migrations[version])
+		if err == nil {
+			// A pragma takes no parameters
+			_, err = tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, version+1))
+		}
+		if err == nil {
+			err = tx.Commit()
+		} else {
+			tx.Rollback()
+		}
+		if err != nil {
+			return found, fmt.Errorf("migration %d of %s: %w", version+1, databaseFile, err)
+		}
 	}
-	return &sqliteDatabase{db: db}, nil
+	return found, nil
 }
 
 func (d *sqliteDatabase) LoadSessions() (map[string][]byte, error) {
@@ -203,6 +293,67 @@ func (d *sqliteDatabase) DeleteExpiredNotes(openBefore time.Time, resolvedBefore
 func (d *sqliteDatabase) DeleteNote(id string) error {
 	_, err := d.db.Exec(`DELETE FROM notes WHERE id = ?`, id)
 	return err
+}
+
+func (d *sqliteDatabase) LoadUsers() ([]UserRecord, error) {
+	rows, err := d.db.Query(`SELECT id, name, password_hash, role, stamp, disabled, created_at, updated_at FROM users ORDER BY name`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	users := []UserRecord{}
+	for rows.Next() {
+		var user UserRecord
+		var createdAt, updatedAt int64
+		if err := rows.Scan(&user.ID, &user.Name, &user.PasswordHash, &user.Role, &user.Stamp, &user.Disabled, &createdAt, &updatedAt); err != nil {
+			return nil, err
+		}
+		user.CreatedAt, user.UpdatedAt = time.Unix(0, createdAt), time.Unix(0, updatedAt)
+		users = append(users, user)
+	}
+	return users, rows.Err()
+}
+
+func (d *sqliteDatabase) SaveUser(user UserRecord) error {
+	_, err := d.db.Exec(`INSERT INTO users (id, name, password_hash, role, stamp, disabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET name = excluded.name, password_hash = excluded.password_hash, role = excluded.role,
+		stamp = excluded.stamp, disabled = excluded.disabled, updated_at = excluded.updated_at`,
+		user.ID, user.Name, user.PasswordHash, user.Role, user.Stamp, user.Disabled, user.CreatedAt.UnixNano(), user.UpdatedAt.UnixNano())
+	var sqliteErr *sqlite.Error
+	if errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE {
+		// The ID updates: only the name is left to be unique
+		return ErrNameTaken
+	}
+	return err
+}
+
+func (d *sqliteDatabase) DeleteUser(id string) error {
+	_, err := d.db.Exec(`DELETE FROM users WHERE id = ?`, id)
+	return err
+}
+
+func (d *sqliteDatabase) LoadKey(name string) ([]byte, error) {
+	var value []byte
+	err := d.db.QueryRow(`SELECT value FROM keys WHERE name = ?`, name).Scan(&value)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	return value, err
+}
+
+func (d *sqliteDatabase) SaveKey(name string, value []byte) error {
+	_, err := d.db.Exec(`INSERT INTO keys (name, value, created_at) VALUES (?, ?, ?)
+		ON CONFLICT(name) DO UPDATE SET value = excluded.value, created_at = excluded.created_at`,
+		name, value, time.Now().UnixNano())
+	return err
+}
+
+func (d *sqliteDatabase) EnsureKey(name string, value []byte) ([]byte, error) {
+	if _, err := d.db.Exec(`INSERT INTO keys (name, value, created_at) VALUES (?, ?, ?) ON CONFLICT(name) DO NOTHING`,
+		name, value, time.Now().UnixNano()); err != nil {
+		return nil, err
+	}
+	return d.LoadKey(name)
 }
 
 func (d *sqliteDatabase) Close() error {

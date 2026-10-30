@@ -91,7 +91,7 @@ Key insight: building the app runs nothing. `Startup.Start()` (`pkg/startup-serv
 - `pkg/background/` - Workers, queues, and mediator for background job processing
 - `pkg/services/` - Business logic (QueryService, RequestService, static file serving)
 - `pkg/http/` - HTTP layer (proxy, REST handlers, routing)
-- `pkg/storage/` - Persistence (database interface, application/session storage)
+- `pkg/storage/` - Persistence (database interface, application/session storage). The schema of `polo.db` is the numbered `migrations` of `database.go` (its version in `PRAGMA user_version`, each run once at start-up): add new ones at the end, never change one a release has run
 - `pkg/execution/` - Command execution abstraction
 - `pkg/versioning/` - Git operations
 - `pkg/integrations/` - External integrations support
