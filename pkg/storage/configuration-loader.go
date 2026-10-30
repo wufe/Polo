@@ -3,10 +3,10 @@ package storage
 import (
 	"errors"
 	"fmt"
-	"io/ioutil"
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/wufe/polo/pkg/logging"
@@ -41,21 +41,23 @@ func LoadConfigurations(environment utils.Environment, applicationBuilder *model
 	// Then try with yaml files in the executable folder
 	files = append(files, getYamlFiles(executableFolder, logger)...)
 
-	return unmarshalConfigurations(files, applicationBuilder, logger, environment)
+	return unmarshalConfigurations(uniqueFiles(files), applicationBuilder, logger, environment)
 
 }
 
+// getYamlFiles are the files of a folder ending in .yml or .yaml, in alphabetical order
 func getYamlFiles(root string, logger logging.Logger) []string {
 	files := []string{}
 
-	fileInfos, err := ioutil.ReadDir(root)
+	entries, err := os.ReadDir(root)
 	if err != nil {
 		logger.Warnln("Error reading from directory", err)
 		return []string{}
 	}
-	for _, info := range fileInfos {
-		if !info.IsDir() && strings.HasSuffix(info.Name(), ".yml") {
-			abs, err := filepath.Abs(filepath.Join(root, info.Name()))
+	for _, entry := range entries {
+		name := entry.Name()
+		if !entry.IsDir() && (strings.HasSuffix(name, ".yml") || strings.HasSuffix(name, ".yaml")) {
+			abs, err := filepath.Abs(filepath.Join(root, name))
 			if err != nil {
 				logger.Fatalln("Error resolving configuration file", err)
 			} else {
@@ -65,6 +67,26 @@ func getYamlFiles(root string, logger logging.Logger) []string {
 	}
 
 	return files
+}
+
+// uniqueFiles leaves out the files listed already: the two folders may be one (POLO_CWD set to
+// the configuration folder), or a link lead to a file of the other, whose applications would
+// then be loaded twice
+func uniqueFiles(files []string) []string {
+	seen := map[string]bool{}
+	unique := []string{}
+	for _, file := range files {
+		key := file
+		if resolved, err := filepath.EvalSymlinks(file); err == nil {
+			key = resolved
+		}
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		unique = append(unique, file)
+	}
+	return unique
 }
 
 func unmarshalConfigurations(files []string, applicationBuilder *models.ApplicationBuilder, logger logging.Logger, environment utils.Environment) (*models.RootConfiguration, []*models.Application) {
@@ -154,6 +176,10 @@ func unmarshalConfigurations(files []string, applicationBuilder *models.Applicat
 // UnmarshalConfiguration reads a configuration file, logging what is wrong with it
 func UnmarshalConfiguration(file string, applicationBuilder *models.ApplicationBuilder, logger logging.Logger) (models.RootConfiguration, error) {
 	root, warnings, invalid, err := ReadConfiguration(file, applicationBuilder)
+	if errors.Is(err, ErrNotAConfiguration) {
+		logger.Infof("Skipped %s: it has neither global: nor applications: (not a configuration of Polo)", file)
+		return root, err
+	}
 	for _, warning := range warnings {
 		logger.Warnf("Configuration file %s: %s", file, warning)
 	}
@@ -165,6 +191,10 @@ func UnmarshalConfiguration(file string, applicationBuilder *models.ApplicationB
 	}
 	return root, err
 }
+
+// ErrNotAConfiguration is a YAML file with neither global: nor applications: at its top level,
+// which Polo skips: the folders it reads may hold other YAML files (pnpm-lock.yaml, a compose file)
+var ErrNotAConfiguration = errors.New("neither global: nor applications: (not a configuration of Polo)")
 
 // InvalidApplicationError is an application of a configuration file that fails validation
 // (no name, no remote, no start command…): it is left out, the rest of its file loads
@@ -193,6 +223,10 @@ func ReadConfiguration(file string, applicationBuilder *models.ApplicationBuilde
 		return models.RootConfiguration{}, nil, nil, fmt.Errorf("could not read the file: %w", err)
 	}
 
+	var top yaml.MapSlice
+	if yaml.Unmarshal(content, &top) == nil && !hasKey(top, "global", "applications") {
+		return models.RootConfiguration{}, nil, nil, ErrNotAConfiguration
+	}
 	root, warnings, err = ParseConfiguration(content)
 	if err != nil {
 		return models.RootConfiguration{}, warnings, nil, err
@@ -222,6 +256,15 @@ func ReadConfiguration(file string, applicationBuilder *models.ApplicationBuilde
 	}
 
 	return root, warnings, invalid, nil
+}
+
+func hasKey(mapping yaml.MapSlice, keys ...string) bool {
+	for _, item := range mapping {
+		if key, ok := item.Key.(string); ok && slices.Contains(keys, key) {
+			return true
+		}
+	}
+	return false
 }
 
 // ParseConfiguration decodes the YAML of a configuration file.

@@ -3,6 +3,9 @@
 package blackbox
 
 import (
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/wufe/polo/internal/polotest"
@@ -39,4 +42,20 @@ func TestAnInvalidApplicationLeavesTheRestOfItsFileLoaded(t *testing.T) {
 		t.Fatal("the invalid application was loaded")
 	}
 	mustContain(t, "the log", e.polo.Log(), "application broken left out: application.remote (required) not defined")
+}
+
+// The .yaml files of Polo's folder are configurations too, as the .yml ones
+func TestYamlFilesAreRead(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "v1 reads the .yml files only")
+	e := startWith(t, func(port int, home string, testapp string, remote string) string {
+		apps := "applications:\n" + polotest.App{Name: "app", Remote: remote, IsDefault: true}.YAML(testapp)
+		if err := os.WriteFile(filepath.Join(home, "apps.yaml"), []byte(apps), 0644); err != nil {
+			t.Fatal(err)
+		}
+		return polotest.GlobalConfiguration(port, home)
+	}, "app")
+	if n := strings.Count(e.polo.Log(), "Found configuration file "+filepath.Join(e.polo.Home, "apps.yaml")); n != 1 {
+		t.Fatalf("apps.yaml found %d times:\n%s", n, e.polo.Log())
+	}
 }

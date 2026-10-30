@@ -169,3 +169,43 @@ applications:` + fmt.Sprintf(validApplication, "web", "web") + `
 		t.Errorf("the log does not name the application left out:\n%s", log)
 	}
 }
+
+// Polo read the .yml files only: the .yaml ones are configurations too. The YAML files that are
+// not Polo's (pnpm-lock.yaml, next to Polo in development) are skipped with a line, not warnings
+func TestYamlFilesAreReadToo(t *testing.T) {
+	_, names, log, folder := loadFiles(t, map[string]string{
+		"a.yml":          "applications:" + fmt.Sprintf(validApplication, "web", "web"),
+		"b.yaml":         "applications:" + fmt.Sprintf(validApplication, "api", "api"),
+		"c.txt":          "applications:" + fmt.Sprintf(validApplication, "txt", "txt"),
+		"pnpm-lock.yaml": "lockfileVersion: '9.0'\nimporters: {}\n",
+	})
+	if strings.Join(names, ",") != "web,api" {
+		t.Errorf("applications = %v, want web and api", names)
+	}
+	if !strings.Contains(log, "Skipped "+filepath.Join(folder, "pnpm-lock.yaml")) {
+		t.Errorf("the log does not say pnpm-lock.yaml was skipped:\n%s", log)
+	}
+	if strings.Contains(log, "lockfileVersion") || strings.Contains(log, "WARN") {
+		t.Errorf("warnings about a file that is not a configuration:\n%s", log)
+	}
+}
+
+// A file is read once, even when both folders are one or a link leads to it
+func TestEachFileIsReadOnce(t *testing.T) {
+	folder := t.TempDir()
+	if err := os.WriteFile(filepath.Join(folder, "polo.yml"), []byte("applications:"+fmt.Sprintf(validApplication, "web", "web")), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(folder, "polo.yml"), filepath.Join(folder, "link.yaml")); err != nil {
+		t.Fatal(err)
+	}
+	previous := configurationFolder
+	configurationFolder = folder
+	t.Cleanup(func() { configurationFolder = previous })
+
+	builder := models.NewApplicationBuilder(func() utils.RWLocker { return &sync.RWMutex{} }, logging.Discard())
+	_, applications := LoadConfigurations(&folderEnvironment{folder: folder}, builder, logging.Discard())
+	if len(applications) != 1 {
+		t.Errorf("%d applications loaded, want 1", len(applications))
+	}
+}

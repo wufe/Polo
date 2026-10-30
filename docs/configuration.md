@@ -1,7 +1,7 @@
 # Configuration reference
 
-Polo reads its configuration from YAML files (`polo.yml`, or any name ending in `.yml`). A file has two
-top-level keys: `global:`, the settings of Polo itself, and `applications:`, the list of the
+Polo reads its configuration from YAML files (`polo.yml`, or any name ending in `.yml` or `.yaml`). A
+file has two top-level keys: `global:`, the settings of Polo itself, and `applications:`, the list of the
 applications Polo serves, each with its git remote, the commands that build and run it, and the rules of
 its branches.
 
@@ -12,7 +12,7 @@ Durations are in seconds unless the option says otherwise.
 
 ## Where the files go
 
-Polo reads every file ending in `.yml` (not `.yaml`) of two folders, in this order:
+Polo reads every file ending in `.yml` or `.yaml` of two folders, in this order:
 
 1. The configuration folder built into the binary: `/etc/polo` for the Linux releases and the Docker
    image, `/usr/local/etc/polo` for the macOS releases, none for the Windows release or a plain `go build`.
@@ -20,7 +20,9 @@ Polo reads every file ending in `.yml` (not `.yaml`) of two folders, in this ord
    the working directory.
 
 Polo logs both (`Looking for configuration in folder: …`) and each file it finds. The files of a folder
-are read in alphabetical order.
+are read in alphabetical order, each once: when the two folders are one, or a link leads to a file read
+already, it is not read again. A YAML file with neither `global:` nor `applications:` at its top level is
+not a configuration of Polo (`pnpm-lock.yaml`, a compose file): Polo skips it, with a line in the log.
 
 - **Applications add up**: each file may list some, and Polo serves all of them. Polo tells them apart by
   `name`.
