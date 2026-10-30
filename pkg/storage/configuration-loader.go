@@ -160,7 +160,7 @@ func unmarshalConfigurations(files []string, applicationBuilder *models.Applicat
 	if rootConfiguration.Global.SessionsFolder == "" {
 		rootConfiguration.Global.SessionsFolder = filepath.Join(environment.GetExecutableFolder(), ".sessions")
 	} else if !filepath.IsAbs(rootConfiguration.Global.SessionsFolder) {
-		rootConfiguration.Global.SessionsFolder = filepath.Join(environment.GetExecutableFolder(), rootConfiguration.Global.SessionsFolder)
+		rootConfiguration.Global.SessionsFolder = sessionsFolder(rootConfiguration.Global.SessionsFolder, environment.GetExecutableFolder(), logger)
 	}
 
 	if rootConfiguration.Global.MaxConcurrentSessions == 0 {
@@ -311,4 +311,27 @@ func ParseConfiguration(content []byte) (models.RootConfiguration, []string, err
 	}
 
 	return root, warnings, nil
+}
+
+// sessionsFolder resolves a relative sessions_folder in Polo's folder. Polo before v2 resolved it
+// in the working directory: a folder it left there, with nothing yet in Polo's folder, stays in
+// use (its clones and sessions are not lost), with a warning saying how to move it
+func sessionsFolder(relative string, poloFolder string, logger logging.Logger) string {
+	resolved := filepath.Join(poloFolder, relative)
+	workingDirectory, err := os.Getwd()
+	if err != nil {
+		return resolved
+	}
+	before := filepath.Join(workingDirectory, relative)
+	if before == resolved || isFolder(resolved) || !isFolder(before) {
+		return resolved
+	}
+	logger.Warnf("sessions_folder %q: using %s, where Polo before v2 put it (the working directory); "+
+		"move it to %s, or set sessions_folder to %s, before this warning goes", relative, before, resolved, before)
+	return before
+}
+
+func isFolder(path string) bool {
+	info, err := os.Stat(path)
+	return err == nil && info.IsDir()
 }

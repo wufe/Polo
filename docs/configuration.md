@@ -97,7 +97,7 @@ the default `target` (`http://127.0.0.1:{{port}}`) proxies to it.
 
 | Option | Type | Default | What it does |
 |---|---|---|---|
-| `sessions_folder` | path | `<executable folder>/.sessions` | Where the clones of the applications and the folders of the sessions go. A relative path is relative to the folder of the executable (`POLO_CWD` when set, the working directory with `GO_ENV=development`), where `polo.db` is too: not to the working directory (`/` under launchd), nor to the folder of the file that sets it (`/etc/polo` is read-only in the Docker image and the Helm chart). An absolute path is used as it is. |
+| `sessions_folder` | path | `<executable folder>/.sessions` | Where the clones of the applications and the folders of the sessions go. A relative path is relative to the folder of the executable (`POLO_CWD` when set, the working directory with `GO_ENV=development`), where `polo.db` is too: not to the working directory (`/` under launchd), nor to the folder of the file that sets it (`/etc/polo` is read-only in the Docker image and the Helm chart). An absolute path is used as it is. A folder that Polo before v2 left in the working directory stays in use while the executable's folder has none, with a warning (see [Changes from v1](#changes-from-v1)). |
 | `max_concurrent_sessions` | int | `10` | The alive sessions of all applications together. A new session past it fails ("Reached global maximum concurrent sessions"). The sessions a `stop_first` replacement is about to stop don't count. |
 
 ### Proxying
@@ -341,7 +341,7 @@ Each command:
 | Option | Type | Default | What it does |
 |---|---|---|---|
 | `command` | string | required | Run with `/bin/sh -c` (`cmd /S /C` on Windows). Accepts placeholders. |
-| `environment` | list of `NAME=value` | | Added to Polo's environment for this command (the last of two with the same name counts). Values accept placeholders, and `${VAR}`, read from Polo's environment, secrets included (see [Secrets](#secrets)). |
+| `environment` | list of `NAME=value` | | Added to Polo's environment for this command (the last of two with the same name counts). Values accept placeholders, and `${VAR}`, read from Polo's environment, secrets included (see [Secrets](#secrets)); `$${VAR}` is the text `${VAR}` as written. |
 | `working_dir` | path | the folder of the session | A relative path is relative to the folder of the session; an absolute one is used as it is. |
 | `output_variable` | string | | Stores the last line the command printed in this variable (`{{container_id}}`). See [Output variables](#output-variables). |
 | `continue_on_error` | bool | `false` | A failure is logged, and the next command runs. Without it, a failing start command fails the session. |
@@ -589,6 +589,21 @@ commands:
 
 Anywhere else, `${VAR}` is plain text; in a `command` the shell expands it from the command's
 environment, which has those variables only when its `environment` names them.
+
+## Changes from v1
+
+A v1 configuration works in v2 as it is. These answers differ, on purpose:
+
+| What | v1 | v2 | What to do |
+|---|---|---|---|
+| A relative `sessions_folder` | In the working directory (`/` under launchd) | In the executable's folder | Nothing: a folder v1 left in the working directory stays in use, with a warning, until it is moved to the executable's folder (or `sessions_folder` names it with an absolute path). |
+| `${VAR}` in a command's [`environment`](#commands) | Passed as written | Polo's variable (empty when unset) | Write `$${VAR}` to pass the text `${VAR}` as before. |
+| A request that is not a browser's (no `text/html` in `Accept`) to a session still starting, through its cookie or the main branch | `307` to the build page | `503` with `Retry-After` | Try again after `Retry-After`, or ask with `Accept: text/html` for the build page. Smart URLs, permalinks, forward links and subdomains still redirect. |
+| A page that gets the helper | The application's `ETag`, `Last-Modified` and `Cache-Control` | Polo's `ETag` (the application's validator with the helper's version) and `Cache-Control: no-cache` (`private, no-cache` when [`access`](#who-may-use-it-access) keeps it to signed-in people) | Nothing: the application still answers `304` while the browser's copy carries the helper of now. Pages without the helper keep the application's headers. |
+| Output variables (`polo[KEY=value]`, `output_variable`, `{{last_output}}`) | With the colour codes of the line | Without them | Nothing. |
+| A fetch of the remote that fails | Reported at once | Reported after three more tries (2, 5 and 15 seconds later) | Nothing. |
+| `.yaml` files | Not read | Read, when they have `global:` or `applications:` | Rename a `.yaml` file that must not load. |
+| A password in a remote's URL | Shown (API, manager, logs) | Masked | Move it to [`credentials`](#the-repository). |
 
 ## A complete example
 

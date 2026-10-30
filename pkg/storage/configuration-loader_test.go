@@ -269,3 +269,27 @@ func TestARelativeSessionsFolderIsInPolosFolder(t *testing.T) {
 		t.Errorf("default sessions_folder = %q, want %q", got, filepath.Join(poloFolder, ".sessions"))
 	}
 }
+
+// Migration from v1: a relative sessions_folder that v1 put in the working directory stays in use
+// while Polo's folder has none, with a warning; once moved (or with one in Polo's folder), Polo's
+func TestASessionsFolderOfV1InTheWorkingDirectoryStaysInUse(t *testing.T) {
+	poloFolder, workingDirectory := t.TempDir(), t.TempDir()
+	t.Chdir(workingDirectory)
+	var log strings.Builder
+	logger := logging.New(&log, slog.LevelInfo)
+	if got := sessionsFolder(".sessions", poloFolder, logger); got != filepath.Join(poloFolder, ".sessions") {
+		t.Fatalf("nothing in the working directory: %s", got)
+	}
+	if err := os.Mkdir(filepath.Join(workingDirectory, ".sessions"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if got := sessionsFolder(".sessions", poloFolder, logger); got != filepath.Join(workingDirectory, ".sessions") || !strings.Contains(log.String(), "before v2") {
+		t.Fatalf("v1's folder: %s\n%s", got, log.String())
+	}
+	if err := os.Mkdir(filepath.Join(poloFolder, ".sessions"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if got := sessionsFolder(".sessions", poloFolder, logger); got != filepath.Join(poloFolder, ".sessions") {
+		t.Fatalf("moved: %s", got)
+	}
+}

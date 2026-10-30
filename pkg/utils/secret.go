@@ -27,10 +27,17 @@ func SecretVariable(value string) (string, bool) {
 	return "", false
 }
 
+// expandable is a ${ENV_VAR}, or a $${ENV_VAR}: the text ${ENV_VAR}, as written
+var expandable = regexp.MustCompile(`\$?\$\{[A-Za-z_][A-Za-z0-9_]*\}`)
+
 // ExpandVariables replaces each ${ENV_VAR} of value with that variable of Polo's environment
-// (empty when it is not set). $ENV_VAR, without braces, stays as it is.
+// (empty when it is not set). $${ENV_VAR} is the text ${ENV_VAR}, as v1 passed it; $ENV_VAR,
+// without braces, stays as it is.
 func ExpandVariables(value string) string {
-	return envReferences.ReplaceAllStringFunc(value, func(reference string) string {
+	return expandable.ReplaceAllStringFunc(value, func(reference string) string {
+		if strings.HasPrefix(reference, "$$") {
+			return reference[1:]
+		}
 		return os.Getenv(reference[2 : len(reference)-1])
 	})
 }
