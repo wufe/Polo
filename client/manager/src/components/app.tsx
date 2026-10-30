@@ -11,6 +11,7 @@ const SignIn = React.lazy(() => import('@/components/sign-in/sign-in-page'));
 const Admin = React.lazy(() => import('@/components/admin/admin-page'));
 const Account = React.lazy(() => import('@/components/admin/account-page'));
 const Access = React.lazy(() => import('@/components/admin/access-page'));
+const Applications = React.lazy(() => import('@/components/admin/applications/applications-page'));
 
 export const App = () => location.pathname.startsWith('/_polo_/auth/')
     // The sign-in page asks Polo for nothing that needs a sign-in (the event stream does)
@@ -28,6 +29,7 @@ const Manager = () => {
                 <Route path="/_polo_/admin" element={<Navigate to="/_polo_/admin/users" replace />} />
                 <Route path="/_polo_/admin/users" element={<Admin />} />
                 <Route path="/_polo_/admin/access" element={<Access />} />
+                <Route path="/_polo_/admin/applications/:name?/:tab?" element={<Applications />} />
                 <Route path="/_polo_/account" element={<Account />} />
                 <Route path="/_polo_/session/failing/:uuid" element={<Failure />} />
                 <Route path="/_polo_/session/:uuid/*" element={<Build />} />

@@ -36,11 +36,11 @@ export class APIError extends Error {
  * request calls the Polo API: every answer is {"message", "result"} or {"message", "reason"}.
  * It never throws: failures come back as an APIFailingPayload (404 as NOT_FOUND).
  */
-export async function request<T>(method: string, url: string, body?: unknown): Promise<APIPayload<T>> {
+export async function request<T>(method: string, url: string, body?: unknown, headers?: Record<string, string>): Promise<APIPayload<T>> {
     try {
         const response = await fetch(url, {
             method,
-            headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
+            headers: body === undefined ? headers : { 'Content-Type': 'application/json', ...headers },
             body: body === undefined ? undefined : JSON.stringify(body),
             credentials: 'same-origin',
         });

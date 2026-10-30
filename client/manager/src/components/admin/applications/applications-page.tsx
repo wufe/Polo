@@ -1,0 +1,366 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import { useNavigate, useParams, useSearchParams } from 'react-router-dom';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { APIRequestResult, unwrap } from '@polo/common/api/common';
+import {
+    addApplicationConfigurationAPI, IApplicationConfiguration, IConfiguration, IConfiguredApplication, patchApplicationConfigurationAPI,
+    retrieveApplicationConfigurationAPI, retrieveConfigurationAPI, TConfigurationValue,
+} from '@polo/common/api/configuration';
+import { useMe } from '@polo/common/state/me';
+import { useStatus } from '@polo/common/state/queries';
+import {
+    IconAlertCircle, IconAlertTriangle, IconArrowRight, IconBrandGit, IconCheck, IconCopy, IconDeviceFloppy, IconFileText, IconFilter,
+    IconFolder, IconInfoCircle, IconPlus, IconTrash,
+} from '../../home/icons';
+import { showToast, Toast } from '../../home/toast';
+import { Frame } from '../frame';
+import { BranchesTab } from './branches-tab';
+import { CommandsTab } from './commands-tab';
+import { changes, get, patch, set } from './draft';
+import { IFormState, ISectionDefinition, Section } from './fields';
+import '../../home/home.css';
+import '../admin.css';
+import './applications.css';
+
+type TTab = 'branches' | 'commands' | 'health' | 'routing' | 'repository' | 'yaml';
+const tabs: { key: TTab; label: string }[] = [
+    { key: 'branches', label: 'Branches' }, { key: 'commands', label: 'Commands' }, { key: 'health', label: 'Health & lifecycle' },
+    { key: 'routing', label: 'Routing' }, { key: 'repository', label: 'Repository' }, { key: 'yaml', label: 'YAML' },
+];
+
+const health: ISectionDefinition[] = [
+    { title: 'Health check', note: 'Polo probes the session until it answers, then keeps probing while it runs', fields: [
+        { path: 'healthcheck.enabled', label: 'Health check', kind: 'bool', def: true },
+        { path: 'healthcheck.url', label: 'Path', kind: 'text', def: '/', help: 'Joined to the target.' },
+        { path: 'healthcheck.method', label: 'Method', kind: 'text', def: 'GET' },
+        { path: 'healthcheck.status', label: 'Healthy status', kind: 'num', def: 200 },
+        { path: 'healthcheck.retry_interval', label: 'Interval', kind: 'num', def: 30, unit: 's', help: 'Before the first probe, and between probes.' },
+        { path: 'healthcheck.timeout', label: 'Probe timeout', kind: 'num', def: 20, unit: 's' },
+        { path: 'healthcheck.max_retries', label: 'Misses before giving up', kind: 'num', def: 5, help: 'In a row.' },
+    ] },
+    { title: 'Startup', note: 'When a build or a health check fails', fields: [
+        { path: 'startup.retries', label: 'Retries', kind: 'num', def: 0, help: 'How many times a failed session is started again.' },
+        { path: 'startup.timeout', label: 'Timeout', kind: 'num', def: 300, unit: 's', help: 'For the start commands and the warmup together.' },
+    ] },
+    { title: 'Recycle', note: 'When sessions stop by themselves', fields: [
+        { path: 'recycle.inactivity_timeout', label: 'Stop when unused for', kind: 'num', def: 3600, unit: 's', help: 'Watched branches never stop. A negative value turns it off.' },
+    ] },
+];
+const routing: ISectionDefinition[] = [
+    { title: 'Requests', note: 'Proxying applies at the next request', fields: [
+        { path: 'is_default', label: 'Default application', kind: 'bool', def: false, help: 'Its main branch gets the requests no session claims.' },
+        { path: 'target', label: 'Target', kind: 'text', def: 'http://127.0.0.1:{{port}}', help: 'Where Polo proxies the requests of a session.' },
+        { path: 'host', label: 'Host', kind: 'text', def: '', help: 'The Host the session gets (default: the target’s).' },
+        { path: 'preserve_host', label: 'Keep the client’s Host', kind: 'bool', def: false, help: 'Instead of the host of the target.' },
+    ] },
+];
+const repository: ISectionDefinition[] = [
+    { title: 'Identity', note: 'Renaming makes it a new application', fields: [
+        { path: 'name', label: 'Name', kind: 'text', required: true, help: 'Polo tells applications apart by name.' },
+        { path: 'remote', label: 'Remote', kind: 'text', required: true, help: 'A git URL, or a folder of this machine.' },
+    ] },
+    { title: 'Fetching', fields: [
+        { path: 'fetch.interval', label: 'Fetch every', kind: 'num', def: 60, unit: 's', help: 'Webhooks fetch right away.' },
+        { path: 'disable_terminal_prompt', label: 'No password prompt', kind: 'bool', def: true, help: 'A remote asking for a password fails instead of waiting.' },
+        { path: 'recurse_submodules', label: 'Submodules', kind: 'bool', def: true, help: 'Clone the submodules too.' },
+    ] },
+    { title: 'Session folders', fields: [
+        { path: 'use_folder_copy', label: 'Copy instead of cloning', kind: 'bool', def: false, help: 'Each session copies the application’s own clone.' },
+        { path: 'clean_on_exit', label: 'Delete when done', kind: 'bool', def: true, help: 'The folder of a session goes away with it.' },
+        { path: 'max_concurrent_sessions', label: 'Alive sessions', kind: 'num', def: 5, help: 'Of this application.' },
+    ] },
+];
+const replaces: [string, string][] = [
+    ['overlap', 'The new session starts next to the old one; the old one stops once the new one is ready.'],
+    ['stop_first', 'Builds the new one, then stops the old one right before it serves. For apps that can’t run twice.'],
+    ['confirm', 'Like stop_first, but once built it waits for a builder to switch.'],
+];
+
+const isFolder = (remote: string) => /^(\/|\.|~|[A-Za-z]:\\)/.test(remote);
+/** short is a remote as the list shows it: owner/repository, or the end of a folder */
+const short = (remote: string) => {
+    if (isFolder(remote)) {
+        const parts = remote.split('/').filter(Boolean);
+        return parts.length > 2 ? `…/${parts.slice(-2).join('/')}` : remote;
+    }
+    const path = remote.replace(/^[a-z+]+:\/\/[^/]+\//i, '').replace(/^[^@]+@[^:]+:/, '').replace(/\.git$/, '');
+    return path || remote;
+};
+
+type TIssue = { kind: 'error' | 'warning' | 'info'; text: string; tab?: TTab };
+
+/** issuesOf are what the page says of an application: why Polo leaves it out, its warnings, a second default */
+const issuesOf = (application: IConfiguredApplication | undefined, configuration: IConfiguration | undefined, isDefault: boolean, name: string): TIssue[] => {
+    const issues: TIssue[] = [];
+    if (application?.error) issues.push({ kind: 'error', text: application.error });
+    for (const warning of application?.warnings ?? []) issues.push({ kind: 'warning', text: warning });
+    const others = (configuration?.files ?? []).flatMap(f => f.applications).filter(a => a.isDefault && a.name !== name).map(a => a.name);
+    if (isDefault && others.length) {
+        issues.push({ kind: 'warning', text: `Also the default: ${others.join(', ')}. Only one gets the requests no session claims.`, tab: 'routing' });
+    }
+    if (application && !application.error && !application.loaded) issues.push({ kind: 'info', text: 'Polo loads it within 2 seconds.' });
+    if (application?.loaded && !application.applied && !application.error) {
+        issues.push({ kind: 'info', text: 'Polo still runs what the file said before: it reads it again within 2 seconds.' });
+    }
+    return issues;
+};
+
+/**
+ * ApplicationsPage is /_polo_/admin/applications/:name/:tab (design: Polo Admin Applications): the
+ * configuration files and their applications, each edited in tabs; the changes are a draft until
+ * they are saved in the file, which Polo reads again every 2 seconds
+ */
+export const ApplicationsPage = () => {
+    const { data: me } = useMe();
+    const { name: routeName, tab: routeTab } = useParams();
+    const [search, setSearch] = useSearchParams();
+    const navigate = useNavigate();
+    const client = useQueryClient();
+    const adding = search.get('add');
+    const tab: TTab = tabs.some(t => t.key === routeTab) ? routeTab as TTab : 'branches';
+    const { data: configuration, error } = useQuery({ queryKey: ['configuration'], queryFn: () => unwrap(retrieveConfigurationAPI()), retry: false });
+    const first = configuration?.files.flatMap(f => f.applications).find(a => a.name)?.name;
+    const name = adding ? undefined : routeName;
+    // A new application takes the defaults of any other
+    const { data: detail } = useQuery({
+        queryKey: ['configuration', name ?? first],
+        queryFn: () => unwrap(retrieveApplicationConfigurationAPI((name ?? first)!)),
+        enabled: !!(name ?? first),
+        retry: false,
+    });
+    const { data: status } = useStatus();
+    const [drafts, setDrafts] = useState<Record<string, TConfigurationValue>>({});
+    const [onlySet, setOnlySet] = useState(false);
+    const [busy, setBusy] = useState(false);
+    useEffect(() => { document.title = 'Applications · Polo'; }, []);
+    useEffect(() => {
+        if (!routeName && !adding && first) navigate(`/_polo_/admin/applications/${encodeURIComponent(first)}`, { replace: true });
+    }, [routeName, adding, first]);
+
+    const draftKey = adding ? `new:${adding}` : name ?? '';
+    const saved: TConfigurationValue = adding ? {} : name && detail?.name === name ? detail.set : undefined;
+    const draft: TConfigurationValue = drafts[draftKey] ?? (adding ? { name: '', remote: '', commands: { start: [], stop: [] } } : saved);
+    const listed = configuration?.files.flatMap(f => f.applications.map(a => ({ ...a, file: f }))).find(a => a.name === name);
+    const state: IFormState = {
+        draft, saved, defaults: detail?.defaults ?? {},
+        change: (path, value) => setDrafts(d => ({ ...d, [draftKey]: set(d[draftKey] ?? draft, path, value) })),
+    };
+    const dirtyCount = draft !== undefined && saved !== undefined ? changes(saved, draft) : 0;
+    const isDefault = Boolean(get(draft, 'is_default'));
+    const issues = issuesOf(listed, configuration, isDefault, name ?? '');
+    const live = status?.applicationsByName?.[name ?? ''];
+    const defaults = (configuration?.files ?? []).flatMap(f => f.applications).filter(a => a.isDefault).length;
+    const unsaved = (key: string) => drafts[key] !== undefined;
+
+    const go = (to: string) => navigate(to);
+    const discard = () => setDrafts(d => {
+        const next = { ...d };
+        delete next[draftKey];
+        return next;
+    });
+    const save = async () => {
+        setBusy(true);
+        const result = adding
+            ? await addApplicationConfigurationAPI(adding, draft)
+            : await patchApplicationConfigurationAPI(name!, patch(saved, draft), detail!.version);
+        setBusy(false);
+        if (result.result !== APIRequestResult.SUCCEEDED) {
+            showToast({ icon: IconAlertTriangle, color: '#e07a6c', text: result.reason ? `Not saved: ${result.reason}` : 'Not saved: Polo’s log says why.' });
+            return;
+        }
+        const application: IApplicationConfiguration = result.payload;
+        discard();
+        client.setQueryData(['configuration', application.name], application);
+        client.invalidateQueries({ queryKey: ['configuration'], exact: true });
+        showToast({ icon: IconCheck, color: '#8fc79c', text: `Saved ${application.file}. ${application.applied ? 'Polo runs it.' : 'Polo takes it within 2 seconds.'}` });
+        if (adding || application.name !== name) {
+            setSearch({});
+            navigate(`/_polo_/admin/applications/${encodeURIComponent(application.name)}/${tab}`, { replace: true });
+        }
+    };
+
+    const counts: Partial<Record<TTab, number>> = {
+        branches: Array.isArray(draft?.branches) ? draft.branches.length : 0,
+        commands: ['start', 'stop', 'clean'].reduce((n, g) => n + (draft?.commands?.[g]?.length ?? 0), 0),
+        routing : Array.isArray(draft?.forwards) ? draft.forwards.length : 0,
+    };
+    const refs = useMemo(() => ({
+        branches: Object.keys(live?.branchesMap ?? {}).sort(),
+        tags    : Object.keys(live?.tagsMap ?? {}).sort(),
+    }), [live]);
+
+    return <Frame title="Applications" section="Administration" place="applications" me={me} flush
+        aside={<span className="ap-reading"><span className="ap-reading-dot" />Polo reads the files again every {configuration?.interval ?? 2} seconds</span>}>
+        <div className="ap-page">
+            <aside className="ap-list">
+                {error && <span className="ap-section-empty">The configuration could not be read: only admins see it.</span>}
+                {configuration?.files.map(file => <div key={file.path} className="ap-file">
+                    <span className="ap-file-name" title={file.path}><IconFileText className="icon" />{file.name}</span>
+                    {file.error && file.applications.length === 0 && <span className="ap-file-error">{file.error}</span>}
+                    {file.applications.map(application => {
+                        const count = (application.error ? 1 : 0) + application.warnings.length + (application.isDefault && defaults > 1 ? 1 : 0);
+                        const Icon = isFolder(application.remote) ? IconFolder : IconBrandGit;
+                        const current = !adding && application.name === name;
+                        return <button key={application.index} type="button" className={`ap-item ${current ? '--active' : ''}`}
+                            disabled={!application.name} onClick={() => go(`/_polo_/admin/applications/${encodeURIComponent(application.name)}/${tab}`)}>
+                            <Icon className="icon" />
+                            <span className="ap-item-text">
+                                <span className="ap-item-name">{application.name || `#${application.index + 1} (no name)`}</span>
+                                <span className="ap-item-sub">{short(application.remote)}</span>
+                            </span>
+                            <span className="ap-item-marks">
+                                {unsaved(application.name) && <span className="ap-changed" title="Unsaved changes" />}
+                                {count > 0 && <span className={`ap-count ${application.error ? '--error' : ''}`} title={[application.error, ...application.warnings].filter(Boolean).join('\n')}>{count}</span>}
+                            </span>
+                        </button>;
+                    })}
+                    <button type="button" className={`ap-item-add ${adding === file.name ? '--active' : ''}`}
+                        onClick={() => go(`/_polo_/admin/applications/new/repository?add=${encodeURIComponent(file.name)}`)}>
+                        <IconPlus className="icon" />Add to <span className="mono">{file.name}</span></button>
+                </div>)}
+                {(configuration?.removed.length ?? 0) > 0 && <div className="ap-file">
+                    <span className="ap-file-name">No longer in a file</span>
+                    <span className="ap-file-error">{configuration!.removed.join(', ')}: Polo runs them until it restarts.</span>
+                </div>}
+            </aside>
+            <main className="ap-main">
+                {draft !== undefined && <div className="ap-inner">
+                    <div className="ap-head">
+                        <div className="ap-eyebrow-row">
+                            <span className="ph-eyebrow">Application</span>
+                            <span className="ap-file-chip"><IconFileText className="icon" />{adding ?? detail?.file}</span>
+                            {adding && <span className="ap-new">New</span>}
+                        </div>
+                        <h1 className="ap-title">{get(draft, 'name') || (adding ? 'New application' : name)}</h1>
+                        {get(draft, 'remote') && <span className="ap-remote">{isFolder(get(draft, 'remote')) ? <IconFolder className="icon" /> : <IconBrandGit className="icon" />}{get(draft, 'remote')}</span>}
+                    </div>
+                    {issues.length > 0 && <div className="ap-issues">
+                        {issues.map((issue, i) => <div key={i} className={`ap-issue --${issue.kind}`}>
+                            {issue.kind === 'info' ? <IconInfoCircle className="icon" /> : issue.kind === 'error' ? <IconAlertCircle className="icon" /> : <IconAlertTriangle className="icon" />}
+                            <span>{issue.text}</span>
+                            {issue.tab && issue.tab !== tab && <button type="button" className="ap-issue-go" onClick={() => go(`/_polo_/admin/applications/${encodeURIComponent(name ?? '')}/${issue.tab}`)}>
+                                {tabs.find(t => t.key === issue.tab)!.label}<IconArrowRight className="icon" /></button>}
+                        </div>)}
+                    </div>}
+                    <div className="ap-tabs">
+                        <div className="ap-tab-list" role="tablist">
+                            {tabs.filter(t => !adding || t.key !== 'yaml').map(t => <button key={t.key} type="button" role="tab" aria-selected={t.key === tab}
+                                className={`ap-tab ${t.key === tab ? '--active' : ''}`}
+                                onClick={() => adding ? go(`/_polo_/admin/applications/new/${t.key}?add=${encodeURIComponent(adding)}`) : go(`/_polo_/admin/applications/${encodeURIComponent(name ?? '')}/${t.key}`)}>
+                                {t.label}
+                                {counts[t.key] !== undefined && <small>{counts[t.key]}</small>}
+                                {t.key === 'routing' && issues.some(i => i.tab === 'routing') && <span className="ap-tab-dot" />}
+                            </button>)}
+                        </div>
+                        {(tab === 'health' || tab === 'routing' || tab === 'repository') &&
+                            <button type="button" className={`ap-only ${onlySet ? '--on' : ''}`} onClick={() => setOnlySet(!onlySet)} aria-pressed={onlySet}>
+                                <IconFilter className="icon" />Only what’s set</button>}
+                    </div>
+                    {tab === 'branches' && <BranchesTab state={state} branches={refs.branches} tags={refs.tags}
+                        fetchInterval={get(draft, 'fetch.interval') ?? get(detail?.defaults, 'fetch.interval') ?? 60} />}
+                    {tab === 'commands' && <CommandsTab state={state} />}
+                    {tab === 'health' && <>
+                        {health.map(section => <Section key={section.title} section={{
+                            ...section,
+                            fields: section.fields.map(f => ({ ...f, dim: section.title === 'Health check' && f.path !== 'healthcheck.enabled' && get(draft, 'healthcheck.enabled') === false })),
+                        }} state={state} onlySet={onlySet}>
+                            {section.title === 'Recycle' && (!onlySet || get(draft, 'recycle.replace') !== undefined) && <Replace state={state} />}
+                        </Section>)}
+                    </>}
+                    {tab === 'routing' && <>
+                        {routing.map(section => <Section key={section.title} section={section} state={state} onlySet={onlySet} />)}
+                        <Forwards state={state} />
+                    </>}
+                    {tab === 'repository' && repository.map(section => <Section key={section.title} section={section} state={state} onlySet={onlySet} />)}
+                    {tab === 'yaml' && detail && <Yaml detail={detail} />}
+                </div>}
+                {!draft && !error && configuration && !first && !adding && <div className="ph-empty">No application yet: add one to a file.</div>}
+            </main>
+        </div>
+        {(dirtyCount > 0 || adding) && <div className="ap-savebar">
+            <span className="ap-changed" />
+            <span className="ap-savebar-text">
+                <span>{adding ? 'A new application' : `${dirtyCount} unsaved change${dirtyCount === 1 ? '' : 's'}`}</span>
+                <span className="mono">{adding ?? detail?.file}</span>
+            </span>
+            <button type="button" className="ap-discard" onClick={() => { discard(); if (adding) setSearch({}); }} disabled={busy}>Discard</button>
+            <button type="button" className="ap-save" onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Save'}<IconDeviceFloppy className="icon" /></button>
+        </div>}
+        <Toast />
+    </Frame>;
+};
+
+/** Replace is how a new commit of a watched branch replaces its session (recycle.replace) */
+const Replace = ({ state }: { state: IFormState }) => {
+    const current = get(state.draft, 'recycle.replace') ?? 'overlap';
+    const watched = Array.isArray(state.draft?.branches) && state.draft.branches.some((b: TConfigurationValue) => b?.watch);
+    return <div className="ap-replace">
+        <div className="ap-field-text">
+            <span className="ap-field-label">Replacing a session</span>
+            <span className="ap-field-key">recycle.replace</span>
+            <span className="ap-field-help">When a watched branch gets a new commit.{watched ? '' : ' No rule watches a branch: nothing is replaced.'}</span>
+        </div>
+        <div className="ap-replace-options" role="radiogroup">
+            {replaces.map(([key, text]) => <button key={key} type="button" role="radio" aria-checked={current === key}
+                className={`ap-replace-option ${current === key ? '--on' : ''}`}
+                onClick={() => state.change('recycle.replace', key === 'overlap' ? undefined : key)}>
+                <span className="ap-radio" />
+                <span className="ap-replace-text"><span className="mono">{key}{key === 'overlap' && <small> default</small>}</span><span>{text}</span></span>
+            </button>)}
+        </div>
+    </div>;
+};
+
+/** Forwards are the requests that go somewhere else than the session's target, checked in order */
+const Forwards = ({ state }: { state: IFormState }) => {
+    const forwards: Record<string, TConfigurationValue>[] = Array.isArray(state.draft?.forwards) ? state.draft.forwards : [];
+    const write = (next: Record<string, TConfigurationValue>[]) => state.change('forwards', next.length ? next : undefined);
+    const update = (i: number, key: string, value: string) => write(forwards.map((f, j) => j === i ? { ...f, [key]: value } : f));
+    return <section className="ap-section">
+        <div className="ap-section-head"><h2>Forwards</h2><span>Checked in order, before the target</span></div>
+        {forwards.map((forward, i) => {
+            const protocol = String(forward.protocol ?? 'http').toLowerCase();
+            const tcp = protocol === 'tcp' || protocol === 'udp';
+            return <div key={i} className="ap-forward">
+                <span className="ap-protocol">{protocol.toUpperCase()}</span>
+                {tcp ? <>
+                    <label className="ad-field"><span className="ap-field-key">Port of Polo</span>
+                        <input className="ad-input" value={forward.source_port ?? ''} onChange={e => update(i, 'source_port', e.target.value)} /></label>
+                    <IconArrowRight className="icon ap-forward-arrow" />
+                    <label className="ad-field --grow"><span className="ap-field-key">Goes to</span>
+                        <span className="ap-forward-pair">
+                            <input className="ad-input" value={forward.destination_host ?? ''} placeholder="127.0.0.1" onChange={e => update(i, 'destination_host', e.target.value)} />
+                            <input className="ad-input" value={forward.destination_port ?? ''} placeholder="{{port}}" onChange={e => update(i, 'destination_port', e.target.value)} />
+                        </span></label>
+                </> : <>
+                    <label className="ad-field --grow"><span className="ap-field-key">Path pattern</span>
+                        <input className="ad-input" value={forward.pattern ?? ''} spellCheck={false} onChange={e => update(i, 'pattern', e.target.value)} /></label>
+                    <IconArrowRight className="icon ap-forward-arrow" />
+                    <label className="ad-field --grow"><span className="ap-field-key">Goes to</span>
+                        <input className="ad-input" value={forward.to ?? ''} spellCheck={false} onChange={e => update(i, 'to', e.target.value)} /></label>
+                </>}
+                <button type="button" className="ad-square" title="Delete the forward" onClick={() => write(forwards.filter((_, j) => j !== i))}><IconTrash className="icon" /></button>
+            </div>;
+        })}
+        <div className="ap-forward-adds">
+            <button type="button" className="ap-add" onClick={() => write([...forwards, { pattern: '', to: '' }])}><IconPlus className="icon" />Path forward</button>
+            <button type="button" className="ap-add" onClick={() => write([...forwards, { protocol: 'tcp', source_port: '', destination_host: '127.0.0.1', destination_port: '' }])}>
+                <IconPlus className="icon" />TCP port</button>
+        </div>
+    </section>;
+};
+
+/** Yaml is the application as its file writes it */
+const Yaml = ({ detail }: { detail: IApplicationConfiguration }) => {
+    const lines = detail.yaml.replace(/\n$/, '').split('\n');
+    return <div className="ap-yaml">
+        <div className="ap-yaml-head">
+            <span className="mono">{detail.file} · applications › {detail.name}</span>
+            <span className="ap-yaml-saved">As saved</span>
+            <button type="button" className="ad-btn" onClick={() => navigator.clipboard?.writeText(detail.yaml)}><IconCopy className="icon" />Copy</button>
+        </div>
+        <pre className="ap-yaml-code">{lines.map((line, i) => <span key={i} className="ap-yaml-line"><span className="ap-yaml-number">{i + 1}</span>{line}{'\n'}</span>)}</pre>
+    </div>;
+};
+
+export default ApplicationsPage;
