@@ -209,3 +209,26 @@ func TestEachFileIsReadOnce(t *testing.T) {
 		t.Errorf("%d applications loaded, want 1", len(applications))
 	}
 }
+
+// Of several global sections the last one read applies, as before, but no longer silently
+func TestSeveralGlobalSectionsAreWarnedAbout(t *testing.T) {
+	root, _, log, folder := loadFiles(t, map[string]string{
+		"a.yml":  "global:\n  port: 7001\n  max_concurrent_sessions: 3\n",
+		"b.yaml": "global:\n  port: 7002\n",
+		"c.yml":  "applications:" + fmt.Sprintf(validApplication, "web", "web"),
+	})
+	if root.Global.Port != 7002 || root.Global.MaxConcurrentSessions != 10 {
+		t.Errorf("global = port %d, max_concurrent_sessions %d; want b.yaml's whole (7002, the default 10)",
+			root.Global.Port, root.Global.MaxConcurrentSessions)
+	}
+	a, b := filepath.Join(folder, "a.yml"), filepath.Join(folder, "b.yaml")
+	want := "global: is in 2 files (" + a + ", " + b + "): it does not merge, the last one read (" + b + ") replaces the others whole"
+	if !strings.Contains(log, want) {
+		t.Errorf("the log lacks %q:\n%s", want, log)
+	}
+
+	_, _, log, _ = loadFiles(t, map[string]string{"a.yml": "global:\n  port: 7001\n", "c.yml": "applications:" + fmt.Sprintf(validApplication, "web", "web")})
+	if strings.Contains(log, "does not merge") {
+		t.Errorf("a warning about a single global section:\n%s", log)
+	}
+}

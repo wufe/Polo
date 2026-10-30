@@ -70,7 +70,7 @@ func getYamlFiles(root string, logger logging.Logger) []string {
 }
 
 // uniqueFiles leaves out the files listed already: the two folders may be one (POLO_CWD set to
-// the configuration folder), or a link lead to a file of the other, whose applications would
+// the configuration folder), or a link leads to a file of the other, whose applications would
 // then be loaded twice
 func uniqueFiles(files []string) []string {
 	seen := map[string]bool{}
@@ -94,6 +94,8 @@ func unmarshalConfigurations(files []string, applicationBuilder *models.Applicat
 		ApplicationConfigurations: []*models.ApplicationConfiguration{},
 	}
 	applications := []*models.Application{}
+	// The files with a global section: the last one read replaces the others whole
+	globalFiles := []string{}
 	for _, file := range files {
 		logger.Infof("Found configuration file %s", file)
 		root, err := UnmarshalConfiguration(file, applicationBuilder, logger)
@@ -102,6 +104,7 @@ func unmarshalConfigurations(files []string, applicationBuilder *models.Applicat
 		}
 		if !reflect.DeepEqual(root.Global, models.GlobalConfiguration{}) {
 			rootConfiguration.Global = root.Global
+			globalFiles = append(globalFiles, file)
 		}
 		if root.ApplicationConfigurations != nil {
 			for _, conf := range root.ApplicationConfigurations {
@@ -114,6 +117,11 @@ func unmarshalConfigurations(files []string, applicationBuilder *models.Applicat
 				}
 			}
 		}
+	}
+
+	if len(globalFiles) > 1 {
+		logger.Warnf("global: is in %d files (%s): it does not merge, the last one read (%s) replaces the others whole",
+			len(globalFiles), strings.Join(globalFiles, ", "), globalFiles[len(globalFiles)-1])
 	}
 
 	// A host has one main application: the first one that lists it in default_hosts

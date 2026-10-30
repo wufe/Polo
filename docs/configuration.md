@@ -27,7 +27,8 @@ not a configuration of Polo (`pnpm-lock.yaml`, a compose file): Polo skips it, w
 - **Applications add up**: each file may list some, and Polo serves all of them. Polo tells them apart by
   `name`.
 - **`global:` does not merge**: the last file read that has a `global:` section replaces the earlier ones
-  whole. Keep it in one file.
+  whole. Keep it in one file: when more than one has it, Polo warns, naming the files and the one that
+  applies.
 - **A YAML syntax error skips the file whole**, its `global:` too. The error is in the log.
 - **An application that fails validation is left out alone** (no `name`, no `remote`, no start
   command, an invalid `test` regex, an unknown `recycle.replace` or `access`, a `forwards` pattern
