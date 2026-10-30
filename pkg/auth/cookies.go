@@ -23,6 +23,20 @@ func sign(secret []byte, v interface{}) (string, error) {
 	return base64.RawURLEncoding.EncodeToString(payload) + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
 }
 
+// peek decodes a value written by sign into v, without checking its signature: what it says
+// is a claim, until verify confirms it
+func peek(value string, v interface{}) error {
+	encodedPayload, _, found := strings.Cut(value, ".")
+	if !found {
+		return errBadCookie
+	}
+	payload, err := base64.RawURLEncoding.DecodeString(encodedPayload)
+	if err != nil {
+		return errBadCookie
+	}
+	return json.Unmarshal(payload, v)
+}
+
 // verify decodes a value written by sign into v, checking its signature
 func verify(secret []byte, value string, v interface{}) error {
 	encodedPayload, encodedSignature, found := strings.Cut(value, ".")

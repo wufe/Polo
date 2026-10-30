@@ -3,12 +3,13 @@ import { useNavigate } from 'react-router-dom';
 import { APIError, APIRequestResult } from '@polo/common/api/common';
 import { retrieveCommitAPI } from '@polo/common/api/applications';
 import { useClipboard } from '@polo/common/components/hooks/use-clipboard';
-import { useMe } from '@polo/common/state/me';
+import { builds, useAuthMethods, useMe } from '@polo/common/state/me';
 import { useFetchApplication, useGraph, useSessionActions, useStatus } from '@polo/common/state/queries';
 import { IGraphCommit, ISession } from '@polo/common/state/types';
 import { Board } from './board';
 import {
-    IconAlertTriangle, IconArrowsExchange, IconBox, IconBrandGit, IconCheck, IconClockOff, IconFileText, IconLogin, IconTrash,
+    IconAlertTriangle, IconArrowRight, IconArrowsExchange, IconBox, IconBrandGit, IconCheck, IconClockOff, IconFileText, IconLogin,
+    IconShield, IconTrash,
 } from './icons';
 import { MenuTarget, SessionMenu } from './menu';
 import { boardRows, boardSession, colors, IBoardSession, refModels, short } from './model';
@@ -44,7 +45,8 @@ export const HomePage = () => {
     const { data: me } = useMe();
     const actions = useSessionActions();
     const fetchApplication = useFetchApplication();
-    const builder = !me || me.role === 'builder';
+    const builder = builds(me);
+    const { data: methods } = useAuthMethods();
     // The sidebar is not ready yet: it shows with ?sidebar only
     const sidebar = useMemo(() => new URLSearchParams(location.search).has('sidebar'), []);
 
@@ -229,6 +231,11 @@ export const HomePage = () => {
                 onFetch={fetchNow} />
 
             <div className="ph-content">
+                {methods?.setup && builder && <a className="ph-notice ph-setup" href="/_polo_/auth/setup">
+                    <IconShield className="icon" />
+                    <span className="grow">No admin yet: Polo’s log has the code that creates one.</span>
+                    <span className="ph-setup-go">Create the admin<IconArrowRight className="icon" /></span>
+                </a>}
                 {!application && <div className="ph-empty">No applications are configured.</div>}
                 {application && <>
                     <div className="ph-head">

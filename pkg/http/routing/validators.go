@@ -75,7 +75,7 @@ func (h *Handler) helperValidators(header http.Header, version string, session *
 	if etag != "" {
 		header.Set("ETag", etag)
 	}
-	if h.authEnabled && !h.SessionIsPublic(session) {
+	if h.authEnabled() && !h.SessionIsPublic(session) {
 		header.Set("Cache-Control", "private, no-cache")
 	} else {
 		header.Set("Cache-Control", "no-cache")

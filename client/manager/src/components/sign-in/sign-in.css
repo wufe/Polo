@@ -192,3 +192,12 @@
 @media (prefers-reduced-motion: reduce) {
     .si-graph .si-ring.--building, .si-spin, .si-field.--error { animation: none; }
 }
+
+/* The setup of the first admin */
+.si-field:focus-within:not(.--error):not(.--ok) { border-color: #9b3c41; box-shadow: 0 0 0 4px rgba(155, 60, 65, 0.18); }
+.si-field:focus-within:not(.--error):not(.--ok) .si-key { color: #e09a9a; }
+.si-check { display: flex; gap: 10px; align-items: flex-start; font-size: 14px; line-height: 1.45; color: #d6d0d6; cursor: pointer; }
+.si-check input { margin: 3px 0 0; accent-color: #9b3c41; }
+.si-check small { display: block; margin-top: 3px; font-size: 13px; color: #8b828b; }
+.si-link { margin-top: -12px; font-size: 13px; color: #a199a1; text-decoration: underline; text-underline-offset: 3px; }
+.si-link:hover { color: #f2f0f2; }

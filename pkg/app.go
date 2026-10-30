@@ -150,7 +150,7 @@ func NewApp(options AppOptions) *App {
 	routingHandler := routing.NewHandler(environment, &configuration.Global, proxyHandler, sessionStorage, applicationStorage, queryService, requestService, staticService, logger)
 	health := services.NewHealth()
 	// A broken auth configuration stops Polo: it must not start open by mistake
-	authenticator, err := auth.New(configuration.Global.Auth, logger)
+	authenticator, err := auth.New(configuration.Global.Auth, database, logger)
 	if err != nil {
 		logger.Fatalf("Authentication: %s", err)
 	}
@@ -168,11 +168,11 @@ func NewApp(options AppOptions) *App {
 		return session.GetStatus(), routingHandler.SessionIsPublic(session), true
 	})
 	// The applications that are not public (access) ask for a sign-in once routed
-	routingHandler.WithAuth(authenticator.Enabled(), authenticator.Challenge)
+	routingHandler.WithAuth(authenticator.Enabled, authenticator.PublicByDefault, authenticator.Challenge)
 	restHandler := rest.NewHandler(environment, staticService, routingHandler, proxyHandler, queryService, requestService, graphService, notesService, hub, health, authenticator, logger)
 	webhooks.NewHandler(configuration.Global.Webhooks, applicationStorage, sessionStorage, mediator, logger).Register(restHandler.Router)
 	if configuration.Global.MCP.Enabled {
-		mcp.NewHandler(notesService, applicationStorage, authenticator.Enabled()).Register(restHandler.Router)
+		mcp.NewHandler(notesService, applicationStorage, authenticator.Enabled).Register(restHandler.Router)
 		logger.Infof("MCP server at %s", mcp.Path)
 	}
 	integrationsHandler := integrations.NewHandler(configuration, queryService, environment, logger)
@@ -195,6 +195,8 @@ func NewApp(options AppOptions) *App {
 		CommandRunner:       commandRunner,
 		Events:              hub,
 		Notes:               notesService,
+		Auth:                authenticator,
+		Folder:              environment.GetExecutableFolder(),
 		Logger:              logger,
 
 		SessionBuildWorker:       background.NewSessionBuildWorker(&configuration.Global, applicationStorage, sessionStorage, mediator, sessionBuilder, logger, runtimes, portRetriever),

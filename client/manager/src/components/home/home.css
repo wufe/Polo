@@ -362,6 +362,10 @@ body:has(> #app > .ph) { background: #18171a; }
 .ph-notice.--fail:hover { background: #2a2224; }
 .ph-notice .icon { width: 17px; height: 17px; flex: none; }
 .ph-notice .grow { flex: 1; }
+a.ph-notice { text-decoration: none; }
+.ph-setup { margin-bottom: 20px; }
+.ph-setup .ph-setup-go { display: flex; align-items: center; gap: 6px; color: var(--text); font-weight: 600; }
+.ph-setup .ph-setup-go .icon { width: 15px; height: 15px; }
 .ph-notice .go { font-weight: 600; white-space: nowrap; }
 .ph-progress { display: flex; flex-direction: column; gap: 8px; }
 .ph-progress .head { display: flex; justify-content: space-between; gap: 10px; font-size: 13px; font-weight: 600; }

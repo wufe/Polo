@@ -33,9 +33,11 @@ type Handler struct {
 	// publicHelper shows the helper to visitors who did not sign in (auth.public_helper)
 	publicHelper bool
 	// publicSessions opens the applications without an access of their own to visitors
-	// (auth.public_sessions); authEnabled and challenge come from the authenticator (access.go)
+	// (auth.public_sessions); authEnabled, publicByDefault and challenge come from the
+	// authenticator (access.go)
 	publicSessions     bool
-	authEnabled        bool
+	authEnabled        func() bool
+	publicByDefault    func() bool
 	challenge          http.HandlerFunc
 	proxy              *proxy.Handler
 	sessionStorage     *storage.Session
@@ -53,6 +55,8 @@ func NewHandler(environment utils.Environment, global *models.GlobalConfiguratio
 		trusted:            trustedProxies(global.TrustedProxies, logger),
 		publicHelper:       global.Auth.PublicHelper,
 		publicSessions:     global.Auth.PublicSessions,
+		authEnabled:        func() bool { return false },
+		publicByDefault:    func() bool { return false },
 		isDev:              environment.IsDev(),
 		proxy:              proxy,
 		sessionStorage:     sessionStorage,
@@ -385,7 +389,7 @@ func (h *Handler) buildSessionEnhancerProxy(session *models.Session) proxy.Build
 				return nil
 			}
 			// Only signed-in people see it (access): no shared cache keeps it
-			if h.authEnabled && !h.SessionIsPublic(session) {
+			if h.authEnabled() && !h.SessionIsPublic(session) {
 				r.Header.Set("Cache-Control", privateCacheControl(r.Header.Get("Cache-Control")))
 			}
 			if !strings.Contains(r.Header.Get("Content-Type"), "text/html") {

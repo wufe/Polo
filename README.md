@@ -80,9 +80,24 @@ applications:
 
 ***
 
+## Signing in
+
+Polo is open to everybody until it has an admin, as it always was. Meanwhile it prints a setup code in
+its log when it starts (and writes it in the file `setup-code`, next to `polo.db`):
+
+```
+INFO  No admin yet: create one at http://127.0.0.1:8888/_polo_/auth/setup with the code 7KQ2-M9XD-4TPH
+```
+
+Whoever has the code creates the first admin there, with a name and a password. From then on Polo asks
+for a sign-in: the users of Polo with their name and password, CI with tokens, people with an identity
+provider (OIDC). See [Sign-in](docs/configuration.md#sign-in-auth).
+
+***
+
 ## Private and public applications
 
-With a sign-in (`global.auth`: tokens or OIDC), `auth.public_sessions` decides whether people who did
+With a sign-in (users, or `global.auth`: tokens or OIDC), `auth.public_sessions` decides whether people who did
 not sign in may use the applications. An application, or one of its branches, decides for itself
 with `access`: `signed_in` asks them to sign in first (its pages, its smart URLs, its main branch and
 its build pages, and no shared cache keeps what it answers), `public` opens it to them:

@@ -10,11 +10,12 @@ import (
 
 	"github.com/wufe/polo/pkg/logging"
 	"github.com/wufe/polo/pkg/models"
+	"github.com/wufe/polo/pkg/storage"
 )
 
 func newTestAuthenticator(t *testing.T, conf models.AuthConfiguration) *Authenticator {
 	t.Helper()
-	a, err := New(conf, logging.Discard())
+	a, err := New(conf, storage.NewMemoryDB(), logging.Discard())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,12 +86,12 @@ func TestTokensAndSecretsFromTheEnvironment(t *testing.T) {
 func TestBrokenConfigurationsAreRefused(t *testing.T) {
 	for name, conf := range map[string]models.AuthConfiguration{
 		"short token":   {Tokens: []models.AuthToken{{Name: "ci", Token: "short"}}},
-		"unknown role":  {Tokens: []models.AuthToken{{Name: "ci", Token: "0123456789abcdef0123", Role: "admin"}}},
+		"unknown role":  {Tokens: []models.AuthToken{{Name: "ci", Token: "0123456789abcdef0123", Role: "superuser"}}},
 		"short secret":  {Tokens: []models.AuthToken{{Name: "ci", Token: "0123456789abcdef0123"}}, CookieSecret: "short"},
 		"oidc, no id":   {OIDC: &models.OIDCConfiguration{Issuer: "https://id.example.com", RedirectURL: "https://p/cb"}},
 		"missing token": {Tokens: []models.AuthToken{{Name: "ci", Token: "${POLO_UNSET_VARIABLE}"}}},
 	} {
-		if _, err := New(conf, logging.Discard()); err == nil {
+		if _, err := New(conf, storage.NewMemoryDB(), logging.Discard()); err == nil {
 			t.Errorf("%s: accepted", name)
 		}
 	}

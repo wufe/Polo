@@ -10,7 +10,13 @@ import "net/http"
 // CanBuild tells whether the sender of the request may create and delete sessions
 func CanBuild(r *http.Request) bool {
 	identity := FromRequest(r)
-	return identity != nil && identity.Role == Builder
+	return identity != nil && identity.Role.Builds()
+}
+
+// CanAdminister tells whether the sender of the request may manage the users: an admin
+func CanAdminister(r *http.Request) bool {
+	identity := FromRequest(r)
+	return identity != nil && identity.Role == Admin
 }
 
 // CanReadApplicationLogs tells whether the sender of the request may read the logs of the

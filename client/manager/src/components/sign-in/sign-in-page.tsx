@@ -1,17 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { IconAlertCircle, IconArrowRight, IconCheck, IconEye, IconEyeOff, IconKey, IconLogin, PoloMark } from '../home/icons';
+import { IAuthMethods } from '@polo/common/state/me';
+import {
+    IconAlertCircle, IconArrowRight, IconCheck, IconEye, IconEyeOff, IconKey, IconLock, IconLogin, IconUser, PoloMark,
+} from '../home/icons';
 import './sign-in.css';
-
-/** What Polo offers (GET /_polo_/auth/methods) */
-interface IMethods {
-    tokens  : boolean;
-    oidc    : boolean;
-    provider: string;
-}
 
 // What a failed sign-in comes back with (?error=…): Polo sends codes, never text
 const failures: Record<string, string> = {
     token      : 'That token wasn’t accepted. Check it and try again.',
+    password   : 'That name and password weren’t accepted. Check them and try again.',
     expired    : 'The sign-in expired. Try again.',
     refused    : 'The identity provider refused the sign-in.',
     unreachable: 'The identity provider cannot be reached right now.',
@@ -21,75 +18,54 @@ const failures: Record<string, string> = {
     not_allowed: 'This account may not use this Polo.',
 };
 
+// What a failed setup answers (reason)
+const setupFailures: Record<string, string> = {
+    invalid_code : 'That isn’t the code in Polo’s log. Check it and try again.',
+    invalid_name : 'A name has 1 to 64 characters, without spaces around it.',
+    weak_password: 'A password has 10 characters at least.',
+    name_taken   : 'Another user has that name.',
+    done         : 'Polo has its admin already: sign in.',
+    failed       : 'The admin could not be created: Polo’s log says why.',
+    mismatch     : 'The two passwords differ.',
+};
+
 type TStatus = 'idle' | 'checking' | 'ok' | 'error';
 
-/**
- * SignInPage is /_polo_/auth/login (design: Polo Sign In): an access token, or the identity
- * provider (OIDC), then back to where the visit started (?next=, checked by Polo).
- */
-export const SignInPage = () => {
-    const query = useMemo(() => new URLSearchParams(location.search), []);
-    const next = query.get('next') ?? '/_polo_/';
-    const failure = query.get('error');
-    const detail = query.get('detail');
-    const [methods, setMethods] = useState<IMethods | null>(null);
-    const [token, setToken] = useState('');
-    const [show, setShow] = useState(false);
-    const [focus, setFocus] = useState(false);
-    const [status, setStatus] = useState<TStatus>(failure === 'token' ? 'error' : 'idle');
-    const [shake, setShake] = useState(0);
-    const input = useRef<HTMLInputElement>(null);
+const noMethods: IAuthMethods = { tokens: true, oidc: false, password: false, setup: false, provider: '' };
 
+/** useMethods reads what Polo offers; on failure, the token form */
+function useMethods(title: string) {
+    const [methods, setMethods] = useState<IAuthMethods | null>(null);
     useEffect(() => {
-        document.title = 'Sign in · Polo';
+        document.title = `${title} · Polo`;
         fetch('/_polo_/auth/methods', { credentials: 'same-origin' })
             .then(r => r.json())
             .then(body => setMethods(body.result))
-            .catch(() => setMethods({ tokens: true, oidc: false, provider: '' }));
-    }, []);
-    useEffect(() => {
-        if (methods?.tokens) setTimeout(() => input.current?.focus(), 50);
-    }, [methods]);
+            .catch(() => setMethods(noMethods));
+    }, [title]);
+    return methods;
+}
 
-    const submit = async (e: React.FormEvent) => {
-        e.preventDefault();
-        if (!token.trim() || status === 'checking' || status === 'ok') return;
-        setStatus('checking');
-        try {
-            const response = await fetch('/_polo_/auth/token', {
-                method: 'POST',
-                credentials: 'same-origin',
-                headers: { Accept: 'application/json' },
-                body: new URLSearchParams({ token: token.trim(), next }),
-            });
-            if (response.ok) {
-                const body = await response.json();
-                setStatus('ok');
-                setTimeout(() => location.assign(body.result?.next ?? '/_polo_/'), 450);
-                return;
-            }
-        } catch {
-            // Polo did not answer: the same as a refusal, try again
-        }
-        setStatus('error');
-        setShake(s => s + 1);
-        setTimeout(() => {
-            input.current?.focus();
-            input.current?.select();
-        }, 30);
-    };
+/** post sends a form to Polo's sign-in routes, asking for JSON: the next page, or the reason it failed */
+async function post(path: string, form: Record<string, string>): Promise<{ next?: string; reason?: string }> {
+    try {
+        const response = await fetch(path, {
+            method: 'POST',
+            credentials: 'same-origin',
+            headers: { Accept: 'application/json' },
+            body: new URLSearchParams(form),
+        });
+        const body = await response.json().catch(() => ({}));
+        return response.ok ? { next: body.result?.next ?? '/_polo_/' } : { reason: body.reason ?? 'failed' };
+    } catch {
+        // Polo did not answer: the same as a refusal, try again
+        return { reason: 'failed' };
+    }
+}
 
-    const busy = status === 'checking', ok = status === 'ok', empty = !token.trim();
-    const tokenError = status === 'error';
-    const otherError = failure && failure !== 'token' ? failures[failure] ?? 'The sign-in failed. Try again.' : null;
-    const subtitle = !methods ? '' : methods.tokens && methods.oidc ? `Continue with ${methods.provider}, or paste an access token.`
-        : methods.oidc ? `Continue with ${methods.provider} to see the sessions.` : 'Paste your access token to see the sessions.';
-    const field = tokenError ? '--error' : ok ? '--ok' : focus ? '--focus' : '';
-    const button = ok ? { label: 'Signed in', cls: '--ok', icon: <IconCheck className="icon" /> }
-        : busy ? { label: 'Checking', cls: '--busy', icon: null }
-        : { label: 'Sign in', cls: empty ? '--empty' : '', icon: <IconArrowRight className="icon" /> };
-
-    return <div className="si-page" data-screen-label="Sign in">
+/** Frame is the sign-in pages: the wordmark on the art, the card beside it */
+const Frame = ({ label, children }: { label: string; children: React.ReactNode }) =>
+    <div className="si-page" data-screen-label={label}>
         <div className="si-art">
             <PoloMark width={28} />
             <Graph />
@@ -100,49 +76,232 @@ export const SignInPage = () => {
         </div>
 
         <div className="si-side">
-            <div className="si-card">
-                <div className="si-head">
-                    <h1>Sign in</h1>
-                    <span className="si-sub">{subtitle}</span>
-                </div>
-
-                {otherError && <span role="alert" className="si-alert">
-                    <IconAlertCircle className="icon" />{otherError}{failure === 'refused' && detail ? ` (${detail})` : ''}
-                </span>}
-
-                {methods?.oidc && <a className="si-provider" href={`/_polo_/auth/oidc?next=${encodeURIComponent(next)}`}>
-                    <IconLogin className="icon" />Continue with {methods.provider}
-                </a>}
-                {methods?.oidc && methods.tokens && <span className="si-or">or</span>}
-
-                {methods?.tokens && <form className="si-form" onSubmit={submit}>
-                    <div className="si-field-group">
-                        <label htmlFor="polo-token">Access token</label>
-                        <div className={`si-field ${field}`} key={tokenError ? `shake-${shake}` : 'field'}>
-                            <IconKey className="icon si-key" />
-                            <input id="polo-token" ref={input} type={show ? 'text' : 'password'} value={token} disabled={busy || ok}
-                                onChange={e => { setToken(e.target.value); if (tokenError) setStatus('idle'); }}
-                                onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
-                                autoComplete="current-password" spellCheck={false} placeholder="polo_••••••••••••"
-                                className={show || empty ? '' : '--masked'} aria-invalid={tokenError} />
-                            <button type="button" className="si-show" onClick={() => setShow(!show)} title={show ? 'Hide token' : 'Show token'}
-                                aria-label={show ? 'Hide the token' : 'Show the token'}>
-                                {show ? <IconEyeOff className="icon" /> : <IconEye className="icon" />}
-                            </button>
-                        </div>
-                        {tokenError && <span role="alert" className="si-error"><IconAlertCircle className="icon" />{failures.token}</span>}
-                    </div>
-                    <button type="submit" className={`si-submit ${button.cls}`} disabled={empty || busy || ok}>
-                        {busy && <span className="si-spin" />}
-                        {button.label}
-                        {button.icon}
-                    </button>
-                </form>}
-            </div>
-
+            <div className="si-card">{children}</div>
             <div className="si-powered">Powered by&nbsp;<b>@wufe/polo</b></div>
         </div>
     </div>;
+
+/** Field is a labelled input of the sign-in pages; secret ones can be shown */
+const Field = (p: {
+    id: string; label: string; icon: React.ReactNode; value: string; onChange: (value: string) => void; disabled?: boolean;
+    secret?: boolean; error?: boolean; ok?: boolean; placeholder?: string; autoComplete?: string; inputRef?: React.Ref<HTMLInputElement>;
+    shake?: number;
+}) => {
+    const [show, setShow] = useState(false);
+    const masked = p.secret && !show;
+    const state = p.error ? '--error' : p.ok ? '--ok' : '';
+    return <div className="si-field-group">
+        <label htmlFor={p.id}>{p.label}</label>
+        <div className={`si-field ${state}`} key={p.error ? `shake-${p.shake ?? 0}` : 'field'}>
+            {p.icon}
+            <input id={p.id} ref={p.inputRef} type={masked ? 'password' : 'text'} value={p.value} disabled={p.disabled}
+                onChange={e => p.onChange(e.target.value)} autoComplete={p.autoComplete} spellCheck={false} placeholder={p.placeholder}
+                className={masked && p.value ? '--masked' : ''} aria-invalid={p.error} />
+            {p.secret && <button type="button" className="si-show" onClick={() => setShow(!show)} title={show ? 'Hide' : 'Show'}
+                aria-label={show ? `Hide the ${p.label.toLowerCase()}` : `Show the ${p.label.toLowerCase()}`}>
+                {show ? <IconEyeOff className="icon" /> : <IconEye className="icon" />}
+            </button>}
+        </div>
+    </div>;
+};
+
+/** Submit is the button of a sign-in form, as its status says */
+const Submit = ({ status, empty, label }: { status: TStatus; empty: boolean; label: string }) => {
+    const busy = status === 'checking', ok = status === 'ok';
+    const button = ok ? { label: 'Signed in', cls: '--ok', icon: <IconCheck className="icon" /> }
+        : busy ? { label: 'Checking', cls: '--busy', icon: null }
+        : { label, cls: empty ? '--empty' : '', icon: <IconArrowRight className="icon" /> };
+    return <button type="submit" className={`si-submit ${button.cls}`} disabled={empty || busy || ok}>
+        {busy && <span className="si-spin" />}
+        {button.label}
+        {button.icon}
+    </button>;
+};
+
+/** useForm keeps the status of a form, shakes it when refused, and follows Polo to the next page */
+function useForm() {
+    const [status, setStatus] = useState<TStatus>('idle');
+    const [shake, setShake] = useState(0);
+    const send = async (path: string, form: Record<string, string>, refused: (reason: string) => void) => {
+        if (status === 'checking' || status === 'ok') return;
+        setStatus('checking');
+        const { next, reason } = await post(path, form);
+        if (next) {
+            setStatus('ok');
+            setTimeout(() => location.assign(next), 450);
+            return;
+        }
+        setStatus('error');
+        setShake(s => s + 1);
+        refused(reason ?? 'failed');
+    };
+    return { status, setStatus, shake, send };
+}
+
+/**
+ * SignInPage is /_polo_/auth/login (design: Polo Sign In): a name and a password, an access token, or
+ * the identity provider (OIDC), then back to where the visit started (?next=, checked by Polo).
+ */
+export const SignInPage = () => {
+    const query = useMemo(() => new URLSearchParams(location.search), []);
+    const next = query.get('next') ?? '/_polo_/';
+    const failure = query.get('error');
+    const detail = query.get('detail');
+    const methods = useMethods('Sign in');
+
+    const otherError = failure && failure !== 'token' && failure !== 'password' ? failures[failure] ?? 'The sign-in failed. Try again.' : null;
+    const ways = [methods?.password && 'your name and password', methods?.tokens && 'an access token'].filter(Boolean).join(', or ');
+    const subtitle = !methods ? ''
+        : methods.oidc && ways ? `Continue with ${methods.provider}, or use ${ways}.`
+        : methods.oidc ? `Continue with ${methods.provider} to see the sessions.`
+        : methods.password ? `Use ${ways} to see the sessions.` : 'Paste your access token to see the sessions.';
+
+    return <Frame label="Sign in">
+        <div className="si-head">
+            <h1>Sign in</h1>
+            <span className="si-sub">{subtitle}</span>
+        </div>
+
+        {otherError && <span role="alert" className="si-alert">
+            <IconAlertCircle className="icon" />{otherError}{failure === 'refused' && detail ? ` (${detail})` : ''}
+        </span>}
+
+        {methods?.oidc && <a className="si-provider" href={`/_polo_/auth/oidc?next=${encodeURIComponent(next)}`}>
+            <IconLogin className="icon" />Continue with {methods.provider}
+        </a>}
+        {methods?.oidc && (methods.password || methods.tokens) && <span className="si-or">or</span>}
+        {methods?.password && <PasswordForm next={next} failed={failure === 'password'} />}
+        {methods?.password && methods.tokens && <span className="si-or">or</span>}
+        {methods?.tokens && <TokenForm next={next} failed={failure === 'token'} focus={!methods.password} />}
+        {methods?.setup && <a className="si-link" href="/_polo_/auth/setup">No admin yet? Create it with the code of Polo’s log</a>}
+    </Frame>;
+};
+
+/** PasswordForm signs a user of Polo in, with their name and password */
+const PasswordForm = ({ next, failed }: { next: string; failed: boolean }) => {
+    const [name, setName] = useState('');
+    const [password, setPassword] = useState('');
+    const { status, setStatus, shake, send } = useForm();
+    const nameInput = useRef<HTMLInputElement>(null);
+    const passwordInput = useRef<HTMLInputElement>(null);
+    useEffect(() => { setTimeout(() => nameInput.current?.focus(), 50); }, []);
+    useEffect(() => { if (failed) setStatus('error'); }, [failed]);
+
+    const empty = !name.trim() || !password;
+    const error = status === 'error';
+    const change = (set: (value: string) => void) => (value: string) => { set(value); if (error) setStatus('idle'); };
+    const submit = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (empty) return;
+        send('/_polo_/auth/password', { name: name.trim(), password, next }, () => setTimeout(() => {
+            passwordInput.current?.focus();
+            passwordInput.current?.select();
+        }, 30));
+    };
+    const busy = status === 'checking' || status === 'ok';
+    return <form className="si-form" onSubmit={submit}>
+        <Field id="polo-name" label="Name" icon={<IconUser className="icon si-key" />} value={name} onChange={change(setName)}
+            disabled={busy} error={error} ok={status === 'ok'} shake={shake} autoComplete="username" inputRef={nameInput} />
+        <Field id="polo-password" label="Password" icon={<IconLock className="icon si-key" />} value={password} onChange={change(setPassword)}
+            disabled={busy} error={error} ok={status === 'ok'} shake={shake} secret autoComplete="current-password" inputRef={passwordInput} />
+        {error && <span role="alert" className="si-error"><IconAlertCircle className="icon" />{failures.password}</span>}
+        <Submit status={status} empty={empty} label="Sign in" />
+    </form>;
+};
+
+/** TokenForm signs in with an access token (global.auth.tokens) */
+const TokenForm = ({ next, failed, focus }: { next: string; failed: boolean; focus: boolean }) => {
+    const [token, setToken] = useState('');
+    const { status, setStatus, shake, send } = useForm();
+    const input = useRef<HTMLInputElement>(null);
+    useEffect(() => { if (focus) setTimeout(() => input.current?.focus(), 50); }, [focus]);
+    useEffect(() => { if (failed) setStatus('error'); }, [failed]);
+
+    const empty = !token.trim();
+    const error = status === 'error';
+    const submit = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (empty) return;
+        send('/_polo_/auth/token', { token: token.trim(), next }, () => setTimeout(() => {
+            input.current?.focus();
+            input.current?.select();
+        }, 30));
+    };
+    return <form className="si-form" onSubmit={submit}>
+        <Field id="polo-token" label="Access token" icon={<IconKey className="icon si-key" />} value={token}
+            onChange={value => { setToken(value); if (error) setStatus('idle'); }} disabled={status === 'checking' || status === 'ok'}
+            error={error} ok={status === 'ok'} shake={shake} secret autoComplete="current-password" placeholder="polo_••••••••••••" inputRef={input} />
+        {error && <span role="alert" className="si-error"><IconAlertCircle className="icon" />{failures.token}</span>}
+        <Submit status={status} empty={empty} label="Sign in" />
+    </form>;
+};
+
+/**
+ * SetupPage is /_polo_/auth/setup: while Polo has no admin, the code Polo printed in its log (and wrote in
+ * its folder) creates the first one, who is then signed in. A Polo open to everybody can keep its
+ * applications public: the manager asks for a sign-in from then on.
+ */
+export const SetupPage = () => {
+    const methods = useMethods('Create the admin');
+    const [code, setCode] = useState('');
+    const [name, setName] = useState('');
+    const [password, setPassword] = useState('');
+    const [again, setAgain] = useState('');
+    const [keepPublic, setKeepPublic] = useState(true);
+    const [reason, setReason] = useState<string | null>(null);
+    const { status, setStatus, shake, send } = useForm();
+    const codeInput = useRef<HTMLInputElement>(null);
+    useEffect(() => { if (methods?.setup) setTimeout(() => codeInput.current?.focus(), 50); }, [methods]);
+
+    // Open to everybody now: no tokens, no identity provider, no users
+    const open = methods && !methods.tokens && !methods.oidc && !methods.password;
+    const empty = !code.trim() || !name.trim() || !password || !again;
+    const busy = status === 'checking' || status === 'ok';
+    const change = (set: (value: string) => void) => (value: string) => { set(value); if (status === 'error') { setStatus('idle'); setReason(null); } };
+    const submit = (e: React.FormEvent) => {
+        e.preventDefault();
+        if (empty) return;
+        if (password !== again) {
+            setStatus('error');
+            setReason('mismatch');
+            return;
+        }
+        send('/_polo_/auth/setup', { code: code.trim(), name: name.trim(), password, public: open && keepPublic ? 'true' : 'false' }, setReason);
+    };
+    const wrong = (field: 'code' | 'name' | 'password') => status === 'error' && (
+        field === 'code' ? reason === 'invalid_code' : field === 'name' ? reason === 'invalid_name' || reason === 'name_taken'
+            : reason === 'weak_password' || reason === 'mismatch');
+
+    if (methods && !methods.setup) return <Frame label="Create the admin">
+        <div className="si-head">
+            <h1>Polo has its admin</h1>
+            <span className="si-sub">The setup is done: sign in to manage Polo.</span>
+        </div>
+        <a className="si-provider" href="/_polo_/auth/login"><IconLogin className="icon" />Sign in</a>
+    </Frame>;
+
+    return <Frame label="Create the admin">
+        <div className="si-head">
+            <h1>Create the admin</h1>
+            <span className="si-sub">Polo has no admin yet. Its log has a setup code, written in the file setup-code in Polo’s folder too: it creates the first admin.</span>
+        </div>
+        <form className="si-form" onSubmit={submit}>
+            <Field id="polo-code" label="Setup code" icon={<IconKey className="icon si-key" />} value={code} onChange={change(setCode)}
+                disabled={busy} error={wrong('code')} ok={status === 'ok'} shake={shake} placeholder="XXXX-XXXX-XXXX" autoComplete="one-time-code" inputRef={codeInput} />
+            <Field id="polo-name" label="Name" icon={<IconUser className="icon si-key" />} value={name} onChange={change(setName)}
+                disabled={busy} error={wrong('name')} ok={status === 'ok'} shake={shake} autoComplete="username" />
+            <Field id="polo-password" label="Password" icon={<IconLock className="icon si-key" />} value={password} onChange={change(setPassword)}
+                disabled={busy} error={wrong('password')} ok={status === 'ok'} shake={shake} secret autoComplete="new-password" placeholder="10 characters at least" />
+            <Field id="polo-again" label="Password, again" icon={<IconLock className="icon si-key" />} value={again} onChange={change(setAgain)}
+                disabled={busy} error={wrong('password')} ok={status === 'ok'} shake={shake} secret autoComplete="new-password" />
+            {open && <label className="si-check">
+                <input type="checkbox" checked={keepPublic} onChange={e => setKeepPublic(e.target.checked)} disabled={busy} />
+                <span>Keep the applications public<small>Polo is open to everybody now. From now on the manager asks for a sign-in; the applications stay open unless their access says otherwise.</small></span>
+            </label>}
+            {status === 'error' && reason && <span role="alert" className="si-error"><IconAlertCircle className="icon" />{setupFailures[reason] ?? setupFailures.failed}</span>}
+            <Submit status={status} empty={empty} label="Create the admin" />
+        </form>
+    </Frame>;
 };
 
 /** The branches of a repository, drawn behind the wordmark: lanes leave main, and merge back */
@@ -186,4 +345,7 @@ function graph() {
     return { segs, dots, rings };
 }
 
-export default SignInPage;
+/** The page of /_polo_/auth/…: the setup of the first admin, else the sign-in */
+const AuthPage = () => location.pathname.replace(/\/$/, '') === '/_polo_/auth/setup' ? <SetupPage /> : <SignInPage />;
+
+export default AuthPage;

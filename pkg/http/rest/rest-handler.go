@@ -57,8 +57,9 @@ func NewHandler(
 
 	router.GET("/_polo_/", h.getManager(static, proxy))
 	router.GET("/_polo_/session/*catchall", h.getManager(static, proxy))
-	// The sign-in page (global.auth): the auth middleware lets it through
+	// The sign-in page and the setup of the first admin: the auth middleware lets them through
 	router.GET("/_polo_/auth/login", h.getManager(static, proxy))
+	router.GET(auth.SetupPage, h.getManager(static, proxy))
 	router.GET("/_polo_/api/status", h.getStatusData(query))
 	router.POST("/_polo_/api/session/", h.addSession(request))
 	// TODO: Updated these routes to /sessions/failed/... after this PR gets merged

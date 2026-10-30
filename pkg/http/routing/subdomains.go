@@ -96,7 +96,7 @@ func (h *Handler) serveSubdomain(w http.ResponseWriter, r *http.Request, label s
 	}
 	// Visitors who did not sign in use the public applications only (access); where nothing
 	// answers, they learn of it only if the applications are public by default
-	if (session != nil && !h.mayVisit(r, session)) || (session == nil && visitor && !h.publicSessions) {
+	if (session != nil && !h.mayVisit(r, session)) || (session == nil && visitor && !h.defaultPublic()) {
 		h.signIn(w, r)
 		return
 	}

@@ -35,9 +35,14 @@ func (a *Authenticator) serveAuth(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"message": "Ok", "result": map[string]interface{}{
 			"tokens": len(a.tokens) > 0, "oidc": a.conf.OIDC != nil, "provider": provider,
+			"password": a.users.Count() > 0, "setup": a.setupActive(),
 		}})
 	case "token":
 		a.tokenLogin(w, r)
+	case "password":
+		a.passwordLogin(w, r)
+	case "setup":
+		a.setupAdmin(w, r)
 	case "oidc":
 		a.oidcStart(w, r)
 	case "callback":
@@ -75,7 +80,33 @@ func (a *Authenticator) tokenLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	if err := a.signIn(w, r, identity.Name, identity.Role); err != nil {
+	a.finishSignIn(w, r, identity, "", next, page)
+}
+
+// passwordLogin is POST /_polo_/auth/password (name, password, next): as tokenLogin
+func (a *Authenticator) passwordLogin(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
+	page := strings.Contains(r.Header.Get("Accept"), "application/json")
+	next := a.safeNext(r, r.PostFormValue("next"))
+	identity, stamp := a.byPassword(strings.TrimSpace(r.PostFormValue("name")), r.PostFormValue("password"))
+	if identity == nil {
+		if page {
+			writeJSON(w, http.StatusUnauthorized, map[string]string{"message": "Sign in required", "reason": "invalid_password"})
+		} else {
+			http.Redirect(w, r, signInURL(next, "password"), http.StatusSeeOther)
+		}
+		return
+	}
+	a.finishSignIn(w, r, identity, stamp, next, page)
+}
+
+// finishSignIn signs a credential in, and sends the browser on (JSON for the sign-in page)
+func (a *Authenticator) finishSignIn(w http.ResponseWriter, r *http.Request, identity *Identity, stamp string, next string, page bool) {
+	if err := a.signIn(w, r, identity, stamp); err != nil {
 		http.Error(w, "could not sign in", http.StatusInternalServerError)
 		return
 	}
@@ -101,7 +132,7 @@ func (a *Authenticator) oidcStart(w http.ResponseWriter, r *http.Request) {
 	}
 	f := flow{State: randomString(), Nonce: randomString(), Verifier: oauth2.GenerateVerifier(),
 		Next: a.safeNext(r, r.URL.Query().Get("next")), Expires: time.Now().Add(flowTTL).Unix()}
-	value, err := sign(a.secret, &f)
+	value, err := sign(a.flowKey(), &f)
 	if err != nil {
 		http.Error(w, "could not sign in", http.StatusInternalServerError)
 		return
@@ -126,7 +157,7 @@ func (a *Authenticator) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	cookie, err := r.Cookie(flowCookie)
 	var f flow
-	if err != nil || verify(a.secret, cookie.Value, &f) != nil || expired(f.Expires) || f.State != r.URL.Query().Get("state") {
+	if err != nil || verify(a.flowKey(), cookie.Value, &f) != nil || expired(f.Expires) || f.State != r.URL.Query().Get("state") {
 		fail("expired", "")
 		return
 	}
@@ -168,17 +199,13 @@ func (a *Authenticator) oidcCallback(w http.ResponseWriter, r *http.Request) {
 		fail("no_email", "")
 		return
 	}
-	o := a.conf.OIDC
-	if len(o.Allowed) > 0 && !matches(claims.Email, o.Allowed) {
+	role, allowed := a.oidcRole(claims.Email)
+	if !allowed {
 		a.log.Warnf("Sign-in refused: %s is not allowed", claims.Email)
 		fail("not_allowed", "")
 		return
 	}
-	role := Builder
-	if len(o.Builders) > 0 && !matches(claims.Email, o.Builders) {
-		role = Viewer
-	}
-	if err := a.signIn(w, r, claims.Email, role); err != nil {
+	if err := a.signIn(w, r, &Identity{Who: "o:" + claims.Email, Name: claims.Email, Role: role}, ""); err != nil {
 		http.Error(w, "could not sign in", http.StatusInternalServerError)
 		return
 	}

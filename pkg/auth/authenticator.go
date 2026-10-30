@@ -2,10 +2,12 @@ package auth
 
 import (
 	"context"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,11 +15,13 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/wufe/polo/pkg/logging"
 	"github.com/wufe/polo/pkg/models"
+	"github.com/wufe/polo/pkg/storage"
 	"github.com/wufe/polo/pkg/utils"
 	"golang.org/x/oauth2"
 )
@@ -27,6 +31,10 @@ const (
 	CookieName = "PoloAuth"
 	flowCookie = "PoloAuthFlow"
 	flowTTL    = 10 * time.Minute
+
+	// The keys of polo.db the cookies are signed with (see cookieKey)
+	cookieBaseKey  = "cookie"
+	cookieEpochKey = "cookie_epoch"
 )
 
 type token struct {
@@ -37,14 +45,23 @@ type token struct {
 
 // Authenticator checks who sends each request
 type Authenticator struct {
-	enabled bool
-	conf    models.AuthConfiguration
-	secret  []byte
-	ttl     time.Duration
-	tokens  []token
-	log     logging.Logger
+	conf   models.AuthConfiguration
+	ttl    time.Duration
+	tokens []token
+	log    logging.Logger
 	// sessions looks sessions up for the visitors (see visitors.go)
 	sessions SessionLookup
+
+	database storage.Database
+	users    *Users
+	setup    setupCode
+	// public is publicKey of polo.db (see setup.go)
+	public atomic.Bool
+
+	// base and master sign the cookies (see cookieKey)
+	keyMutex sync.RWMutex
+	base     []byte
+	master   []byte
 
 	oidcMutex sync.Mutex
 	provider  *oidc.Provider
@@ -54,12 +71,10 @@ type Authenticator struct {
 // secretValue reads ${ENV_VAR} values from the environment
 var secretValue = utils.SecretValue
 
-// New checks the configuration; an error must stop Polo (it must not start open by mistake)
-func New(conf models.AuthConfiguration, logger logging.Logger) (*Authenticator, error) {
-	a := &Authenticator{enabled: conf.Enabled(), conf: conf, log: logger}
-	if !a.enabled {
-		return a, nil
-	}
+// New checks the configuration, and reads the users and the keys of the database; an error
+// must stop Polo (it must not start open by mistake)
+func New(conf models.AuthConfiguration, database storage.Database, logger logging.Logger) (*Authenticator, error) {
+	a := &Authenticator{conf: conf, log: logger, database: database, users: NewUsers(database)}
 	for i, t := range conf.Tokens {
 		value := secretValue(t.Token)
 		if t.Name == "" || len(value) < 16 {
@@ -67,7 +82,7 @@ func New(conf models.AuthConfiguration, logger logging.Logger) (*Authenticator, 
 		}
 		role, ok := ParseRole(t.Role)
 		if !ok {
-			return nil, fmt.Errorf("global.auth.tokens[%d].role %q: use builder or viewer", i, t.Role)
+			return nil, fmt.Errorf("global.auth.tokens[%d].role %q: use admin, builder or viewer", i, t.Role)
 		}
 		a.tokens = append(a.tokens, token{name: t.Name, hash: sha256.Sum256([]byte(value)), role: role})
 	}
@@ -76,15 +91,29 @@ func New(conf models.AuthConfiguration, logger logging.Logger) (*Authenticator, 
 			return nil, errors.New("global.auth.oidc: issuer, client_id and redirect_url are required")
 		}
 	}
+	// The cookies are signed with cookie_secret when set, else with a key made once and kept
+	// in polo.db: a restart signs nobody out
 	if secret := secretValue(conf.CookieSecret); secret != "" {
 		if len(secret) < 32 {
 			return nil, errors.New("global.auth.cookie_secret: 32 characters at least")
 		}
-		a.secret = []byte(secret)
+		a.base = []byte(secret)
 	} else {
-		a.secret = make([]byte, 32)
-		rand.Read(a.secret)
-		logger.Warnf("global.auth.cookie_secret is not set: signing in again is needed after every restart")
+		random := make([]byte, 32)
+		rand.Read(random)
+		kept, err := database.EnsureKey(cookieBaseKey, random)
+		if err != nil {
+			return nil, fmt.Errorf("the key of the sign-in cookies: %w", err)
+		}
+		a.base = kept
+	}
+	epoch, err := database.LoadKey(cookieEpochKey)
+	if err != nil {
+		return nil, fmt.Errorf("the key of the sign-in cookies: %w", err)
+	}
+	a.master = masterKey(a.base, epoch)
+	if public, err := database.LoadKey(publicKey); err == nil && string(public) == "true" {
+		a.public.Store(true)
 	}
 	a.ttl = time.Duration(conf.SessionTTL) * time.Hour
 	if a.ttl <= 0 {
@@ -93,8 +122,54 @@ func New(conf models.AuthConfiguration, logger logging.Logger) (*Authenticator, 
 	return a, nil
 }
 
+// Enabled tells whether Polo asks for a sign-in: with tokens, OIDC or a user. It changes while
+// Polo runs: the first admin turns it on
 func (a *Authenticator) Enabled() bool {
-	return a.enabled
+	return len(a.tokens) > 0 || a.conf.OIDC != nil || a.users.Count() > 0
+}
+
+// PublicByDefault tells whether the applications without an access of their own are open to
+// visitors because of the setup (public_sessions says it in the configuration)
+func (a *Authenticator) PublicByDefault() bool {
+	return a.public.Load()
+}
+
+// Users are the users of polo.db
+func (a *Authenticator) Users() *Users {
+	return a.users
+}
+
+// masterKey is what signs the cookies, with the stamp of each credential: a new epoch signs
+// everybody out
+func masterKey(base []byte, epoch []byte) []byte {
+	mac := hmac.New(sha256.New, base)
+	mac.Write(epoch)
+	return mac.Sum(nil)
+}
+
+// cookieKey signs the cookies of a credential: made of the master key and of its stamp, which
+// changes when they have to sign in again (a new password)
+func (a *Authenticator) cookieKey(who string, stamp string) []byte {
+	a.keyMutex.RLock()
+	master := a.master
+	a.keyMutex.RUnlock()
+	mac := hmac.New(sha256.New, master)
+	mac.Write([]byte(who + "\x00" + stamp))
+	return mac.Sum(nil)
+}
+
+// SignOutEverybody changes the master key: every cookie signed so far is refused
+func (a *Authenticator) SignOutEverybody() error {
+	epoch := make([]byte, 32)
+	rand.Read(epoch)
+	if err := a.database.SaveKey(cookieEpochKey, epoch); err != nil {
+		return err
+	}
+	a.keyMutex.Lock()
+	a.master = masterKey(a.base, epoch)
+	a.keyMutex.Unlock()
+	a.log.Infof("Everybody signed out")
+	return nil
 }
 
 // isPublic are the paths open to everybody: probes, static assets, signed webhooks
@@ -112,24 +187,14 @@ var everybody = &Identity{Role: Builder}
 
 // Middleware identifies each request (FromRequest, CanBuild) and asks for a sign-in where needed
 func (a *Authenticator) Middleware(next http.Handler) http.Handler {
-	if !a.enabled {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/_polo_/auth/me" {
-				// Nobody signs in: the manager shows no account
-				w.WriteHeader(http.StatusNoContent)
-				return
-			}
-			if strings.HasPrefix(r.URL.Path, "/_polo_/auth/") {
-				http.NotFound(w, r)
-				return
-			}
-			next.ServeHTTP(w, r.WithContext(withIdentity(r.Context(), everybody)))
-		})
-	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
-		if path == "/_polo_/auth/login" {
-			// The sign-in page: the manager app, which reads /_polo_/auth/methods
+		if !a.Enabled() {
+			a.serveOpen(w, r, next)
+			return
+		}
+		if path == "/_polo_/auth/login" || (path == SetupPage && r.Method == http.MethodGet) {
+			// The sign-in page and the setup: the manager app, which reads /_polo_/auth/methods
 			w.Header().Set("Cache-Control", "no-store")
 			next.ServeHTTP(w, r)
 			return
@@ -166,6 +231,26 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 	})
 }
 
+// serveOpen answers while nobody has to sign in: everybody is a builder, as Polo always was.
+// Of the sign-in routes there are the setup of the first admin and what its page reads
+func (a *Authenticator) serveOpen(w http.ResponseWriter, r *http.Request, next http.Handler) {
+	path := r.URL.Path
+	switch {
+	case path == "/_polo_/auth/me":
+		// Nobody signs in: the manager shows no account
+		w.WriteHeader(http.StatusNoContent)
+	case path == SetupPage && r.Method == http.MethodGet:
+		w.Header().Set("Cache-Control", "no-store")
+		next.ServeHTTP(w, r)
+	case path == SetupPage, path == "/_polo_/auth/methods":
+		a.serveAuth(w, r)
+	case strings.HasPrefix(path, "/_polo_/auth/"):
+		http.NotFound(w, r)
+	default:
+		next.ServeHTTP(w, r.WithContext(withIdentity(r.Context(), everybody)))
+	}
+}
+
 // identify reads the sign-in cookie, or (for Polo's own paths: the applications may use
 // the header themselves) a bearer token
 func (a *Authenticator) identify(r *http.Request, polo bool) *Identity {
@@ -178,11 +263,73 @@ func (a *Authenticator) identify(r *http.Request, polo bool) *Identity {
 	if err != nil {
 		return nil
 	}
-	var identity Identity
-	if err := verify(a.secret, cookie.Value, &identity); err != nil || expired(identity.Expires) || identity.Expires == 0 {
+	return a.fromCookie(cookie.Value)
+}
+
+// ticket is what the sign-in cookie says: who signed in (a credential: see credential), when,
+// until when
+type ticket struct {
+	Who     string `json:"u"`
+	Issued  int64  `json:"i"`
+	Expires int64  `json:"e"`
+}
+
+// fromCookie is who a sign-in cookie names, when it is still theirs: signed with the key of
+// their credential as it is now, not expired; their role is the one they have now
+func (a *Authenticator) fromCookie(value string) *Identity {
+	var claimed ticket
+	if peek(value, &claimed) != nil || claimed.Expires == 0 || expired(claimed.Expires) {
 		return nil
 	}
-	return &identity
+	identity, stamp := a.credential(claimed.Who)
+	if identity == nil {
+		return nil
+	}
+	var t ticket
+	if verify(a.cookieKey(claimed.Who, stamp), value, &t) != nil || t.Who != claimed.Who {
+		return nil
+	}
+	identity.Expires = t.Expires
+	return identity
+}
+
+// credential finds who signed in as Polo knows them now, with the stamp of their cookies; nil
+// when it knows them no more. Who is u:<id> (a user of polo.db, stamped with their stamp),
+// t:<a hash of the token> (a token: a changed one is another credential) or o:<e-mail> (OIDC,
+// as allowed and builders say now)
+func (a *Authenticator) credential(who string) (*Identity, string) {
+	kind, name, _ := strings.Cut(who, ":")
+	switch kind {
+	case "u":
+		user, ok := a.users.ByID(name)
+		if !ok || user.Disabled {
+			return nil, ""
+		}
+		if role, ok := ParseRole(user.Role); ok {
+			return &Identity{Who: who, Name: user.Name, Role: role}, user.Stamp
+		}
+	case "t":
+		for _, t := range a.tokens {
+			if tokenRef(t) == who {
+				return &Identity{Who: who, Name: t.name, Role: t.role}, ""
+			}
+		}
+	case "o":
+		if role, ok := a.oidcRole(name); ok {
+			return &Identity{Who: who, Name: name, Role: role}, ""
+		}
+	}
+	return nil, ""
+}
+
+// userRef and tokenRef are what the cookies call a user and a token (see credential)
+func userRef(user storage.UserRecord) string {
+	return "u:" + user.ID
+}
+
+func tokenRef(t token) string {
+	sum := sha256.Sum256(t.hash[:])
+	return "t:" + hex.EncodeToString(sum[:12])
 }
 
 func (a *Authenticator) byToken(value string) *Identity {
@@ -191,10 +338,44 @@ func (a *Authenticator) byToken(value string) *Identity {
 	for _, t := range a.tokens {
 		// Every token gets compared: the time taken tells nothing
 		if subtle.ConstantTimeCompare(hash[:], t.hash[:]) == 1 {
-			found = &Identity{Name: t.name, Role: t.role}
+			found = &Identity{Who: tokenRef(t), Name: t.name, Role: t.role}
 		}
 	}
 	return found
+}
+
+// byPassword is the user with that name and password, with their stamp; nil (after as long as
+// a password checked) when there is none
+func (a *Authenticator) byPassword(name string, password string) (*Identity, string) {
+	user, ok := a.users.ByName(name)
+	if !ok || user.PasswordHash == "" {
+		dummyCheck(password)
+		return nil, ""
+	}
+	if !checkPassword(user.PasswordHash, password) || user.Disabled {
+		return nil, ""
+	}
+	role, ok := ParseRole(user.Role)
+	if !ok {
+		return nil, ""
+	}
+	if needsRehash(user.PasswordHash) {
+		a.users.rehash(user.ID, password)
+	}
+	return &Identity{Who: userRef(user), Name: user.Name, Role: role}, user.Stamp
+}
+
+// oidcRole is the role of somebody the identity provider signed in: none when they may not
+// sign in (allowed), a viewer when they are not among the builders
+func (a *Authenticator) oidcRole(email string) (Role, bool) {
+	o := a.conf.OIDC
+	if o == nil || email == "" || (len(o.Allowed) > 0 && !matches(email, o.Allowed)) {
+		return "", false
+	}
+	if len(o.Builders) > 0 && !matches(email, o.Builders) {
+		return Viewer, true
+	}
+	return Builder, true
 }
 
 // Challenge sends browsers to the sign-in page, API clients a 401
@@ -272,14 +453,21 @@ func (a *Authenticator) setCookie(w http.ResponseWriter, r *http.Request, name s
 	})
 }
 
-func (a *Authenticator) signIn(w http.ResponseWriter, r *http.Request, name string, role Role) error {
-	value, err := sign(a.secret, &Identity{Name: name, Role: role, Expires: time.Now().Add(a.ttl).Unix()})
+// signIn gives the browser the cookie of a credential, signed with its stamp
+func (a *Authenticator) signIn(w http.ResponseWriter, r *http.Request, identity *Identity, stamp string) error {
+	now := time.Now()
+	value, err := sign(a.cookieKey(identity.Who, stamp), &ticket{Who: identity.Who, Issued: now.Unix(), Expires: now.Add(a.ttl).Unix()})
 	if err != nil {
 		return err
 	}
 	a.setCookie(w, r, CookieName, value, a.ttl)
-	a.log.Infof("Signed in: %s (%s)", name, role)
+	a.log.Infof("Signed in: %s (%s)", identity.Name, identity.Role)
 	return nil
+}
+
+// flowKey signs the cookie of an OIDC sign-in under way
+func (a *Authenticator) flowKey() []byte {
+	return a.cookieKey("flow", "")
 }
 
 // stripCookie removes a cookie from the request

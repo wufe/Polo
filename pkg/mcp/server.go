@@ -22,31 +22,46 @@ const Path = "/_polo_/mcp"
 
 type Handler struct {
 	tools *tools
-	http  http.Handler
+	// http answers while Polo asks for a sign-in (signIn), local while it does not
+	http   http.Handler
+	local  http.Handler
+	signIn func() bool
 }
 
-// NewHandler builds the server. signIn tells whether Polo asks for a sign-in (global.auth):
-// every request then carries a token.
-func NewHandler(notes *services.NotesService, applications *storage.Application, signIn bool) *Handler {
-	h := &Handler{tools: &tools{notes: notes, applications: applications}}
-	h.http = mcp.NewStreamableHTTPHandler(h.server, &mcp.StreamableHTTPOptions{
-		Stateless:           true,
-		JSONResponse:        true,
-		MaxRequestBodyBytes: 1 << 20,
-		// Web pages of other origins must not reach it
-		CrossOriginProtection: http.NewCrossOriginProtection(),
-		// Behind a proxy on the same host (Caddy in front of 127.0.0.1) the Host is the public one,
-		// which the SDK takes for DNS rebinding: with a sign-in, the tokens already prevent that
-		DisableLocalhostProtection: signIn,
-	})
+// NewHandler builds the server. signIn tells whether Polo asks for a sign-in (it may start
+// to, while Polo runs): every request then carries a token.
+func NewHandler(notes *services.NotesService, applications *storage.Application, signIn func() bool) *Handler {
+	h := &Handler{tools: &tools{notes: notes, applications: applications}, signIn: signIn}
+	handler := func(signIn bool) http.Handler {
+		return mcp.NewStreamableHTTPHandler(h.server, &mcp.StreamableHTTPOptions{
+			Stateless:           true,
+			JSONResponse:        true,
+			MaxRequestBodyBytes: 1 << 20,
+			// Web pages of other origins must not reach it
+			CrossOriginProtection: http.NewCrossOriginProtection(),
+			// Behind a proxy on the same host (Caddy in front of 127.0.0.1) the Host is the public
+			// one, which the SDK takes for DNS rebinding: with a sign-in, the tokens already
+			// prevent that
+			DisableLocalhostProtection: signIn,
+		})
+	}
+	h.http, h.local = handler(true), handler(false)
 	return h
+}
+
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if h.signIn() {
+		h.http.ServeHTTP(w, r)
+	} else {
+		h.local.ServeHTTP(w, r)
+	}
 }
 
 // Register adds the server's routes to Polo's router (GET and DELETE get a 405: no streams,
 // no sessions)
 func (h *Handler) Register(router *httprouter.Router) {
 	for _, method := range []string{http.MethodPost, http.MethodGet, http.MethodDelete} {
-		router.Handler(method, Path, h.http)
+		router.Handler(method, Path, h)
 	}
 }
 

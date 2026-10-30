@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/wufe/polo/pkg/auth"
 	"github.com/wufe/polo/pkg/background"
 	"github.com/wufe/polo/pkg/background/queues"
 	"github.com/wufe/polo/pkg/events"
@@ -41,7 +42,10 @@ type Startup struct {
 	commandRunner       execution.CommandRunner
 	events              *events.Hub
 	notes               *services.NotesService
-	log                 logging.Logger
+	auth                *auth.Authenticator
+	// folder is Polo's (POLO_CWD, else the executable's): where the setup code is written
+	folder string
+	log    logging.Logger
 	// stop ends the background loops (the expiry of the notes)
 	stop chan struct{}
 
@@ -78,6 +82,8 @@ type StartupParams struct {
 	CommandRunner       execution.CommandRunner
 	Events              *events.Hub
 	Notes               *services.NotesService
+	Auth                *auth.Authenticator
+	Folder              string
 	Logger              logging.Logger
 
 	SessionBuildWorker       *background.SessionBuildWorker
@@ -120,6 +126,8 @@ func NewStartup(params StartupParams) *Startup {
 		commandRunner:       params.CommandRunner,
 		events:              params.Events,
 		notes:               params.Notes,
+		auth:                params.Auth,
+		folder:              params.Folder,
 		log:                 params.Logger,
 		stop:                make(chan struct{}),
 
@@ -191,6 +199,10 @@ func (s *Startup) Start(options *StartupOptions) {
 	}
 
 	if options.StartServer {
+		// While Polo has no admin, the code that creates one
+		if s.auth != nil {
+			s.auth.OfferSetup(s.folder, s.configuration.Global.PublicURL)
+		}
 		s.startServer()
 	}
 }

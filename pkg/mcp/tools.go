@@ -62,7 +62,7 @@ var listSchema = func() *jsonschema.Schema {
 // register adds the tools to the server of a request, acting as identity
 func (t *tools) register(server *mcp.Server, identity *auth.Identity) {
 	no := false
-	builder := identity != nil && identity.Role == auth.Builder
+	builder := identity != nil && identity.Role.Builds()
 	signer := agentName(identity)
 
 	mcp.AddTool(server, &mcp.Tool{

@@ -14,12 +14,20 @@ import (
 // The authenticator lets their requests through to here, which knows the application only
 // once it has found the session (or the main branch) a request goes to.
 
-// WithAuth tells the router whether global.auth is on, and what a visitor who may not see an
+// WithAuth tells the router whether Polo asks for a sign-in (it may start to, while it runs),
+// whether the setup opened the applications to visitors, and what a visitor who may not see an
 // application gets: the sign-in (the authenticator's challenge)
-func (h *Handler) WithAuth(enabled bool, challenge http.HandlerFunc) *Handler {
+func (h *Handler) WithAuth(enabled func() bool, publicByDefault func() bool, challenge http.HandlerFunc) *Handler {
 	h.authEnabled = enabled
+	h.publicByDefault = publicByDefault
 	h.challenge = challenge
 	return h
+}
+
+// defaultPublic tells whether the applications without an access of their own are open to
+// visitors: public_sessions, or the choice made at the setup
+func (h *Handler) defaultPublic() bool {
+	return h.publicSessions || h.publicByDefault()
 }
 
 // IsPublic tells whether people who did not sign in may use a checkout of an application;
@@ -29,7 +37,7 @@ func (h *Handler) IsPublic(applicationName string, checkout string) bool {
 	if application == nil {
 		return false
 	}
-	return application.ConfigurationFor(checkout).IsPublic(h.publicSessions)
+	return application.ConfigurationFor(checkout).IsPublic(h.defaultPublic())
 }
 
 // SessionIsPublic tells whether people who did not sign in may use the session, as its
@@ -64,9 +72,9 @@ func (h *Handler) mainIsPublic(owner string) bool {
 				}
 			}
 		})
-		return application.ConfigurationFor(main).IsPublic(h.publicSessions)
+		return application.ConfigurationFor(main).IsPublic(h.defaultPublic())
 	}
-	return h.publicSessions
+	return h.defaultPublic()
 }
 
 // signIn answers a visitor who may not see the application: the sign-in page for a browser,

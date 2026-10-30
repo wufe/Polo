@@ -4,7 +4,7 @@ import { useQuery } from '@tanstack/react-query';
 import { APIRequestResult, unwrap } from '@polo/common/api/common';
 import { retrieveSessionHealthcheckAPI } from '@polo/common/api/session';
 import { useClipboard } from '@polo/common/components/hooks/use-clipboard';
-import { isUnauthorized, useMe, useVisitor } from '@polo/common/state/me';
+import { builds, isUnauthorized, useMe, useVisitor } from '@polo/common/state/me';
 import {
     useAcknowledgeFailure, useFailedSession, useFailedSessionLogs, useGraph, useSession, useSessionActions, useSessionLogs,
 } from '@polo/common/state/queries';
@@ -203,7 +203,7 @@ const BuildView = (p: TViewProps) => {
     const actions = useSessionActions();
     const { data: me } = useMe();
     const { visitor, known } = useVisitor();
-    const builder = !visitor && (!me || me.role === 'builder');
+    const builder = !visitor && builds(me);
     const { session, state, logs } = p;
     // The history of the branches is for those who manage Polo
     const { data: graph } = useGraph(known && !visitor ? session?.applicationName : undefined);

@@ -576,6 +576,8 @@ __debug_bin
 /.db
 /.idea
 /pkg/services/static/*
-!/pkg/services/static/.gitkeep/polo.db
+!/pkg/services/static/.gitkeep
+/polo.db
+/setup-code
 /polo.db-*
 /db.migrated-*

@@ -109,11 +109,29 @@ the default `target` (`http://127.0.0.1:{{port}}`) proxies to it.
 
 ### Sign-in (`auth`)
 
-Without `tokens` and without `oidc`, Polo asks nobody to sign in. With either, the manager, the API and
-the builds need a sign-in, and so do the sessions unless `public_sessions` (or an application's
-`access`) opens them. A signed-in person is a **builder** (creates and deletes sessions, writes review
-notes) or a **viewer** (looks). A mistake in `auth` stops Polo at startup, so that it never starts open
-by accident.
+Without users, `tokens` and `oidc`, Polo asks nobody to sign in, as before v2. With any of them, the
+manager, the API and the builds need a sign-in, and so do the sessions unless `public_sessions` (or an
+application's `access`) opens them. A signed-in person is an **admin** (what a builder does, and manages
+the users), a **builder** (creates and deletes sessions, writes review notes) or a **viewer** (looks). A
+mistake in `auth` stops Polo at startup, so that it never starts open by accident.
+
+**The first admin.** While Polo has no admin, it prints a setup code in its log when it starts, and
+writes it in the file `setup-code` in its folder (next to `polo.db`):
+
+```
+INFO  No admin yet: create one at https://polo.example.com/_polo_/auth/setup with the code 7KQ2-M9XD-4TPH (also in /var/lib/polo/setup-code)
+```
+
+Whoever has the code opens `/_polo_/auth/setup` and creates the admin, with a name and a password (10
+characters at least); a new code at each start, until then. Polo works as configured meanwhile: a Polo
+open to everybody stays open until the admin exists, and its setup page can keep the applications open to
+visitors (as `public_sessions` would). The users are kept in `polo.db` (their passwords as argon2id
+hashes), and sign in with their name and password on the sign-in page. `tokens` and `oidc` keep working
+next to them.
+
+**The cookie.** A sign-in lasts `session_ttl`. The cookies are signed with `cookie_secret`, else with a
+key Polo makes once and keeps in `polo.db`, so a restart signs nobody out, and with a stamp of each
+credential: a user's new password signs them out everywhere, and a token's cookies end with the token.
 
 The secrets (`tokens[].token`, `cookie_secret`, `oidc.client_secret`) may be written `${ENV_VAR}`: Polo
 reads them from its environment, and leaves those variables out of the commands of the sessions (see
@@ -124,7 +142,7 @@ reads them from its environment, and leaves those variables out of the commands 
 | `tokens` | list | | API keys (CI, agents, small teams): `Authorization: Bearer <token>`, or pasted in the sign-in page. |
 | `tokens[].name` | string | required | Who the token is: the name shown for what it does. |
 | `tokens[].token` | string | required | 16 characters at least. |
-| `tokens[].role` | string | `builder` | `builder` or `viewer`. |
+| `tokens[].role` | string | `builder` | `admin`, `builder` or `viewer`. With an admin token, Polo offers no setup code. |
 | `oidc` | object | | Signs people in with an identity provider (Google, Keycloak, GitLab…). |
 | `oidc.issuer` | string | required | The issuer URL; Polo discovers the provider from it. |
 | `oidc.client_id` | string | required | |
@@ -134,7 +152,7 @@ reads them from its environment, and leaves those variables out of the commands 
 | `oidc.allowed` | list | anyone the provider accepts | Who may sign in: e-mail addresses, or domains written `@example.com`. The provider must return a verified e-mail address. |
 | `oidc.builders` | list | all of them | Who of them is a builder, same format; the others are viewers. |
 | `oidc.provider_name` | string | | Shown on the sign-in button. |
-| `cookie_secret` | string | random | Signs the sign-in cookie: 32 characters at least. Random when missing, so a restart signs everybody out (Polo warns). |
+| `cookie_secret` | string | kept in `polo.db` | Signs the sign-in cookies: 32 characters at least. When missing, a key made once and kept in `polo.db`. |
 | `cookie_domain` | string | the host | Shares the sign-in between hosts: `example.com` covers `polo.example.com` and the session subdomains. |
 | `session_ttl` | int (hours) | `12` | How long a sign-in lasts. |
 | `public_sessions` | bool | `false` | The sessions (the proxied applications) stay open to visitors who did not sign in; the manager, the API and the builds do not. Visitors watch the start of a session (its build page) and its failure, and get the applications without the helper; of the logs they read the build, not the output of the running application (`fire_and_forget` commands). An application's `access` decides for itself. |
@@ -596,6 +614,7 @@ A v1 configuration works in v2 as it is. These answers differ, on purpose:
 
 | What | v1 | v2 | What to do |
 |---|---|---|---|
+| Sign-in | None: Polo is open to everybody | Polo prints a setup code in its log, and stays open until it is used: once the [first admin](#sign-in-auth) exists, it asks for a sign-in | Nothing, to stay open as before. To protect Polo, create the admin with the code. |
 | A relative `sessions_folder` | In the working directory (`/` under launchd) | In the executable's folder | Nothing: a folder v1 left in the working directory stays in use, with a warning, until it is moved to the executable's folder (or `sessions_folder` names it with an absolute path). |
 | `${VAR}` in a command's [`environment`](#commands) | Passed as written | Polo's variable (empty when unset) | Write `$${VAR}` to pass the text `${VAR}` as before. |
 | A request that is not a browser's (no `text/html` in `Accept`) to a session still starting, through its cookie or the main branch | `307` to the build page | `503` with `Retry-After` | Try again after `Retry-After`, or ask with `Accept: text/html` for the build page. Smart URLs, permalinks, forward links and subdomains still redirect. |
