@@ -35,7 +35,7 @@ func (a *Authenticator) serveAuth(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"message": "Ok", "result": map[string]interface{}{
 			"tokens": len(a.tokens) > 0, "oidc": a.conf.OIDC != nil, "provider": provider,
-			"password": a.users.Count() > 0, "setup": a.setupActive(),
+			"password": a.users.Count() > 0 || len(a.configured) > 0, "setup": a.setupActive(),
 		}})
 	case "token":
 		a.tokenLogin(w, r)

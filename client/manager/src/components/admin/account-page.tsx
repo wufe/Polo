@@ -41,7 +41,7 @@ export const AccountPage = () => {
         }
     };
 
-    return <Frame title="Your account" me={me}>
+    return <Frame title="Your account" place="account" me={me}>
         <div className="ph-head">
             <div className="ph-head-text">
                 <h1 className="ph-title">{me ? me.name : 'Your account'}</h1>

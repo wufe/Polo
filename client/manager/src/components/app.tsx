@@ -1,5 +1,5 @@
 import React from 'react';
-import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import '@/tailwind.css';
 import './app.scss';
 import { useEventStream } from '@polo/common/state/events';
@@ -10,6 +10,7 @@ const Failure = React.lazy(() => import('@/components/build/build-page').then(m 
 const SignIn = React.lazy(() => import('@/components/sign-in/sign-in-page'));
 const Admin = React.lazy(() => import('@/components/admin/admin-page'));
 const Account = React.lazy(() => import('@/components/admin/account-page'));
+const Access = React.lazy(() => import('@/components/admin/access-page'));
 
 export const App = () => location.pathname.startsWith('/_polo_/auth/')
     // The sign-in page asks Polo for nothing that needs a sign-in (the event stream does)
@@ -24,7 +25,9 @@ const Manager = () => {
         <React.Suspense fallback="">
             <Routes>
                 <Route path="/_polo_/" element={<Home />} />
-                <Route path="/_polo_/admin" element={<Admin />} />
+                <Route path="/_polo_/admin" element={<Navigate to="/_polo_/admin/users" replace />} />
+                <Route path="/_polo_/admin/users" element={<Admin />} />
+                <Route path="/_polo_/admin/access" element={<Access />} />
                 <Route path="/_polo_/account" element={<Account />} />
                 <Route path="/_polo_/session/failing/:uuid" element={<Failure />} />
                 <Route path="/_polo_/session/:uuid/*" element={<Build />} />

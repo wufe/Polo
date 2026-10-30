@@ -427,6 +427,13 @@ answer, resolve or delete notes (a note is signed by who wrote it). The manager 
 graphs) is for the signed-in roles. While nobody has to sign in (no users, tokens or OIDC), everybody may
 everything, as before.
 
+Admins set the roles of every application and of each one in the manager, at **Administration →
+Access** (`/_polo_/admin/access`; `GET /_polo_/api/access`, `PUT /_polo_/api/access/global` and
+`PUT /_polo_/api/access/applications/:name` with `{"roles": {"anonymous": ["use"], "viewer": null}}`, null
+giving a role back to the level above): Polo writes them in the configuration files (replacing the
+application's `access` when it writes `roles.anonymous`), and takes them at once. The branch rules' roles
+are written in the files by hand.
+
 **`access`** (*shared*) is still read where `roles.anonymous` is not set: `public` gives visitors `use`
 and `watch` (and `helper` with `auth.public_helper`), `signed_in` nothing. Polo warns that it is still
 read, naming the `roles` that say the same.

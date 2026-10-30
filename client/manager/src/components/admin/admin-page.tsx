@@ -45,12 +45,12 @@ export const AdminPage = () => {
     const [promoting, setPromoting] = useState(false);
     useEffect(() => { document.title = 'Users · Polo'; }, []);
 
-    if (me && me.role !== 'admin') return <Frame title="Users" me={me}>
+    if (me && me.role !== 'admin') return <Frame title="Users" section="Administration" place="users" me={me}>
         <div className="ph-empty">Only admins manage the users.</div>
     </Frame>;
-    if (error) return <Frame title="Users" me={me}><div className="ph-empty">The users could not be read.</div></Frame>;
+    if (error) return <Frame title="Users" section="Administration" place="users" me={me}><div className="ph-empty">The users could not be read.</div></Frame>;
 
-    return <Frame title="Users" me={me}>
+    return <Frame title="Users" section="Administration" place="users" me={me}>
         <div className="ph-head">
             <div className="ph-head-text">
                 <h1 className="ph-title">Users</h1>

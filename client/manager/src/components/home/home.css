@@ -435,3 +435,9 @@ button.ph-toast:hover { border-color: var(--line-hover); }
     .ph-sheet-list { padding: 14px 16px 14px 20px; }
     .ph-sheet-foot { padding: 16px 20px 20px; }
 }
+:where(.ph) a.ph-nav-item, :where(.ph) a.ph-nav-logo { color: inherit; text-decoration: none; }
+:where(.ph) a.ph-nav-item { color: var(--muted); }
+:where(.ph) a.ph-nav-item.--active, :where(.ph) a.ph-nav-item:hover { color: var(--text); }
+:where(.ph) a.ph-nav-avatar, :where(.ph) a.ph-nav-account { color: inherit; text-decoration: none; }
+.ph-nav-account { border-radius: 6px; padding: 2px 4px; margin: -2px -4px; }
+.ph-nav-account:hover, .ph-nav-account.--active { background: var(--wash-nav); }

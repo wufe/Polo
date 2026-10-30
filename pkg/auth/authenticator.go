@@ -68,6 +68,9 @@ type Authenticator struct {
 	// capabilities.go)
 	applications     ApplicationLookup
 	applicationNames func() []string
+	// roles is global.auth.roles: the admin page changes it while Polo runs
+	rolesMutex sync.RWMutex
+	roles      models.Roles
 	// public is publicKey of polo.db (see setup.go)
 	public atomic.Bool
 
@@ -105,6 +108,7 @@ func New(conf models.AuthConfiguration, database storage.Database, logger loggin
 	if err := models.ValidateRoles(conf.Roles, "global.auth"); err != nil {
 		return nil, err
 	}
+	a.roles = conf.Roles
 	if _, set := conf.Roles[string(Anonymous)]; !set && (conf.PublicSessions || conf.PublicHelper) {
 		logger.Warnf("global.auth.public_sessions and public_helper are still read: global.auth.roles.anonymous says it now (%s)", grantsNames(a.legacyPublic()))
 	}

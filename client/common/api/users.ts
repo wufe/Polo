@@ -105,3 +105,35 @@ Object.assign(userFailures, {
     invalid_capabilities: 'A key has at least one capability, among the ones your role has.',
     invalid_application : 'There is no application of that name.',
 });
+
+/** What a role may at a level (the applications', or every application's), and where it comes from */
+export interface IRoleAccess {
+    capabilities: string[];
+    /** application, access (still read), global, public_sessions (still read), default */
+    source      : string;
+    /** This level says it itself */
+    set         : boolean;
+}
+
+export interface IApplicationAccess {
+    name    : string;
+    file    : string;
+    access? : string;
+    roles   : Record<string, IRoleAccess>;
+    branches: { test: string; access?: string; roles?: Record<string, string[]> }[];
+}
+
+export interface IAccess {
+    roles       : string[];
+    capabilities: string[];
+    global      : IApplicationAccess;
+    applications: IApplicationAccess[];
+}
+
+/** A change of roles: a list sets a role there, null gives it back to the level above */
+export type TRolesChange = Record<string, string[] | null>;
+
+export const retrieveAccessAPI = () => request<IAccess>('GET', '/_polo_/api/access');
+export const setApplicationAccessAPI = (name: string, roles: TRolesChange) =>
+    request<IAccess>('PUT', `/_polo_/api/access/applications/${encodeURIComponent(name)}`, { roles });
+export const setGlobalAccessAPI = (roles: TRolesChange) => request<IAccess>('PUT', '/_polo_/api/access/global', { roles });

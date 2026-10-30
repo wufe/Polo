@@ -1,20 +1,26 @@
 import React, { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { IMe } from '@polo/common/state/me';
 import {
-    IconChartDots, IconGitBranch, IconHelpCircle, IconKey, IconLayoutGrid, IconLayoutSidebarLeftCollapse,
-    IconLayoutSidebarLeftExpand, IconLogout, IconPlug, IconSettings, IconShield, IconUsers, PoloMark, TIcon,
+    IconGitBranch, IconKey, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLogout, IconUsers, PoloMark, TIcon,
 } from './icons';
 import { initials } from './model';
 
 const collapsedKey = 'polo-home-nav';
 
-// Only Sessions exists: the other entries hold the places of the sections to come (as in the design)
-const main: [TIcon, string][] = [[IconGitBranch, 'Sessions'], [IconLayoutGrid, 'Lorem ipsum'], [IconChartDots, 'Dolor sit'], [IconPlug, 'Amet consectetur']];
-const administration: [TIcon, string][] = [[IconSettings, 'Adipiscing elit'], [IconUsers, 'Sed do eiusmod'], [IconKey, 'Tempor incididunt'], [IconShield, 'Ut labore']];
-const foot: [TIcon, string][] = [[IconHelpCircle, 'Magna aliqua']];
+/** Where the sidebar leads (the administration is for admins) */
+export type TNavPlace = 'sessions' | 'users' | 'access' | 'account';
 
-/** Sidebar is the navigation of the manager, shown with ?sidebar while the other sections do not exist */
-export const Sidebar = ({ me }: { me: IMe | null }) => {
+type TItem = { place: TNavPlace; icon: TIcon; label: string; to: string };
+
+const main: TItem[] = [{ place: 'sessions', icon: IconGitBranch, label: 'Sessions', to: '/_polo_/' }];
+const administration: TItem[] = [
+    { place: 'users', icon: IconUsers, label: 'Users', to: '/_polo_/admin/users' },
+    { place: 'access', icon: IconKey, label: 'Access', to: '/_polo_/admin/access' },
+];
+
+/** Sidebar is the navigation of the manager (design: Polo Admin Applications): the sessions, and the administration for admins */
+export const Sidebar = ({ me, active }: { me: IMe | null; active: TNavPlace }) => {
     const [wide, setWide] = useState(() => {
         try {
             return localStorage.getItem(collapsedKey) !== '0';
@@ -30,29 +36,30 @@ export const Sidebar = ({ me }: { me: IMe | null }) => {
             // Not remembered, that is all
         }
     };
-    const item = ([Icon, label]: [TIcon, string]) =>
-        <button key={label} title={label} className={`ph-nav-item ${label === 'Sessions' ? '--active' : ''}`}>
+    const item = ({ place, icon: Icon, label, to }: TItem) =>
+        <Link key={place} to={to} title={label} className={`ph-nav-item ${place === active ? '--active' : ''}`}>
             <Icon className="icon" />{wide && <span>{label}</span>}
-        </button>;
+        </Link>;
 
     return <nav className={`ph-nav ${wide ? '' : '--narrow'}`} data-screen-label="Sidebar">
-        <a className="ph-nav-logo" href="/_polo_/?sidebar" aria-label="Polo">
+        <Link className="ph-nav-logo" to="/_polo_/" aria-label="Polo">
             <PoloMark />
             {wide && <span className="ph-wordmark">POLO</span>}
-        </a>
+        </Link>
         <div className="ph-nav-scroll">
             <div className="ph-nav-group">{main.map(item)}</div>
-            <div className="ph-nav-group">
+            {me?.role === 'admin' && <div className="ph-nav-group">
                 {wide ? <span className="ph-nav-label ph-eyebrow">Administration</span> : <span className="ph-nav-sep" />}
                 {administration.map(item)}
-            </div>
+            </div>}
         </div>
         <div className="ph-nav-foot">
-            {foot.map(item)}
             {me && <div className="ph-nav-user">
-                <span className="ph-avatar" title={`${me.name} · ${me.role}`}>{initials(me.name)}</span>
+                <Link className="ph-avatar ph-nav-avatar" to="/_polo_/account" title={`${me.name} · ${me.role}: your account`}>{initials(me.name)}</Link>
                 {wide && <>
-                    <span className="ph-user-text"><span className="ph-user-name">{me.name}</span><span className="ph-user-role">{me.role}</span></span>
+                    <Link className={`ph-user-text ph-nav-account ${active === 'account' ? '--active' : ''}`} to="/_polo_/account">
+                        <span className="ph-user-name">{me.name}</span><span className="ph-user-role">{me.role}</span>
+                    </Link>
                     <a className="ph-square-btn" href="/_polo_/auth/logout" title="Sign out"><IconLogout size={17} /></a>
                 </>}
             </div>}

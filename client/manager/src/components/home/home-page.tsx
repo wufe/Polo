@@ -46,8 +46,8 @@ export const HomePage = () => {
     const actions = useSessionActions();
     const fetchApplication = useFetchApplication();
     const { data: methods } = useAuthMethods();
-    // The sidebar is not ready yet: it shows with ?sidebar only
-    const sidebar = useMemo(() => new URLSearchParams(location.search).has('sidebar'), []);
+    // The navigation of the manager: the sessions, and the administration for admins
+    const sidebar = true;
 
     const applications = status?.applications ?? [];
     // The application chosen in this page, else the one of this host (default_hosts: dev.example.com is
@@ -210,7 +210,7 @@ export const HomePage = () => {
     if (!status) return <div className="ph" />;
 
     return <div className="ph" data-screen-label="Manager">
-        {sidebar && <Sidebar me={me ?? null} />}
+        {sidebar && <Sidebar me={me ?? null} active="sessions" />}
         <div className="ph-main">
             <TopBar
                 sidebar={sidebar}

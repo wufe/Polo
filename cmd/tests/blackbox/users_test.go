@@ -194,6 +194,10 @@ func TestUsersOfTheConfigurationAndTheCommands(t *testing.T) {
 	signIn := func(name string, password string) *polotest.Response {
 		return postForm(e, "/_polo_/auth/password", url.Values{"name": {name}, "password": {password}})
 	}
+	// The sign-in page offers the password for them
+	if methods := asObject(t, result(t, e.polo.Get("/_polo_/auth/methods"))); methods["password"] != true {
+		t.Fatalf("methods with users in the configuration = %v", methods)
+	}
 	admin := sessionCookie(t, signIn("simone", adminPassword))
 	if me := asObject(t, result(t, e.polo.Get("/_polo_/auth/me", "Cookie", admin))); me["role"] != "admin" {
 		t.Fatalf("me = %v", me)

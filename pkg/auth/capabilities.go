@@ -110,31 +110,72 @@ func grantsNames(g grants) string {
 	return "[" + strings.Join(names, ", ") + "]"
 }
 
+// Where the capabilities of a role come from, at a checkout of an application (Explain)
+const (
+	FromAdmin          = "admin"           // admins may everything
+	FromApplication    = "application"     // its roles (or its branch rule's)
+	FromAccess         = "access"          // its access, still read
+	FromGlobal         = "global"          // global.auth.roles
+	FromPublicSessions = "public_sessions" // public_sessions or the setup's choice, still read
+	FromDefault        = "default"         // the built-in default
+)
+
 // Grants returns what a role may do at a checkout of an application
 func (a *Authenticator) Grants(role Role, application string, checkout string) map[Capability]bool {
+	g, _ := a.explain(role, application, checkout)
+	return g
+}
+
+// Explain returns what a role may do with an application (as a whole), and where it comes from
+func (a *Authenticator) Explain(role Role, application string) ([]Capability, string) {
+	g, source := a.explain(role, application, "")
+	capabilities := []Capability{}
+	for _, capability := range applicationCapabilities {
+		if g[capability] {
+			capabilities = append(capabilities, capability)
+		}
+	}
+	return capabilities, source
+}
+
+func (a *Authenticator) explain(role Role, application string, checkout string) (grants, string) {
 	if role == Admin {
-		return grantsOf(applicationCapabilities)
+		return grantsOf(applicationCapabilities), FromAdmin
 	}
 	if a.applications != nil && application != "" {
 		if conf, found := a.applications(application, checkout); found {
 			if names, set := conf.Roles[string(role)]; set {
-				return grantsOfNames(names)
+				return grantsOfNames(names), FromApplication
 			}
 			if role == Anonymous && conf.Access != "" {
 				if conf.Access == models.AccessPublic {
-					return a.legacyPublic()
+					return a.legacyPublic(), FromAccess
 				}
-				return grants{}
+				return grants{}, FromAccess
 			}
 		}
 	}
-	if names, set := a.conf.Roles[string(role)]; set {
-		return grantsOfNames(names)
+	if names, set := a.GlobalRoles()[string(role)]; set {
+		return grantsOfNames(names), FromGlobal
 	}
 	if role == Anonymous && (a.conf.PublicSessions || a.PublicByDefault()) {
-		return a.legacyPublic()
+		return a.legacyPublic(), FromPublicSessions
 	}
-	return grantsOf(defaultGrants[role])
+	return grantsOf(defaultGrants[role]), FromDefault
+}
+
+// GlobalRoles are global.auth.roles, as they are now
+func (a *Authenticator) GlobalRoles() models.Roles {
+	a.rolesMutex.RLock()
+	defer a.rolesMutex.RUnlock()
+	return a.roles
+}
+
+// SetGlobalRoles changes global.auth.roles while Polo runs (the admin page wrote them in the file)
+func (a *Authenticator) SetGlobalRoles(roles models.Roles) {
+	a.rolesMutex.Lock()
+	a.roles = roles
+	a.rolesMutex.Unlock()
 }
 
 // Can tells whether identity (nil: anonymous) may do that with a checkout of an application

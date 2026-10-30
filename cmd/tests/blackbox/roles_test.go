@@ -4,6 +4,9 @@ package blackbox
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/wufe/polo/internal/polotest"
@@ -75,5 +78,70 @@ func TestRolesGiveCapabilitiesPerApplication(t *testing.T) {
 	builder := asObject(t, asObject(t, result(t, e.polo.Get("/_polo_/auth/me", e.auth...)))["capabilities"])
 	if got := asArray(t, builder["frozen"]); len(got) != 2 {
 		t.Fatalf("the builder's capabilities in frozen: %v", got)
+	}
+}
+
+// Admins set what the roles may per application and for all of them (the admin page's Access):
+// Polo writes the roles in the configuration files and takes them at once
+func TestAdminsSetWhatTheRolesMay(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "roles are new in v2")
+	hash := poloCommand(t, adminPassword+"\n", "hash-password")
+	e := startEnv(t, envOptions{auth: []string{"Authorization", "Bearer " + builderToken}, globalExtra: []string{
+		"auth:",
+		"  tokens:",
+		"    - name: ci",
+		"      token: " + builderToken,
+		"  users:",
+		"    - name: simone",
+		"      password_hash: " + hash,
+		"      role: admin",
+	}, apps: func(remote string) []polotest.App {
+		return []polotest.App{{Name: "app", Remote: remote, IsDefault: true, Extra: "access: public\nbranches:\n  - test: ^main$\n    main: true"}}
+	}})
+	admin := passwordSignIn(t, e, "simone", adminPassword)
+	if r := e.polo.Get("/_polo_/api/access", e.auth...); r.StatusCode != http.StatusForbidden {
+		t.Fatalf("a builder reading the access: %d", r.StatusCode)
+	}
+	anonymous := func(state object) object {
+		t.Helper()
+		app := asObject(t, asArray(t, state["applications"])[0])
+		return asObject(t, asObject(t, app["roles"])["anonymous"])
+	}
+	state := asObject(t, result(t, e.polo.Get("/_polo_/api/access", "Cookie", admin)))
+	if role := anonymous(state); role["source"] != "access" || len(asArray(t, role["capabilities"])) != 2 {
+		t.Fatalf("anonymous, from access: public: %v", role)
+	}
+
+	put := func(path string, body string) object {
+		t.Helper()
+		r := e.polo.Do(nil, http.MethodPut, path, body, "Cookie", admin, "Content-Type", "application/json")
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("PUT %s %s: %d %s", path, body, r.StatusCode, r.Body)
+		}
+		return asObject(t, result(t, r))
+	}
+	state = put("/_polo_/api/access/applications/app", `{"roles": {"anonymous": ["use"], "viewer": ["use", "read_notes"]}}`)
+	if role := anonymous(state); role["source"] != "application" || role["set"] != true || len(asArray(t, role["capabilities"])) != 1 {
+		t.Fatalf("anonymous, from the application: %v", role)
+	}
+	content, _ := os.ReadFile(filepath.Join(e.polo.Home, "polo.yml"))
+	if !strings.Contains(string(content), "anonymous: [use]") || strings.Contains(string(content), "access: public") {
+		t.Fatalf("polo.yml after the change:\n%s", content)
+	}
+	if r := e.polo.Do(nil, http.MethodPut, "/_polo_/api/access/applications/app", `{"roles": {"anonymous": ["write_notes"]}}`,
+		"Cookie", admin, "Content-Type", "application/json"); r.StatusCode != http.StatusConflict {
+		t.Fatalf("anonymous writing notes: %d %s", r.StatusCode, r.Body)
+	}
+
+	// Back to the level above: the global roles, set now
+	put("/_polo_/api/access/global", `{"roles": {"anonymous": ["use", "watch", "helper"]}}`)
+	state = put("/_polo_/api/access/applications/app", `{"roles": {"anonymous": null}}`)
+	if role := anonymous(state); role["source"] != "global" || len(asArray(t, role["capabilities"])) != 3 {
+		t.Fatalf("anonymous, from the global roles: %v", role)
+	}
+	content, _ = os.ReadFile(filepath.Join(e.polo.Home, "polo.yml"))
+	if !strings.Contains(string(content), "anonymous: [use, watch, helper]") || strings.Contains(string(content), "anonymous: [use]\n") {
+		t.Fatalf("polo.yml after the global change:\n%s", content)
 	}
 }

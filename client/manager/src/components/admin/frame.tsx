@@ -1,18 +1,25 @@
 import React from 'react';
 import { IMe } from '@polo/common/state/me';
-import { IconArrowLeft, IconLogout, IconUsers, PoloMark } from '../home/icons';
-import { initials } from '../home/model';
+import { IconChevronRight } from '../home/icons';
+import { Sidebar, TNavPlace } from '../home/sidebar';
 
-/** Frame is the pages of the account and of the users: Polo's top bar, back to the manager, and the content */
-export const Frame = ({ title, me, children }: { title: string; me: IMe | undefined; children: React.ReactNode }) =>
+/**
+ * Frame is the pages of the administration and of the account (design: Polo Admin Applications): the
+ * sidebar, a bar with where the page is, and its content
+ */
+export const Frame = ({ title, section, place, me, aside, children }: {
+    title: string; section?: string; place: TNavPlace; me: IMe | undefined; aside?: React.ReactNode; children: React.ReactNode;
+}) =>
     <div className="ph" data-screen-label={title}>
+        <Sidebar me={me ?? null} active={place} />
         <div className="ph-main">
-            <div className="ph-top">
-                <a className="ph-brand" href="/_polo_/" aria-label="Polo"><PoloMark /><span className="ph-wordmark">POLO</span></a>
-                <span className="ph-vsep" />
-                <a className="ph-text-btn" href="/_polo_/"><IconArrowLeft size={15} />Sessions</a>
+            <div className="ph-top ad-top">
+                <span className="ad-crumbs">
+                    {section && <><span className="ad-crumb">{section}</span><IconChevronRight className="icon" /></>}
+                    <span className="ad-crumb --here">{title}</span>
+                </span>
                 <span className="ad-spacer" />
-                {me && <UserLinks me={me} />}
+                {aside}
             </div>
             <div className="ph-content">
                 {children}
@@ -21,9 +28,5 @@ export const Frame = ({ title, me, children }: { title: string; me: IMe | undefi
         </div>
     </div>;
 
-/** UserLinks are the links of who is signed in: the users (admins), their account, the sign-out */
-export const UserLinks = ({ me }: { me: IMe }) => <>
-    {me.role === 'admin' && <a className="ph-square-btn" href="/_polo_/admin" title="Users"><IconUsers size={17} /></a>}
-    <a className="ph-avatar ad-avatar" href="/_polo_/account" title={`${me.name} · ${me.role}: your account`}>{initials(me.name)}</a>
-    <a className="ph-square-btn" href="/_polo_/auth/logout" title="Sign out"><IconLogout size={17} /></a>
-</>;
+/** UserLinks are the links of who is signed in, where there is no sidebar: their account, the sign-out */
+export { UserLinks } from './user-links';
