@@ -221,6 +221,8 @@ func (s *Startup) watchApplications(ctx context.Context) {
 		conf := application.GetConfiguration()
 		s.log.Infof("Watching file %s for app %s", filename, conf.Name)
 		go func(filename string, application *models.Application, conf models.ApplicationConfiguration) {
+			// The error that leaves this application out of its file, as last logged
+			lastInvalid := ""
 			for {
 				select {
 				case <-ctx.Done():
@@ -228,10 +230,22 @@ func (s *Startup) watchApplications(ctx context.Context) {
 				default:
 					time.Sleep(2 * time.Second)
 					// Read quietly: problems get logged once, when the configuration changes
-					rootConfig, warnings, err := storage.ReadConfiguration(filename, s.applicationBuilder)
+					rootConfig, warnings, invalid, err := storage.ReadConfiguration(filename, s.applicationBuilder)
 					if err != nil {
 						continue
 					}
+					// An edit that makes the application invalid leaves its configuration as it is
+					invalidNow := ""
+					for _, problem := range invalid {
+						var invalidApplication *storage.InvalidApplicationError
+						if errors.As(problem, &invalidApplication) && invalidApplication.Name == conf.Name {
+							invalidNow = problem.Error()
+						}
+					}
+					if invalidNow != "" && invalidNow != lastInvalid {
+						s.log.Errorf("Configuration file %s: %s (its configuration stays as it was)", filename, invalidNow)
+					}
+					lastInvalid = invalidNow
 					if rootConfig.ApplicationConfigurations != nil {
 						for _, c := range rootConfig.ApplicationConfigurations {
 							if c.Name == conf.Name {

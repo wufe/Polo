@@ -26,9 +26,11 @@ are read in alphabetical order.
   `name`.
 - **`global:` does not merge**: the last file read that has a `global:` section replaces the earlier ones
   whole. Keep it in one file.
-- **A broken file is skipped whole**, its `global:` too: a YAML syntax error, or an application that fails
-  validation (no `name`, no `remote`, no start command, an invalid `test` regex, an unknown
-  `recycle.replace` or `access`…). The error is in the log.
+- **A YAML syntax error skips the file whole**, its `global:` too. The error is in the log.
+- **An application that fails validation is left out alone** (no `name`, no `remote`, no start
+  command, an invalid `test` regex, an unknown `recycle.replace` or `access`, a `forwards` pattern
+  that does not compile…): the rest of its file, `global:` and the other applications, loads. The
+  error names the file, the application (or its position, `#2`, when it has no name) and the reason.
 - **Unknown keys and values of the wrong type** do not stop the file: each is logged as a warning and
   ignored. A misspelled key does nothing, so read the warnings after a change.
 
@@ -41,8 +43,10 @@ from then on: the proxying (`target`, `host`, `headers`, `forwards`, `helper`) a
 commands at the next start or stop, the health check at the next session, `fetch.interval` after the
 current wait.
 
-An edit that makes the file invalid is ignored: the previous configuration stays until the file is
-fixed. These need a restart of Polo:
+An edit that makes the file unreadable (a YAML syntax error) is ignored, and so is one that makes an
+application invalid: the application keeps its previous configuration until it is fixed (the error is
+logged once), while the other applications of the file take their changes. These need a restart of
+Polo:
 
 - anything in `global:` (including `auth`, `mcp`, `webhooks`, `subdomains`);
 - adding an application, or renaming one (the new name is a new application);
@@ -469,7 +473,7 @@ kubernetes:
 
 | Option | Type | Default | What it does |
 |---|---|---|---|
-| `test` | regex | matches everything | A Go regular expression, not anchored: `main` also matches `domain-fix`, so write `^main$`. An invalid one stops the file from loading. |
+| `test` | regex | matches everything | A Go regular expression, not anchored: `main` also matches `domain-fix`, so write `^main$`. An invalid one leaves the application out. |
 | `main` | bool | `false` | The main branch: the requests no session claims go to its session. Polo starts no session for it by itself unless it is also `watch`ed. |
 | `watch` | bool | `false` | Polo starts a session for the branch by itself and builds it again at each new commit (with `paths`, only for commits that change them), replacing the old one as `recycle.replace` says. Its sessions never expire. |
 

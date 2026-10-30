@@ -1,6 +1,11 @@
 package storage
 
 import (
+	"bytes"
+	"fmt"
+	"log/slog"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -62,15 +67,105 @@ func TestParseConfigurationRejectsSyntaxErrors(t *testing.T) {
 func TestTheExampleConfigurationsLoadWithoutWarnings(t *testing.T) {
 	builder := models.NewApplicationBuilder(func() utils.RWLocker { return &sync.RWMutex{} }, logging.Discard())
 	for _, file := range []string{"../../examples/example-configuration.yml", "../../testserver.yml"} {
-		root, warnings, err := ReadConfiguration(file, builder)
+		root, warnings, invalid, err := ReadConfiguration(file, builder)
 		if err != nil {
 			t.Fatalf("%s: %v", file, err)
 		}
-		if len(warnings) != 0 {
-			t.Errorf("%s: warnings = %q", file, warnings)
+		if len(warnings) != 0 || len(invalid) != 0 {
+			t.Errorf("%s: warnings = %q, invalid = %v", file, warnings, invalid)
 		}
 		if len(root.ApplicationConfigurations) == 0 {
 			t.Errorf("%s: no applications", file)
 		}
+	}
+}
+
+// folderEnvironment is the environment of a Polo whose executable folder (POLO_CWD) is folder
+type folderEnvironment struct {
+	testEnvironment
+	folder string
+}
+
+func (e *folderEnvironment) GetExecutableFolder() string { return e.folder }
+
+// loadFiles writes files (name: content) in a folder of their own and loads them as Polo does at
+// startup, returning the configuration, the names of the applications loaded and the log
+func loadFiles(t *testing.T, files map[string]string) (*models.RootConfiguration, []string, string, string) {
+	t.Helper()
+	folder := t.TempDir()
+	for name, content := range files {
+		if err := os.WriteFile(filepath.Join(folder, name), []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var log bytes.Buffer
+	logger := logging.New(&log, slog.LevelInfo)
+	builder := models.NewApplicationBuilder(func() utils.RWLocker { return &sync.RWMutex{} }, logger)
+	environment := &folderEnvironment{folder: folder}
+	root, applications := unmarshalConfigurations(getYamlFiles(folder, logger), builder, logger, environment)
+	names := []string{}
+	for _, application := range applications {
+		names = append(names, application.GetConfiguration().Name)
+	}
+	return root, names, log.String(), folder
+}
+
+const validApplication = `
+  - name: %s
+    remote: https://example.com/%s.git
+    commands:
+      start: [{command: "true"}]
+      stop: [{command: "true"}]
+`
+
+// Regression: an application that failed validation dropped its whole file, global: included,
+// so that with a single polo.yml Polo started with the defaults and no application
+func TestAnInvalidApplicationIsLeftOutAlone(t *testing.T) {
+	root, names, log, folder := loadFiles(t, map[string]string{"polo.yml": `
+global:
+  port: 7001
+applications:` + fmt.Sprintf(validApplication, "web", "web") + `
+  - name: broken
+    commands:
+      start: [{command: "true"}]
+      stop: [{command: "true"}]
+  - remote: https://example.com/nameless.git
+` + fmt.Sprintf(validApplication, "api", "api")})
+
+	if root.Global.Port != 7001 {
+		t.Errorf("global.port = %d, want 7001 (the global section of the file)", root.Global.Port)
+	}
+	if strings.Join(names, ",") != "web,api" {
+		t.Errorf("applications = %v, want web and api", names)
+	}
+	file := filepath.Join(folder, "polo.yml")
+	for _, want := range []string{
+		"Configuration file " + file + ": application broken left out: application.remote (required) not defined",
+		"Configuration file " + file + ": application #3 left out: application.name (required) not defined",
+	} {
+		if !strings.Contains(log, want) {
+			t.Errorf("the log lacks %q:\n%s", want, log)
+		}
+	}
+}
+
+// An application whose forwards don't compile (checked when it is built) is left out alone too
+func TestAnApplicationThatCannotBeBuiltIsLeftOutAlone(t *testing.T) {
+	_, names, log, _ := loadFiles(t, map[string]string{"polo.yml": `
+applications:` + fmt.Sprintf(validApplication, "web", "web") + `
+  - name: forwards
+    remote: https://example.com/forwards.git
+    forwards:
+      - pattern: "(unclosed"
+        to: /x
+    commands:
+      start: [{command: "true"}]
+      stop: [{command: "true"}]
+`})
+	if strings.Join(names, ",") != "web" {
+		t.Errorf("applications = %v, want web", names)
+	}
+	if !strings.Contains(log, "application forwards left out") {
+		t.Errorf("the log does not name the application left out:\n%s", log)
 	}
 }

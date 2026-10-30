@@ -86,7 +86,7 @@ func unmarshalConfigurations(files []string, applicationBuilder *models.Applicat
 
 				builtApplication, err := applicationBuilder.Build(conf, file)
 				if err != nil {
-					logger.Errorf("Application %s configuration error: %s", conf.Name, err.Error())
+					logger.Errorf("Configuration file %s: application %s left out: %s", file, conf.Name, err.Error())
 				} else {
 					applications = append(applications, builtApplication)
 				}
@@ -153,9 +153,12 @@ func unmarshalConfigurations(files []string, applicationBuilder *models.Applicat
 
 // UnmarshalConfiguration reads a configuration file, logging what is wrong with it
 func UnmarshalConfiguration(file string, applicationBuilder *models.ApplicationBuilder, logger logging.Logger) (models.RootConfiguration, error) {
-	root, warnings, err := ReadConfiguration(file, applicationBuilder)
+	root, warnings, invalid, err := ReadConfiguration(file, applicationBuilder)
 	for _, warning := range warnings {
 		logger.Warnf("Configuration file %s: %s", file, warning)
+	}
+	for _, application := range invalid {
+		logger.Errorf("Configuration file %s: %s", file, application.Error())
 	}
 	if err != nil {
 		logger.Errorf("Error in configuration file %s: %s", file, err.Error())
@@ -163,29 +166,62 @@ func UnmarshalConfiguration(file string, applicationBuilder *models.ApplicationB
 	return root, err
 }
 
+// InvalidApplicationError is an application of a configuration file that fails validation
+// (no name, no remote, no start command…): it is left out, the rest of its file loads
+type InvalidApplicationError struct {
+	// Name is the name of the application, or its position in the file when it has none (#2)
+	Name string
+	Err  error
+}
+
+func (e *InvalidApplicationError) Error() string {
+	return fmt.Sprintf("application %s left out: %s", e.Name, e.Err.Error())
+}
+
+func (e *InvalidApplicationError) Unwrap() error {
+	return e.Err
+}
+
 // ReadConfiguration reads a configuration file and builds its application configurations.
-// It returns the problems that don't prevent the configuration from loading as warnings.
-func ReadConfiguration(file string, applicationBuilder *models.ApplicationBuilder) (models.RootConfiguration, []string, error) {
+// It returns the problems that don't prevent the configuration from loading as warnings, and
+// the applications that fail validation as invalid (InvalidApplicationError): those are left
+// out of the configuration, whose global section and other applications still load. err is
+// for a file that cannot be read or parsed at all.
+func ReadConfiguration(file string, applicationBuilder *models.ApplicationBuilder) (root models.RootConfiguration, warnings []string, invalid []error, err error) {
 	content, err := os.ReadFile(file)
 	if err != nil {
-		return models.RootConfiguration{}, nil, fmt.Errorf("could not read the file: %w", err)
+		return models.RootConfiguration{}, nil, nil, fmt.Errorf("could not read the file: %w", err)
 	}
 
-	root, warnings, err := ParseConfiguration(content)
+	root, warnings, err = ParseConfiguration(content)
 	if err != nil {
-		return models.RootConfiguration{}, warnings, err
+		return models.RootConfiguration{}, warnings, nil, err
 	}
+	valid := make([]*models.ApplicationConfiguration, 0, len(root.ApplicationConfigurations))
 	for i, c := range root.ApplicationConfigurations {
-		root.ApplicationConfigurations[i], err = applicationBuilder.BuildConfiguration(c)
+		if c == nil {
+			invalid = append(invalid, &InvalidApplicationError{Name: fmt.Sprintf("#%d", i+1), Err: errors.New("empty item of applications")})
+			continue
+		}
+		name := c.Name
+		if name == "" {
+			name = fmt.Sprintf("#%d", i+1)
+		}
+		built, err := applicationBuilder.BuildConfiguration(c)
 		if err != nil {
-			return root, warnings, err
+			invalid = append(invalid, &InvalidApplicationError{Name: name, Err: err})
+			continue
 		}
-		for _, warning := range root.ApplicationConfigurations[i].Warnings {
-			warnings = append(warnings, fmt.Sprintf("application %s: %s", c.Name, warning))
+		for _, warning := range built.Warnings {
+			warnings = append(warnings, fmt.Sprintf("application %s: %s", name, warning))
 		}
+		valid = append(valid, built)
+	}
+	if root.ApplicationConfigurations != nil {
+		root.ApplicationConfigurations = valid
 	}
 
-	return root, warnings, nil
+	return root, warnings, invalid, nil
 }
 
 // ParseConfiguration decodes the YAML of a configuration file.
