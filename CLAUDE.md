@@ -16,6 +16,19 @@ Polo is a **git-based reverse proxy** that enables serving different git commits
 
 If a package really needs its build script (a native module, for example), read the script first and run that one step by hand.
 
+## Backward compatibility with v1
+
+**This is of the utmost importance.** v2 keeps working for whoever runs v1: what v1 accepted, v2 accepts, and what v1 answered, v2 still answers. v2 **extends** Polo's interfaces, it does not replace them:
+
+- **The YAML configuration**: new options are optional, with a default that behaves as v1 did. An option v1 had stays accepted, even when v2 no longer needs it (documented as unused in `docs/configuration.md`, at most a warning at load), never an error.
+- **The HTTP interface**: the REST API, the routes (`/_polo_/…`, smart URLs `/s/`, permalinks `/p/`, forward links `/f/`) and the proxy's behaviour. New endpoints go next to the old ones; a JSON response may gain fields, never lose or rename one, nor change a field's type or meaning (the golden shapes of the black-box tests guard this).
+- **The CLI and the environment variables** Polo reads.
+- **What Polo keeps**: `polo.db`, the sessions folder. A v2 Polo opens what a v1 Polo left, and migrates it by itself.
+
+When something really has to be replaced, it is replaced **with a migration**: the old form keeps working (read, translated to the new one, with a warning that names its replacement), the change and the way to move are written in `docs/configuration.md` (or the README for the API), and the stored data is migrated at start-up, never left for the person to fix. Ask Simone before a change that can't keep the old form working.
+
+The guard is the black-box suite (`cmd/tests/blackbox`), run against v1 too: `POLO_BINARY=<a v1 build> POLO_BASELINE=1 POLO_CWD=$PWD GO_ENV=development go test ./cmd/tests/blackbox/` (build v1 from `main` in a temporary git worktree, never with `git stash`). A test of a behaviour that is new in v2 says so with `fixedSince(t, "…")`, so that the baseline run skips it; a test that fails on v1 for any other reason is a broken compatibility, to fix before committing.
+
 ## Development Commands
 
 Scripts live in `package.json` and run with pnpm (Go commands work directly too):
