@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 	"sort"
 	"strings"
 
@@ -19,6 +20,8 @@ import (
 type tools struct {
 	notes        *services.NotesService
 	applications *storage.Application
+	// may tells whether the sender of the request may do that with a note (see register)
+	may func(note *models.Note, capability auth.Capability) bool
 }
 
 func text(s string) *mcp.CallToolResult {
@@ -59,11 +62,24 @@ var listSchema = func() *jsonschema.Schema {
 	return schema
 }()
 
-// register adds the tools to the server of a request, acting as identity
-func (t *tools) register(server *mcp.Server, identity *auth.Identity) {
+// register adds the tools to the server of a request, acting as its sender: what they may with
+// the notes of each application is what their role (and their API key) says
+func (t *tools) register(server *mcp.Server, r *http.Request) {
 	no := false
-	builder := identity != nil && identity.Role.Builds()
-	signer := agentName(identity)
+	signer := agentName(auth.FromRequest(r))
+	// The role of this server's credential, for the refusals
+	role := string(auth.Anonymous)
+	if identity := auth.FromRequest(r); identity != nil {
+		role = string(identity.Role)
+	}
+	refused := func(what string, note *models.Note, capability auth.Capability) *mcp.CallToolResult {
+		return failure(fmt.Sprintf("This server's credential (a %s) may not %s the notes of %s: its role or its API key lacks %s.", role, what, note.Application, capability))
+	}
+	may := func(note *models.Note, capability auth.Capability) bool {
+		return auth.Can(r, note.Application, note.Checkout, capability)
+	}
+	// The tools of this request: may is its sender's
+	t = &tools{notes: t.notes, applications: t.applications, may: may}
 
 	mcp.AddTool(server, &mcp.Tool{
 		Name:  "list_notes",
@@ -95,10 +111,14 @@ func (t *tools) register(server *mcp.Server, identity *auth.Identity) {
 			"or to say why the note was not addressed; resolve_note takes a reply too.",
 		Annotations: &mcp.ToolAnnotations{Title: "Reply to a review note", DestructiveHint: &no, OpenWorldHint: &no},
 	}, func(_ context.Context, _ *mcp.CallToolRequest, args replyArgs) (*mcp.CallToolResult, any, error) {
-		if !builder {
-			return failure("Only builders may answer notes: Polo's token for this server is a viewer's."), nil, nil
+		note, err := t.notes.Find(args.ID)
+		if err != nil {
+			return noteFailure(args.ID, err), nil, nil
 		}
-		note, err := t.notes.Reply(args.ID, signer, args.Text, true)
+		if !may(note, auth.ReplyNotes) {
+			return refused("answer", note, auth.ReplyNotes), nil, nil
+		}
+		note, err = t.notes.Reply(note.ID, signer, args.Text, true)
 		if err != nil {
 			return noteFailure(args.ID, err), nil, nil
 		}
@@ -112,10 +132,13 @@ func (t *tools) register(server *mcp.Server, identity *auth.Identity) {
 			"commit (recommended). The reviewer finds it under Resolved in Polo's session helper, and may open it again.",
 		Annotations: &mcp.ToolAnnotations{Title: "Resolve a review note", DestructiveHint: &no, IdempotentHint: true, OpenWorldHint: &no},
 	}, func(_ context.Context, _ *mcp.CallToolRequest, args resolveArgs) (*mcp.CallToolResult, any, error) {
-		if !builder {
-			return failure("Only builders may resolve notes: Polo's token for this server is a viewer's."), nil, nil
-		}
 		note, err := t.notes.Find(args.ID)
+		if err == nil && !may(note, auth.ResolveNotes) {
+			return refused("resolve", note, auth.ResolveNotes), nil, nil
+		}
+		if err == nil && strings.TrimSpace(args.Reply) != "" && !may(note, auth.ReplyNotes) {
+			return failure(fmt.Sprintf("This server's credential may resolve the notes of %s, not answer them: resolve without a reply (it lacks %s).", note.Application, auth.ReplyNotes)), nil, nil
+		}
 		if err == nil && strings.TrimSpace(args.Reply) != "" {
 			note, err = t.notes.Reply(note.ID, signer, args.Reply, true)
 		}
@@ -150,6 +173,10 @@ func (t *tools) listNotes(application string, branch string, status string) *mcp
 	}
 	selected := []*models.Note{}
 	for _, note := range notes {
+		// Only the notes the sender may read (read_notes)
+		if !t.may(note, auth.ReadNotes) {
+			continue
+		}
 		if (branch == "" || note.Checkout == branch) && (status == "all" || note.Resolved == (status == "resolved")) {
 			selected = append(selected, note)
 		}
@@ -195,6 +222,10 @@ func (t *tools) listNotes(application string, branch string, status string) *mcp
 
 func (t *tools) getNote(id string) *mcp.CallToolResult {
 	note, err := t.notes.Find(id)
+	if err == nil && !t.may(note, auth.ReadNotes) {
+		// Not theirs to read: as if there were none
+		err = services.ErrNoteNotFound
+	}
 	if err != nil {
 		return noteFailure(id, err)
 	}

@@ -27,7 +27,7 @@ func subdomainLabel(host string, domain string) (string, bool) {
 // or the one of the branch or tag with that name (the default application's first),
 // asking for it when there is none, like a smart URL does. Denied, the application and the
 // checkout it named
-func (h *Handler) sessionBySubdomain(label string, canBuild bool) (session *models.Session, denied bool, application string, checkout string) {
+func (h *Handler) sessionBySubdomain(label string, canBuild func(application string, checkout string) bool) (session *models.Session, denied bool, application string, checkout string) {
 	for _, session := range h.sessionStorage.GetAll() {
 		if models.DNSName(session.Alias) == label {
 			if session.IsAlive() {
@@ -65,7 +65,7 @@ func (h *Handler) sessionBySubdomain(label string, canBuild bool) (session *mode
 			if checkout == "" {
 				continue
 			}
-			if !canBuild {
+			if !canBuild(conf.Name, checkout) {
 				if session := h.aliveSession(checkout, conf.Name); session != nil {
 					return session, false, "", ""
 				}
@@ -83,20 +83,26 @@ func (h *Handler) sessionBySubdomain(label string, canBuild bool) (session *mode
 
 // serveSubdomain serves a request whose host names a session
 func (h *Handler) serveSubdomain(w http.ResponseWriter, r *http.Request, label string) {
-	session, denied, application, checkout := h.sessionBySubdomain(label, auth.CanBuild(r))
+	session, denied, application, checkout := h.sessionBySubdomain(label, func(application string, checkout string) bool {
+		return auth.Can(r, application, checkout, auth.Build)
+	})
 	visitor := auth.FromRequest(r) == nil
 	if denied {
-		// Nothing runs there: a visitor of an application they may not see signs in first
-		if visitor && !h.IsPublic(application, checkout) {
+		// Nothing runs there: a visitor of an application they may not use signs in first
+		if visitor && !auth.Can(r, application, checkout, auth.Use) {
 			h.signIn(w, r)
 		} else {
 			forbidden(w)
 		}
 		return
 	}
-	// Visitors who did not sign in use the public applications only (access); where nothing
-	// answers, they learn of it only if the applications are public by default
-	if (session != nil && !h.mayVisit(r, session)) || (session == nil && visitor && !h.defaultPublic()) {
+	// Only who may use the application (its roles); where nothing answers, visitors learn of
+	// it only if the roles let them use the applications that say nothing of their own
+	if session != nil && !mayOnSession(r, session, auth.Use) {
+		h.refuse(w, r)
+		return
+	}
+	if session == nil && visitor && !auth.Can(r, "", "", auth.Use) {
 		h.signIn(w, r)
 		return
 	}

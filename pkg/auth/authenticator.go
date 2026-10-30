@@ -64,6 +64,10 @@ type Authenticator struct {
 	file       string
 	// adminMutex keeps the last admin (see admin.go)
 	adminMutex sync.Mutex
+	// applications finds the configuration of an application, applicationNames lists them (see
+	// capabilities.go)
+	applications     ApplicationLookup
+	applicationNames func() []string
 	// public is publicKey of polo.db (see setup.go)
 	public atomic.Bool
 
@@ -97,6 +101,12 @@ func New(conf models.AuthConfiguration, database storage.Database, logger loggin
 	}
 	if err := a.readConfiguredUsers(conf.Users); err != nil {
 		return nil, err
+	}
+	if err := models.ValidateRoles(conf.Roles, "global.auth"); err != nil {
+		return nil, err
+	}
+	if _, set := conf.Roles[string(Anonymous)]; !set && (conf.PublicSessions || conf.PublicHelper) {
+		logger.Warnf("global.auth.public_sessions and public_helper are still read: global.auth.roles.anonymous says it now (%s)", grantsNames(a.legacyPublic()))
 	}
 	if o := conf.OIDC; o != nil {
 		if o.Issuer == "" || o.ClientID == "" || o.RedirectURL == "" {
@@ -201,6 +211,8 @@ var everybody = &Identity{Role: Builder}
 func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		path := r.URL.Path
+		// What the handlers ask (Can) is decided here
+		r = r.WithContext(withPolicy(r.Context(), a))
 		if !a.Enabled() {
 			a.serveOpen(w, r, next)
 			return

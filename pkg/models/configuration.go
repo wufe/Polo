@@ -93,6 +93,9 @@ type AuthConfiguration struct {
 	// PublicHelper shows the helper to the visitors of the public sessions too (who did not
 	// sign in): its session status and its exit work for them, its other links ask for a sign-in
 	PublicHelper bool `yaml:"public_helper"`
+	// Roles says what each role may do with every application, unless an application (or a
+	// branch rule) says otherwise for that role
+	Roles Roles `yaml:"roles"`
 }
 
 // SecretVariables are the environment variables the secrets of the global configuration read

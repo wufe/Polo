@@ -36,7 +36,7 @@ Set status to `fixed`, strike the title, add the fixing commit. **Do not delete 
 
 | ID | Title | Type | Sev | Status | Ver |
 |---|---|---|---|---|:--:|
-| [TD-001](TD-001-hardcoded-access-rules.md) | What visitors and signed-in users may do is hardcoded: no capabilities | debt | med | open | ✅ |
+| [TD-001](TD-001-hardcoded-access-rules.md) | What visitors and signed-in users may do is hardcoded: no capabilities | debt | med | partly fixed (roles, 2026-10-30) | ✅ |
 | TD-002 | The sign-in cookie (`Secure` flag) and the sign-in redirect read `X-Forwarded-Proto` from any client, ignoring `global.trusted_proxies` (`pkg/auth/authenticator.go`, `secure` and `requestURL`); the proxied sessions do honour it | security | low | open | ✅ |
 
 ### Applications and git

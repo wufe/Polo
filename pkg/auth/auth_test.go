@@ -101,7 +101,7 @@ func TestWithoutConfigurationEverybodyBuilds(t *testing.T) {
 	a := newTestAuthenticator(t, models.AuthConfiguration{})
 	var canBuild bool
 	a.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		canBuild = CanBuild(r)
+		canBuild = Can(r, "app", "main", Build)
 	})).ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodGet, "/_polo_/api/status", nil))
 	if !canBuild {
 		t.Fatal("auth off, and yet not a builder")

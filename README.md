@@ -97,21 +97,27 @@ provider (OIDC). Admins manage the users at `/_polo_/admin`, and everybody chang
 
 ***
 
-## Private and public applications
+## Who may do what
 
-With a sign-in (users, or `global.auth`: tokens or OIDC), `auth.public_sessions` decides whether people who did
-not sign in may use the applications. An application, or one of its branches, decides for itself
-with `access`: `signed_in` asks them to sign in first (its pages, its smart URLs, its main branch and
-its build pages, and no shared cache keeps what it answers), `public` opens it to them:
+Once somebody signs in to Polo, each request has a role: `anonymous` (who did not sign in), `viewer`,
+`builder` or `admin`. What a role may do is set per application (and per branch), as capabilities: `use`
+its sessions, `watch` them start, get the `helper`, read its `logs`, `build` (start, stop, switch,
+fetch), and read, write, answer, resolve or delete the review notes. Visitors may nothing unless a role
+says so; admins may everything:
 
 ```yaml
 global:
   auth:
-    public_sessions: true      # the applications are open...
+    roles:
+      anonymous: [use, watch]  # the applications are open to visitors...
 applications:
   - name: docs
-    access: signed_in          # ...but this one
+    roles:
+      anonymous: []            # ...but this one
 ```
+
+`public_sessions`, `public_helper` and `access` are still read. See
+[Who may do what](docs/configuration.md#who-may-do-what-roles).
 
 ***
 

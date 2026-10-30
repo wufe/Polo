@@ -57,8 +57,10 @@ func (a *Authenticator) serveAuth(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		// kind: user (of polo.db: may change their password here), configured, token or oidc
-		writeJSON(w, http.StatusOK, map[string]interface{}{"message": "Ok", "result": map[string]string{
-			"name": identity.Name, "role": string(identity.Role), "kind": identity.Kind(),
+		// capabilities: what they may do with each application (as a whole: a branch rule may say
+		// otherwise, the server decides)
+		writeJSON(w, http.StatusOK, map[string]interface{}{"message": "Ok", "result": map[string]interface{}{
+			"name": identity.Name, "role": string(identity.Role), "kind": identity.Kind(), "capabilities": a.Capabilities(identity),
 		}})
 	default:
 		http.NotFound(w, r)

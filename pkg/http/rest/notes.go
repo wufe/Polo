@@ -7,6 +7,7 @@ import (
 
 	"github.com/julienschmidt/httprouter"
 	"github.com/wufe/polo/pkg/auth"
+	"github.com/wufe/polo/pkg/http/routing"
 	"github.com/wufe/polo/pkg/models"
 	"github.com/wufe/polo/pkg/services"
 )
@@ -14,8 +15,9 @@ import (
 // maxNoteBody is the largest note the helper may send (the element's HTML is cut to 4 KB)
 const maxNoteBody = 256 << 10
 
-// The review notes of the helper: anybody signed in reads them, builders write them
-// (coding agents read them through the MCP server: see pkg/mcp)
+// The review notes of the helper: who reads, writes, answers, resolves and deletes them is what
+// the roles say of their application (read_notes, write_notes, reply_notes, resolve_notes,
+// delete_notes; coding agents use them through the MCP server: see pkg/mcp)
 func (h *Handler) registerNotes(router *httprouter.Router, query *services.QueryService, notes *services.NotesService) {
 	router.GET("/_polo_/api/session/:uuid/notes", h.getSessionNotes(query, notes))
 	router.POST("/_polo_/api/session/:uuid/notes", h.addSessionNote(query, notes))
@@ -44,25 +46,29 @@ func (h *Handler) getSessionNotes(query *services.QueryService, notes *services.
 		session.RLock()
 		application, checkout, commit := session.ApplicationName, session.Checkout, session.CommitID
 		session.RUnlock()
+		if !auth.Can(r, application, checkout, auth.ReadNotes) {
+			h.notAllowed(w, r, "only who may read the notes here reads them")
+			return
+		}
 		views, err := notes.Seen(application, checkout, commit)
 		if err != nil {
 			write(h.r.ServerError(err.Error()))
 			return
 		}
-		write(h.r.Ok(SessionNotesResponseObject{Notes: views, CanWrite: auth.CanBuild(r), You: author(r)}))
+		write(h.r.Ok(SessionNotesResponseObject{Notes: views, CanWrite: auth.Can(r, application, checkout, auth.WriteNotes), You: author(r)}))
 	}
 }
 
 func (h *Handler) addSessionNote(query *services.QueryService, notes *services.NotesService) httprouter.Handle {
 	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
 		write := h.r.Write(w)
-		if !auth.CanBuild(r) {
-			write(h.r.Forbidden("only builders may write notes"))
-			return
-		}
 		session := query.GetAliveSession(p.ByName("uuid"))
 		if session == nil {
 			write(h.r.NotFound())
+			return
+		}
+		if application, checkout := routing.SessionPlace(session); !auth.Can(r, application, checkout, auth.WriteNotes) {
+			h.notAllowed(w, r, "only who may write notes here writes them")
 			return
 		}
 		var input services.NoteInput
@@ -77,8 +83,7 @@ func (h *Handler) addSessionNote(query *services.QueryService, notes *services.N
 
 func (h *Handler) replyToNote(notes *services.NotesService) httprouter.Handle {
 	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
-		if !auth.CanBuild(r) {
-			h.r.Write(w)(h.r.Forbidden("only builders may answer notes"))
+		if !h.mayOnNote(w, r, notes, p.ByName("id"), auth.ReplyNotes) {
 			return
 		}
 		input := struct {
@@ -95,8 +100,7 @@ func (h *Handler) replyToNote(notes *services.NotesService) httprouter.Handle {
 
 func (h *Handler) updateNote(notes *services.NotesService) httprouter.Handle {
 	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
-		if !auth.CanBuild(r) {
-			h.r.Write(w)(h.r.Forbidden("only builders may resolve notes"))
+		if !h.mayOnNote(w, r, notes, p.ByName("id"), auth.ResolveNotes) {
 			return
 		}
 		input := struct {
@@ -113,12 +117,26 @@ func (h *Handler) updateNote(notes *services.NotesService) httprouter.Handle {
 
 func (h *Handler) deleteNote(notes *services.NotesService) httprouter.Handle {
 	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
-		if !auth.CanBuild(r) {
-			h.r.Write(w)(h.r.Forbidden("only builders may delete notes"))
+		if !h.mayOnNote(w, r, notes, p.ByName("id"), auth.DeleteNotes) {
 			return
 		}
 		h.writeNote(w, nil, notes.Delete(p.ByName("id")))
 	}
+}
+
+// mayOnNote tells whether the sender may do that with a note, as the roles of its application
+// say; it answers when not (a missing note: 404)
+func (h *Handler) mayOnNote(w http.ResponseWriter, r *http.Request, notes *services.NotesService, id string, capability auth.Capability) bool {
+	note, err := notes.Find(id)
+	if err != nil {
+		h.writeNote(w, nil, err)
+		return false
+	}
+	if !auth.Can(r, note.Application, note.Checkout, capability) {
+		h.notAllowed(w, r, "the roles do not let you do that with this note")
+		return false
+	}
+	return true
 }
 
 func (h *Handler) writeNote(w http.ResponseWriter, note *models.Note, err error) {

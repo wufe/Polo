@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import { APIError, APIRequestResult } from '@polo/common/api/common';
 import { retrieveCommitAPI } from '@polo/common/api/applications';
 import { useClipboard } from '@polo/common/components/hooks/use-clipboard';
-import { builds, useAuthMethods, useMe } from '@polo/common/state/me';
+import { can, useAuthMethods, useMe } from '@polo/common/state/me';
 import { useFetchApplication, useGraph, useSessionActions, useStatus } from '@polo/common/state/queries';
 import { IGraphCommit, ISession } from '@polo/common/state/types';
 import { Board } from './board';
@@ -45,7 +45,6 @@ export const HomePage = () => {
     const { data: me } = useMe();
     const actions = useSessionActions();
     const fetchApplication = useFetchApplication();
-    const builder = builds(me);
     const { data: methods } = useAuthMethods();
     // The sidebar is not ready yet: it shows with ?sidebar only
     const sidebar = useMemo(() => new URLSearchParams(location.search).has('sidebar'), []);
@@ -61,6 +60,8 @@ export const HomePage = () => {
     const application = byName(chosenName) ?? hostApplication ?? byName(storedName) ?? defaultApplication ?? applications[0];
     const name = application?.configuration.name;
     const { data: graph, error: graphError } = useGraph(name);
+    // Who may build in this application (its roles)
+    const builder = can(me, name, 'build');
 
     const [now, setNow] = useState(() => Date.now());
     useEffect(() => {

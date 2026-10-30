@@ -154,7 +154,7 @@ func NewApp(options AppOptions) *App {
 	if err != nil {
 		logger.Fatalf("Authentication: %s", err)
 	}
-	authenticator.WithSessions(func(uuid string) (models.SessionStatus, bool, bool) {
+	authenticator.WithSessions(func(uuid string) (models.SessionStatus, string, string, bool) {
 		session := sessionStorage.GetByUUID(uuid)
 		if session == nil {
 			// Failures outlive the dead sessions kept in the storage
@@ -163,12 +163,30 @@ func NewApp(options AppOptions) *App {
 			}
 		}
 		if session == nil {
-			return "", false, false
+			return "", "", "", false
 		}
-		return session.GetStatus(), routingHandler.SessionIsPublic(session), true
+		application, checkout := routing.SessionPlace(session)
+		return session.GetStatus(), application, checkout, true
 	})
-	// The applications that are not public (access) ask for a sign-in once routed
-	routingHandler.WithAuth(authenticator.Enabled, authenticator.PublicByDefault, authenticator.Challenge)
+	// What each role may with an application: its configuration of now (the files are read again)
+	authenticator.WithApplications(func(name string, checkout string) (models.ApplicationConfiguration, bool) {
+		application := applicationStorage.Get(name)
+		if application == nil {
+			return models.ApplicationConfiguration{}, false
+		}
+		if checkout == "" {
+			return application.GetConfiguration(), true
+		}
+		return application.ConfigurationFor(checkout), true
+	}, func() []string {
+		names := []string{}
+		for _, application := range applicationStorage.GetAll() {
+			names = append(names, application.GetConfiguration().Name)
+		}
+		return names
+	})
+	// The applications ask for a sign-in once routed, as their roles say
+	routingHandler.WithAuth(authenticator)
 	// The limits on sign-in attempts count by client address; promoted users leave this file
 	authenticator.WithClientAddress(routingHandler.ClientAddress).WithConfigurationFile(configuration.GlobalFile)
 	restHandler := rest.NewHandler(environment, staticService, routingHandler, proxyHandler, queryService, requestService, graphService, notesService, hub, health, authenticator, logger)

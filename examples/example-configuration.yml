@@ -25,8 +25,13 @@ global:
   #                                       # its failure, and get the applications without the helper; of
   #                                       # the logs they read the build, not the application running (the
   #                                       # fire_and_forget commands): signing in shows them all
-  #                                       # (an application's access overrides it, below)
+  #                                       # (still read: roles.anonymous says it now, below)
   #   public_helper: false                # true: visitors get the helper too (its status and its exit)
+  #   roles:                              # What each role may do with every application (an application
+  #     anonymous: []                     # or a branch rule may say otherwise for a role): use, watch,
+  #     viewer: [use, watch, helper, logs, read_notes]  # helper, logs, build, read_notes, write_notes,
+  #     builder: [use, watch, helper, logs, build, read_notes, write_notes, reply_notes, resolve_notes, delete_notes]
+  #                                       # reply_notes, resolve_notes, delete_notes. Admins may everything
   #   tokens:                             # "Authorization: Bearer <token>", or pasted in the sign-in page
   #     - name: ci
   #       token: ${POLO_CI_TOKEN}
@@ -72,10 +77,11 @@ applications:
     # Host names only (port and case ignored); a proxy in front of Polo must keep the client's Host.
     # default_hosts:
     #   - hello.example.com
-    # With global.auth: who uses its sessions. signed_in asks visitors to sign in (its pages, its
-    # smart URLs, its main branch, its build pages; no shared cache keeps what it answers), public
-    # opens it to them; unset, auth.public_sessions decides. A branch may set its own
-    # access: signed_in
+    # Once somebody signs in: what each role may do here, replacing global.auth.roles for the roles
+    # it names. Visitors (anonymous) may nothing by default: [use, watch] opens it to them (its
+    # pages, its smart URLs, its main branch, the start of its sessions). A branch may set its own
+    # roles:
+    #   anonymous: [use, watch]
     remote: https://github.com/nginxinc/NGINX-Demos # Mandatory
     # What Polo's own git commands (clone, fetch, reset) sign in to an http(s) remote with, so that
     # its URL holds no secret: only those commands get them, never the build's. The password reads
@@ -183,7 +189,8 @@ applications:
       # expression, not anchored; the first matching rule wins); an empty value ('', [], 0) keeps the
       # application's, so a rule sets only what changes
       - test: ^feature/
-        access: signed_in # With global.auth: only signed-in people use the previews
+        roles: # Once somebody signs in: visitors may not use the previews
+          anonymous: []
         recycle:
           inactivity_timeout: 1200 # A preview nobody used for 20 minutes stops
         startup:

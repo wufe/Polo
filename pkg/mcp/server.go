@@ -12,7 +12,6 @@ import (
 
 	"github.com/julienschmidt/httprouter"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/wufe/polo/pkg/auth"
 	"github.com/wufe/polo/pkg/services"
 	"github.com/wufe/polo/pkg/storage"
 )
@@ -73,7 +72,7 @@ var schemas = mcp.NewSchemaCache()
 func (h *Handler) server(r *http.Request) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{Name: "polo", Title: "Polo", Version: poloVersion()},
 		&mcp.ServerOptions{Instructions: instructions, SchemaCache: schemas})
-	h.tools.register(server, auth.FromRequest(r))
+	h.tools.register(server, r)
 	return server
 }
 

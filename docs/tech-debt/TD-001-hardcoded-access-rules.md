@@ -4,12 +4,19 @@
 |---|---|
 | **Type** | debt |
 | **Severity** | med |
-| **Status** | `open` — to be replaced by capabilities |
+| **Status** | `partly fixed` 2026-10-30 — roles and per-application capabilities (`pkg/auth/capabilities.go`, `roles` in the configuration); left: the manager per application, the session JSON |
 | **Verified** | ✅ written with the code, 2026-10-21 |
 | **Decided** | 2026-10-21 (Simone): hardcode the rules for now, capabilities later |
 | **Affects** | `global.auth`, `public_sessions`, the build page, the helper |
 
 ---
+
+**2026-10-30:** the rules below are now the **defaults** of configurable roles: `roles` per application,
+per branch rule and in `global.auth` give `anonymous`, `viewer` and `builder` capabilities (`use`, `watch`,
+`helper`, `logs`, `build`, `read_notes`, `write_notes`, `reply_notes`, `resolve_notes`, `delete_notes`);
+every check is `auth.Can`. Still hardcoded: the manager (status, events, graphs) is for every signed-in
+role, whatever its capabilities per application (trade-off 2 below stands), and visitors cannot write
+notes (they are signed).
 
 ## What we're doing
 

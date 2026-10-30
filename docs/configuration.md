@@ -110,8 +110,8 @@ the default `target` (`http://127.0.0.1:{{port}}`) proxies to it.
 ### Sign-in (`auth`)
 
 Without users, `tokens` and `oidc`, Polo asks nobody to sign in, as before v2. With any of them, the
-manager, the API and the builds need a sign-in, and so do the sessions unless `public_sessions` (or an
-application's `access`) opens them. A signed-in person is an **admin** (what a builder does, and manages
+manager, the API and the builds need a sign-in, and so do the sessions unless the
+[roles](#who-may-do-what-roles) open them to visitors. A signed-in person is an **admin** (what a builder does, and manages
 the users), a **builder** (creates and deletes sessions, writes review notes) or a **viewer** (looks). A
 mistake in `auth` stops Polo at startup, so that it never starts open by accident.
 
@@ -203,8 +203,9 @@ reads them from its environment, and leaves those variables out of the commands 
 | `cookie_secret` | string | kept in `polo.db` | Signs the sign-in cookies: 32 characters at least. When missing, a key made once and kept in `polo.db`. |
 | `cookie_domain` | string | the host | Shares the sign-in between hosts: `example.com` covers `polo.example.com` and the session subdomains. |
 | `session_ttl` | int (hours) | `12` | How long a sign-in lasts. |
-| `public_sessions` | bool | `false` | The sessions (the proxied applications) stay open to visitors who did not sign in; the manager, the API and the builds do not. Visitors watch the start of a session (its build page) and its failure, and get the applications without the helper; of the logs they read the build, not the output of the running application (`fire_and_forget` commands). An application's `access` decides for itself. |
-| `public_helper` | bool | `false` | Visitors of the public sessions get the helper too: its session status and its exit work for them, its other links ask for a sign-in. |
+| `roles` | map | | What each role (`anonymous`, `viewer`, `builder`) may do with every application, unless an application or a branch rule names that role: see [Who may do what](#who-may-do-what-roles). |
+| `public_sessions` | bool | `false` | Still read, when `roles.anonymous` is not set: visitors may `use` and `watch` the applications that say nothing of their own (`roles.anonymous: [use, watch]` says the same; Polo warns). |
+| `public_helper` | bool | `false` | Still read with `public_sessions` and `access: public`: visitors get `helper` too. |
 
 ```yaml
 global:
@@ -384,17 +385,42 @@ paths:
   - packages/ui
 ```
 
-### Who may use it (`access`)
+### Who may do what (`roles`)
 
-`access` (*shared*) says who may use the sessions of the application while `global.auth` is on:
+Once somebody has to sign in, every request has a **role**: `anonymous` (who did not sign in),
+`viewer`, `builder` or `admin`. `roles` (*shared*: a branch rule may set its own) says what each role may
+do with the application, as a list of **capabilities**:
 
-- `signed_in`: only people signed in to Polo. Visitors are asked to sign in for its pages, its smart
-  URLs, its main branch and its build pages, and no shared cache keeps what it answers.
-- `public`: everybody, signed in or not.
-- unset: `auth.public_sessions` decides.
+| Capability | What it lets do |
+|---|---|
+| `use` | Open its sessions: their pages, its smart URLs and permalinks of running sessions, its main branch, its subdomains. |
+| `watch` | Follow the start of a session and its failure: the build page, the build log, the health check. |
+| `helper` | The session helper in its pages. |
+| `logs` | The application's own output (the lines of the `fire_and_forget` commands); without it, the build log only. |
+| `build` | Start sessions (the API, smart URLs, permalinks, subdomains), stop and switch them, fetch the remote. |
+| `read_notes` | Read the review notes (the helper, the REST API, the MCP server's `list_notes` and `get_note`). |
+| `write_notes` | Leave a note. |
+| `reply_notes` | Answer a note (`reply_to_note`). |
+| `resolve_notes` | Resolve or reopen a note (`resolve_note`). |
+| `delete_notes` | Delete a note. |
 
-A branch may set its own (a public `main`, signed-in previews). Without `global.auth`, `access` changes
-nothing.
+```yaml
+roles:
+  anonymous: [use, watch]      # visitors use it and watch its sessions start
+  viewer: [use, read_notes]
+```
+
+A role the application names replaces, there, what `global.auth.roles` (or the default) gives it; the
+roles it does not name keep theirs. A branch rule's roles replace the application's the same way.
+**Defaults**: `builder` may everything, `viewer` `use`, `watch`, `helper`, `logs` and `read_notes`,
+`anonymous` nothing; `admin` may everything, always (it cannot be configured). Anonymous may not write,
+answer, resolve or delete notes (a note is signed by who wrote it). The manager (its status, events and
+graphs) is for the signed-in roles. While nobody has to sign in (no users, tokens or OIDC), everybody may
+everything, as before.
+
+**`access`** (*shared*) is still read where `roles.anonymous` is not set: `public` gives visitors `use`
+and `watch` (and `helper` with `auth.public_helper`), `signed_in` nothing. Polo warns that it is still
+read, naming the `roles` that say the same.
 
 ### The session lifecycle
 
@@ -556,6 +582,7 @@ matches:
 | Overridden | How |
 |---|---|
 | `host`, `remote`, `target`, `access`, `preserve_host`, `disable_terminal_prompt`, `recurse_submodules` | when set |
+| `roles` | role by role (a branch's `access` replaces the application's `roles.anonymous`) |
 | `helper.position`, `helper.injection.only` | when set |
 | `helper.injection.always` | only when `true` (a branch cannot turn it off) |
 | `forwards` | the whole list, when not empty (an invalid forward of a branch is skipped with a warning) |
@@ -580,7 +607,8 @@ branches:
     main: true
     watch: true
   - test: ^feature/
-    access: signed_in
+    roles:
+      anonymous: []
     recycle:
       inactivity_timeout: 1200
 ```
@@ -671,7 +699,7 @@ A v1 configuration works in v2 as it is. These answers differ, on purpose:
 | A relative `sessions_folder` | In the working directory (`/` under launchd) | In the executable's folder | Nothing: a folder v1 left in the working directory stays in use, with a warning, until it is moved to the executable's folder (or `sessions_folder` names it with an absolute path). |
 | `${VAR}` in a command's [`environment`](#commands) | Passed as written | Polo's variable (empty when unset) | Write `$${VAR}` to pass the text `${VAR}` as before. |
 | A request that is not a browser's (no `text/html` in `Accept`) to a session still starting, through its cookie or the main branch | `307` to the build page | `503` with `Retry-After` | Try again after `Retry-After`, or ask with `Accept: text/html` for the build page. Smart URLs, permalinks, forward links and subdomains still redirect. |
-| A page that gets the helper | The application's `ETag`, `Last-Modified` and `Cache-Control` | Polo's `ETag` (the application's validator with the helper's version) and `Cache-Control: no-cache` (`private, no-cache` when [`access`](#who-may-use-it-access) keeps it to signed-in people) | Nothing: the application still answers `304` while the browser's copy carries the helper of now. Pages without the helper keep the application's headers. |
+| A page that gets the helper | The application's `ETag`, `Last-Modified` and `Cache-Control` | Polo's `ETag` (the application's validator with the helper's version) and `Cache-Control: no-cache` (`private, no-cache` when its [roles](#who-may-do-what-roles) keep it from visitors) | Nothing: the application still answers `304` while the browser's copy carries the helper of now. Pages without the helper keep the application's headers. |
 | Output variables (`polo[KEY=value]`, `output_variable`, `{{last_output}}`) | With the colour codes of the line | Without them | Nothing. |
 | A fetch of the remote that fails | Reported at once | Reported after three more tries (2, 5 and 15 seconds later) | Nothing. |
 | `.yaml` files | Not read | Read, when they have `global:` or `applications:` | Rename a `.yaml` file that must not load. |
@@ -697,7 +725,8 @@ global:
     cookie_secret: ${POLO_COOKIE_SECRET}
     cookie_domain: example.com     # one sign-in for polo.example.com and the preview subdomains
     session_ttl: 24
-    public_sessions: false         # signed in by default; the shop opens itself below
+    roles:
+      anonymous: []                # signed in by default; the shop opens itself below
     tokens:
       - name: ci
         token: ${POLO_CI_TOKEN}
@@ -725,7 +754,8 @@ applications:
     is_default: true
     default_hosts:
       - shop.example.com
-    access: public
+    roles:
+      anonymous: [use, watch]
     preserve_host: true            # the shop builds its links from the Host it gets
     headers:
       set:
@@ -763,7 +793,8 @@ applications:
     paths:
       - apps/dashboard
       - packages/ui
-    access: signed_in
+    roles:
+      anonymous: []
     max_concurrent_sessions: 6
     fetch:
       interval: 120

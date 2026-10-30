@@ -31,6 +31,7 @@ type Handler struct {
 	// Handler is the router behind the authentication
 	Handler http.Handler
 	r       *response_builder.ResponseBuilder
+	query   *services.QueryService
 }
 
 func NewHandler(
@@ -53,6 +54,7 @@ func NewHandler(
 		isDev:  environment.IsDev(),
 		Router: router,
 		r:      response_builder.NewResponseBuilder(logger),
+		query:  query,
 	}
 
 	router.GET("/_polo_/", h.getManager(static, proxy))
@@ -159,8 +161,8 @@ func (h *Handler) getSession(query *services.QueryService) httprouter.Handle {
 func (h *Handler) confirmSession(request *services.RequestService) httprouter.Handle {
 	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
 		write := h.r.Write(w)
-		if !auth.CanBuild(r) {
-			write(h.r.Forbidden("only builders may switch sessions"))
+		if application, checkout, _ := h.place(p.ByName("uuid")); !auth.Can(r, application, checkout, auth.Build) {
+			h.notAllowed(w, r, "only who may build here switches sessions")
 			return
 		}
 		switch err := request.ConfirmSession(p.ByName("uuid")); err {
@@ -178,8 +180,8 @@ func (h *Handler) getSessionStatus(query *services.QueryService) httprouter.Hand
 	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
 		uuid := p.ByName("uuid")
 		age, err := query.GetSessionStatus(uuid)
-		if auth.FromRequest(r) == nil {
-			// Visitors (public_helper) cannot switch: the session waiting to replace theirs is not theirs to know
+		if application, checkout, _ := h.place(uuid); !auth.Can(r, application, checkout, auth.Build) {
+			// Who may not switch: the session waiting to replace theirs is not theirs to know
 			age.PendingReplacement = ""
 		}
 
@@ -246,7 +248,7 @@ func (h *Handler) getSessionLogsAndStatus(query *services.QueryService) httprout
 				Logs   []models.Log         `json:"logs"`
 				Status models.SessionStatus `json:"status"`
 			}{
-				Logs:   readableLogs(r, logs),
+				Logs:   h.readableLogs(r, uuid, logs),
 				Status: status,
 			})
 		}
@@ -443,10 +445,6 @@ func (h *Handler) addSession(req *services.RequestService) httprouter.Handle {
 	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
 
 		write := h.r.Write(w)
-		if !auth.CanBuild(r) {
-			write(h.r.Forbidden("only builders may create sessions"))
-			return
-		}
 
 		// Decoding body
 		input := &struct {
@@ -456,6 +454,10 @@ func (h *Handler) addSession(req *services.RequestService) httprouter.Handle {
 		err := json.NewDecoder(r.Body).Decode(input)
 		if err != nil {
 			write(h.r.BadRequest())
+			return
+		}
+		if !auth.Can(r, input.ApplicationName, input.Checkout, auth.Build) {
+			h.notAllowed(w, r, "only who may build here creates sessions")
 			return
 		}
 
@@ -503,8 +505,8 @@ func (h *Handler) getApplicationCommit(graph *services.GraphService) httprouter.
 func (h *Handler) fetchApplication(req *services.RequestService) httprouter.Handle {
 	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
 		write := h.r.Write(w)
-		if !auth.CanBuild(r) {
-			write(h.r.Forbidden("only builders may fetch applications"))
+		if !auth.Can(r, p.ByName("name"), "", auth.Build) {
+			h.notAllowed(w, r, "only who may build here fetches the application")
 			return
 		}
 		if err := req.Fetch(p.ByName("name")); err != nil {
@@ -520,8 +522,8 @@ func (h *Handler) deleteSession(req *services.RequestService) httprouter.Handle 
 		uuid := p.ByName("uuid")
 
 		write := h.r.Write(w)
-		if !auth.CanBuild(r) {
-			write(h.r.Forbidden("only builders may delete sessions"))
+		if application, checkout, _ := h.place(uuid); !auth.Can(r, application, checkout, auth.Build) {
+			h.notAllowed(w, r, "only who may build here deletes sessions")
 			return
 		}
 
@@ -563,18 +565,43 @@ func (h *Handler) getFailedSessionLogs(query *services.QueryService) httprouter.
 		if err != nil {
 			write(h.r.NotFound())
 		} else {
-			write(h.r.Ok(readableLogs(r, logs)))
+			write(h.r.Ok(h.readableLogs(r, uuid, logs)))
 		}
 	}
 }
 
 // readableLogs are the logs of a session the sender of the request may read: its build
 // only, unless they may read the application's logs too
-func readableLogs(r *http.Request, logs []models.Log) []models.Log {
-	if auth.CanReadApplicationLogs(r) {
+func (h *Handler) readableLogs(r *http.Request, uuid string, logs []models.Log) []models.Log {
+	if application, checkout, _ := h.place(uuid); auth.Can(r, application, checkout, auth.Logs) {
 		return logs
 	}
 	return models.WithoutApplicationLogs(logs)
+}
+
+// place is the application and the checkout of a session, alive, dead or failed
+func (h *Handler) place(uuid string) (application string, checkout string, found bool) {
+	session := h.query.GetSession(uuid)
+	if session == nil {
+		if failed, err := h.query.GetFailedSession(uuid); err == nil {
+			session = failed
+		}
+	}
+	if session == nil {
+		return "", "", false
+	}
+	application, checkout = routing.SessionPlace(session)
+	return application, checkout, true
+}
+
+// notAllowed answers a request its sender may not send: a sign-in for a visitor, 403 otherwise
+func (h *Handler) notAllowed(w http.ResponseWriter, r *http.Request, reason string) {
+	if auth.FromRequest(r) == nil {
+		w.Header().Set("WWW-Authenticate", `Bearer realm="polo"`)
+		h.r.Write(w)(h.r.BuildResponse(response_builder.ResponseObjectWithFailingReason{ResponseObject: response_builder.ResponseObject{Message: "Sign in required"}, Reason: "unauthorized"}, http.StatusUnauthorized))
+		return
+	}
+	h.r.Write(w)(h.r.Forbidden(reason))
 }
 
 func (h *Handler) markFailedSessionAsAcknowledged(query *services.QueryService) httprouter.Handle {

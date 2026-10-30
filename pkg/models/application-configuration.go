@@ -118,6 +118,12 @@ func NewApplicationConfiguration(configuration *ApplicationConfiguration, mutexB
 		if err := validateAccess(branch.Access, prefix); err != nil {
 			return nil, err
 		}
+		if err := ValidateRoles(branch.Roles, prefix); err != nil {
+			return nil, err
+		}
+		if branch.Access != "" {
+			warn("%s.access is still read: %s", prefix, accessReplacement(branch.Access))
+		}
 		if len(branch.Forwards) > 0 {
 			// Branch forwards were ignored before: a broken one is skipped, not fatal
 			valid := []Forward{}
@@ -149,6 +155,12 @@ func NewApplicationConfiguration(configuration *ApplicationConfiguration, mutexB
 	}
 	if err := validateAccess(configuration.Access, "application"); err != nil {
 		return nil, err
+	}
+	if err := ValidateRoles(configuration.Roles, "application"); err != nil {
+		return nil, err
+	}
+	if configuration.Access != "" {
+		warn("application.access is still read: %s", accessReplacement(configuration.Access))
 	}
 	if err := validateReplace(configuration.Recycle.Replace, "application"); err != nil {
 		return nil, err
@@ -261,8 +273,22 @@ func (a *ApplicationConfiguration) OverrideWith(override SharedConfiguration) {
 	if override.Target != "" {
 		a.Target = override.Target
 	}
-	if override.Access != "" {
-		a.Access = override.Access
+	if override.Access != "" || len(override.Roles) > 0 {
+		// The branch's roles replace the application's, role by role; its access, the
+		// application's roles.anonymous (the most specific level wins, access only where
+		// roles.anonymous is not set)
+		roles := Roles{}
+		for role, capabilities := range a.Roles {
+			roles[role] = capabilities
+		}
+		if override.Access != "" {
+			a.Access = override.Access
+			delete(roles, "anonymous")
+		}
+		for role, capabilities := range override.Roles {
+			roles[role] = capabilities
+		}
+		a.Roles = roles
 	}
 	if override.PreserveHost != nil {
 		a.PreserveHost = override.PreserveHost

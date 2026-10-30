@@ -22,12 +22,15 @@ func TestVisitorsMayOnlyWatchSessionsStart(t *testing.T) {
 		starting: models.SessionStatusStarting, degraded: models.SessionStatusDegraded, failed: models.SessionStatusStartFailed,
 		running: models.SessionStatusStarted, stopped: models.SessionStatusStopped, private: models.SessionStatusStarting,
 	}
-	lookup := func(uuid string) (models.SessionStatus, bool, bool) {
+	lookup := func(uuid string) (models.SessionStatus, string, string, bool) {
 		status, found := statuses[uuid]
-		return status, uuid != private, found
+		if uuid == private {
+			return status, "private", "main", found
+		}
+		return status, "app", "main", found
 	}
 	conf := models.AuthConfiguration{Tokens: []models.AuthToken{{Name: "ci", Token: "0123456789abcdef0123"}}, PublicSessions: true}
-	a := newTestAuthenticator(t, conf).WithSessions(lookup)
+	a := withApplications(newTestAuthenticator(t, conf)).WithSessions(lookup)
 	cases := []struct {
 		method, path string
 		want         bool
@@ -56,7 +59,7 @@ func TestVisitorsMayOnlyWatchSessionsStart(t *testing.T) {
 		{"POST", "/_polo_/api/failed/" + failed + "/ack", false},
 		{"POST", "/_polo_/api/session/" + stopped + "/track", false},
 		{"DELETE", "/_polo_/api/session/" + starting, false},
-		{"POST", "/_polo_/api/session/", false},
+		{"POST", "/_polo_/api/session/", true}, // the application is in the body: the handler checks build
 		{"GET", "/_polo_/", false},
 		{"GET", "/_polo_/api/status", false},
 		{"GET", "/_polo_/api/events", false},
@@ -74,10 +77,9 @@ func TestVisitorsMayOnlyWatchSessionsStart(t *testing.T) {
 		}
 	}
 
-	// The application decides (its access, or public_sessions as its default: the lookup's
-	// answer), not public_sessions alone
+	// The application decides (its access, else public_sessions): "app" says public itself
 	conf.PublicSessions = false
-	closed := newTestAuthenticator(t, conf).WithSessions(lookup)
+	closed := withApplications(newTestAuthenticator(t, conf)).WithSessions(lookup)
 	if !closed.visitorMay(httptest.NewRequest(http.MethodGet, "http://polo.test/_polo_/api/session/"+starting, nil)) {
 		t.Fatal("visitors cannot watch the start of a public application without public_sessions")
 	}
@@ -88,8 +90,8 @@ func TestVisitorsMayOnlyWatchSessionsStart(t *testing.T) {
 
 func TestPublicHelperLetsVisitorsUseTheHelper(t *testing.T) {
 	const running = "00000000-0000-0000-0000-000000000004"
-	lookup := func(uuid string) (models.SessionStatus, bool, bool) {
-		return models.SessionStatusStarted, true, uuid == running
+	lookup := func(uuid string) (models.SessionStatus, string, string, bool) {
+		return models.SessionStatusStarted, "app", "main", uuid == running
 	}
 	conf := models.AuthConfiguration{Tokens: []models.AuthToken{{Name: "ci", Token: "0123456789abcdef0123"}}, PublicSessions: true}
 	without := newTestAuthenticator(t, conf).WithSessions(lookup)
@@ -111,8 +113,23 @@ func TestPublicHelperLetsVisitorsUseTheHelper(t *testing.T) {
 		if got := with.visitorMay(r); got != c.want {
 			t.Errorf("public_helper, %s %s: %v, want %v", c.method, c.path, got, c.want)
 		}
-		if c.want && without.visitorMay(r) {
+		// Leaving a session only clears Polo's cookie: anybody may
+		if c.want && without.visitorMay(r) && c.method != "DELETE" {
 			t.Errorf("without public_helper, %s %s is open", c.method, c.path)
 		}
 	}
+}
+
+// withApplications gives the authenticator two applications: app, public by its access (as
+// public_sessions would), and private (access: signed_in)
+func withApplications(a *Authenticator) *Authenticator {
+	return a.WithApplications(func(name string, checkout string) (models.ApplicationConfiguration, bool) {
+		switch name {
+		case "app":
+			return models.ApplicationConfiguration{SharedConfiguration: models.SharedConfiguration{Access: models.AccessPublic}}, true
+		case "private":
+			return models.ApplicationConfiguration{SharedConfiguration: models.SharedConfiguration{Access: models.AccessSignedIn}}, true
+		}
+		return models.ApplicationConfiguration{}, false
+	}, func() []string { return []string{"app", "private"} })
 }

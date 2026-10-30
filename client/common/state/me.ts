@@ -5,11 +5,14 @@ export interface IMe {
     name: string;
     role: 'admin' | 'builder' | 'viewer';
     /** What signed them in: a user of polo.db (who changes their password in the account page), of the configuration, a token, OIDC */
-    kind?: 'user' | 'configured' | 'token' | 'oidc';
+    kind?: 'user' | 'configured' | 'token' | 'oidc' | 'key';
+    /** What they may do with each application (its roles: use, watch, helper, logs, build, read_notes…) */
+    capabilities?: Record<string, string[]>;
 }
 
-/** builds tells whether who is signed in may create and delete sessions (everybody when Polo is open) */
-export const builds = (me: IMe | undefined) => !me || me.role !== 'viewer';
+/** can tells whether who is signed in may do that with an application (everybody everything when Polo is open) */
+export const can = (me: IMe | undefined, application: string | undefined, capability: string) =>
+    !me || (application !== undefined && me.capabilities?.[application]?.includes(capability)) || (!me.capabilities && me.role !== 'viewer');
 
 /** What the sign-in page offers (GET /_polo_/auth/methods); setup: an admin can be created with the code of Polo's log */
 export interface IAuthMethods {

@@ -33,6 +33,10 @@ type Identity struct {
 	Role Role   `json:"r"`
 	// Expires is a Unix time (signed cookies)
 	Expires int64 `json:"e,omitempty"`
+	// Scopes and Applications restrict an API key to some capabilities, and maybe to some
+	// applications: nil for every other credential (see allows)
+	Scopes       []Capability `json:"-"`
+	Applications []string     `json:"-"`
 }
 
 // Kind is what signed them in: user (of polo.db), configured (global.auth.users), token or oidc

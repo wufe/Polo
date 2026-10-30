@@ -1,6 +1,9 @@
 package models
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 type SharedConfiguration struct {
 	Commands              Commands          `json:"commands"`
@@ -21,8 +24,52 @@ type SharedConfiguration struct {
 	// instead of the host of its target (127.0.0.1:{{port}}); host, when set, still wins
 	PreserveHost *bool `yaml:"preserve_host" json:"preserveHost,omitempty"`
 	// Access says who may use the sessions while global.auth is on: signed_in only the
-	// people signed in to Polo, public everybody; unset, auth.public_sessions decides
+	// people signed in to Polo, public everybody; unset, auth.public_sessions decides.
+	// Still read: roles.anonymous says it now (and wins when both are set)
 	Access string `yaml:"access" json:"access,omitempty"`
+	// Roles says what each role may do here: role → capabilities. A role set here replaces
+	// what global.auth.roles (or the built-in default) gives it
+	Roles Roles `yaml:"roles" json:"roles,omitempty"`
+}
+
+// Roles are capabilities by role (see ConfigurableRoles and Capabilities)
+type Roles map[string][]string
+
+// The roles a configuration gives capabilities to: admins may everything, always
+var ConfigurableRoles = []string{"anonymous", "viewer", "builder"}
+
+// Capabilities are what a role may do with an application (pkg/auth/capabilities.go)
+var Capabilities = []string{"use", "watch", "helper", "logs", "build", "read_notes", "write_notes", "reply_notes", "resolve_notes", "delete_notes"}
+
+// ValidateRoles checks the roles of a configuration: known roles, known capabilities
+func ValidateRoles(roles Roles, location string) error {
+	for role, capabilities := range roles {
+		if !contains(ConfigurableRoles, role) {
+			if role == "admin" {
+				return fmt.Errorf("%s.roles.admin: admins may everything, always", location)
+			}
+			return fmt.Errorf("%s.roles.%s: the roles are anonymous, viewer and builder", location, role)
+		}
+		for _, capability := range capabilities {
+			if !contains(Capabilities, capability) {
+				return fmt.Errorf("%s.roles.%s: %q is not a capability (%s)", location, role, capability, strings.Join(Capabilities, ", "))
+			}
+			// A note is signed by who wrote it: nobody, without a sign-in
+			if role == "anonymous" && capability != "read_notes" && strings.HasSuffix(capability, "_notes") {
+				return fmt.Errorf("%s.roles.anonymous: %s needs somebody signed in (the notes are signed)", location, capability)
+			}
+		}
+	}
+	return nil
+}
+
+func contains(list []string, value string) bool {
+	for _, item := range list {
+		if item == value {
+			return true
+		}
+	}
+	return false
 }
 
 const (
@@ -45,6 +92,14 @@ func (c SharedConfiguration) IsPublic(byDefault bool) bool {
 		return false
 	}
 	return byDefault
+}
+
+// accessReplacement says what replaces an access, for the warning that it is still read
+func accessReplacement(access string) string {
+	if access == AccessPublic {
+		return "roles: { anonymous: [use, watch] } says the same (plus helper with auth.public_helper)"
+	}
+	return "roles: { anonymous: [] } says the same"
 }
 
 func validateAccess(access string, location string) error {

@@ -30,15 +30,8 @@ type Handler struct {
 	domain string
 	// trusted are the proxies whose X-Forwarded-* headers reach the sessions
 	trusted []netip.Prefix
-	// publicHelper shows the helper to visitors who did not sign in (auth.public_helper)
-	publicHelper bool
-	// publicSessions opens the applications without an access of their own to visitors
-	// (auth.public_sessions); authEnabled, publicByDefault and challenge come from the
-	// authenticator (access.go)
-	publicSessions     bool
-	authEnabled        func() bool
-	publicByDefault    func() bool
-	challenge          http.HandlerFunc
+	// auth decides what the roles may (access.go); nil: everybody everything
+	auth               *auth.Authenticator
 	proxy              *proxy.Handler
 	sessionStorage     *storage.Session
 	applicationStorage *storage.Application
@@ -53,10 +46,6 @@ func NewHandler(environment utils.Environment, global *models.GlobalConfiguratio
 	return &Handler{
 		domain:             global.SessionsDomain(),
 		trusted:            trustedProxies(global.TrustedProxies, logger),
-		publicHelper:       global.Auth.PublicHelper,
-		publicSessions:     global.Auth.PublicSessions,
-		authEnabled:        func() bool { return false },
-		publicByDefault:    func() bool { return false },
 		isDev:              environment.IsDev(),
 		proxy:              proxy,
 		sessionStorage:     sessionStorage,
@@ -105,8 +94,9 @@ func (h *Handler) RouteReverseProxyRequests() http.Handler {
 			match := h.tryGetSessionByRequestURL(r)
 			session, path, redirect := match.session, match.path, match.redirect
 			if match.denied {
-				// Nothing runs there: a visitor of an application they may not see signs in first
-				if auth.FromRequest(r) == nil && !h.IsPublic(match.application, match.checkout) {
+				// Nothing runs there, and the sender may not start it: a visitor of an application
+				// they may not use signs in first
+				if auth.FromRequest(r) == nil && !auth.Can(r, match.application, match.checkout, auth.Use) {
 					h.signIn(w, r)
 				} else {
 					forbidden(w)
@@ -127,9 +117,9 @@ func (h *Handler) RouteReverseProxyRequests() http.Handler {
 				// Retrieves default session
 				session = h.getMainSession(owner)
 			}
-			// Visitors who did not sign in use the public applications only (access)
-			if session != nil && !h.mayVisit(r, session) {
-				h.signIn(w, r)
+			// Only who may use the application (its roles)
+			if session != nil && !mayOnSession(r, session, auth.Use) {
+				h.refuse(w, r)
 				return
 			}
 
@@ -272,7 +262,7 @@ func (h *Handler) getMainSession(owner string) *models.Session {
 // (access): then the sign-in
 func (h *Handler) serveNowhere(w http.ResponseWriter, r *http.Request, owner string) {
 	if auth.FromRequest(r) == nil {
-		if !h.mainIsPublic(owner) {
+		if !h.mainMay(r, owner, auth.Use) {
 			h.signIn(w, r)
 			return
 		}
@@ -373,7 +363,7 @@ func (h *Handler) buildSessionEnhancerProxy(session *models.Session) proxy.Build
 		// browser's copy carries this helper (validators.go): otherwise it comes whole
 		version := h.helperVersion(session)
 		pages := func(r *http.Request) bool {
-			return h.getsHelper(r) && strings.Contains(r.Header.Get("Accept"), "text/html")
+			return mayOnSession(r, session, auth.Helper) && strings.Contains(r.Header.Get("Accept"), "text/html")
 		}
 		director := reverseProxy.Director
 		reverseProxy.Director = func(r *http.Request) {
@@ -388,16 +378,15 @@ func (h *Handler) buildSessionEnhancerProxy(session *models.Session) proxy.Build
 				h.helperValidators(r.Header, version, session)
 				return nil
 			}
-			// Only signed-in people see it (access): no shared cache keeps it
-			if h.authEnabled() && !h.SessionIsPublic(session) {
+			// Only who signed in may see it (its roles): no shared cache keeps it
+			if application, checkout := SessionPlace(session); !h.anonymousMay(application, checkout, auth.Use) {
 				r.Header.Set("Cache-Control", privateCacheControl(r.Header.Get("Cache-Control")))
 			}
 			if !strings.Contains(r.Header.Get("Content-Type"), "text/html") {
 				return nil
 			}
-			// The helper is Polo's: visitors who did not sign in (global.auth with
-			// public_sessions) get the application alone, unless public_helper (TD-001)
-			if !h.getsHelper(r.Request) {
+			// The helper is Polo's: who may not have it (the roles' helper) gets the application alone
+			if !mayOnSession(r.Request, session, auth.Helper) {
 				return nil
 			}
 			raw, err := io.ReadAll(r.Body)
@@ -444,12 +433,6 @@ func (h *Handler) buildSessionEnhancerProxy(session *models.Session) proxy.Build
 		}
 		return reverseProxy
 	}
-}
-
-// getsHelper tells whether the sender of r gets the helper in the pages: anybody signed in, and
-// visitors with public_helper
-func (h *Handler) getsHelper(r *http.Request) bool {
-	return auth.FromRequest(r) != nil || h.publicHelper
 }
 
 func setBody(r *http.Response, body []byte) {
@@ -534,14 +517,16 @@ func (h *Handler) tryGetSessionByRequestURL(req *http.Request) urlMatch {
 	denied := func(application, checkout string) urlMatch {
 		return urlMatch{denied: true, application: application, checkout: checkout}
 	}
-	// Signed-in viewers (auth enabled) get the sessions running already, never new ones
-	canBuild := auth.CanBuild(req)
+	// Who may not build (the roles) gets the sessions running already, never new ones
+	canBuild := func(application string, checkout string) bool {
+		return auth.Can(req, application, checkout, auth.Build)
+	}
 	if strings.HasPrefix(req.URL.Path, "/s/") {
 		if checkout, application, path, found, foundSession := h.query.GetMatchingCheckoutBySmartUrl(req.URL.Path[3:]); found {
 			if foundSession != nil {
 				return urlMatch{session: foundSession, path: withQuery(path), redirect: true}
 			}
-			if !canBuild {
+			if !canBuild(application, checkout) {
 				return denied(application, checkout)
 			}
 			result, err := h.request.NewSession(checkout, application, false)
@@ -552,7 +537,7 @@ func (h *Handler) tryGetSessionByRequestURL(req *http.Request) urlMatch {
 		}
 	} else if strings.HasPrefix(req.URL.Path, "/p/") {
 		if checkout, application, path, found := h.query.GetMatchingCheckoutByPermalink(req.URL.Path[3:]); found {
-			if !canBuild {
+			if !canBuild(application, checkout) {
 				if session := h.aliveSession(checkout, application); session != nil {
 					return urlMatch{session: session, path: withQuery(path), redirect: true}
 				}
@@ -567,7 +552,7 @@ func (h *Handler) tryGetSessionByRequestURL(req *http.Request) urlMatch {
 	} else if strings.HasPrefix(req.URL.Path, "/f/") {
 		if checkout, application, path, found := h.query.GetMatchingCheckoutByForwardLink(req.URL.Path[3:]); found {
 			var session *models.Session
-			if canBuild {
+			if canBuild(application, checkout) {
 				result, err := h.request.NewSession(checkout, application, false)
 				if err != nil {
 					return urlMatch{}
