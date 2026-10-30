@@ -42,11 +42,11 @@ func TestInjectHelper(t *testing.T) {
 // Regression: escaped backslashes were doubled in the session JSON before it was base64-encoded,
 // so a backslash in a commit message came out as two (S5)
 func TestRenderHelperEmbedsTheSessionAsJSON(t *testing.T) {
-	template := `<div data-pos-x="SESSION_HELPER_X" data-pos-y="SESSION_HELPER_Y"></div><script>JSON.parse(atob(` + "`%%currentSession%%`" + `))</script>`
+	template := `<div data-pos-x="SESSION_HELPER_X" data-pos-y="SESSION_HELPER_Y" data-logs="SESSION_HELPER_LOGS"></div><script>JSON.parse(atob(` + "`%%currentSession%%`" + `))</script>`
 	session := output.Session{UUID: "u", CommitMessage: "Fix \"quotes\", C:\\path and ünïcødé\n"}
-	helper := renderHelper(template, session, models.HelperPosition("top-right"))
-	if !strings.Contains(helper, `data-pos-x="right" data-pos-y="top"`) {
-		t.Fatalf("position not applied: %s", helper)
+	helper := renderHelper(template, session, models.HelperPosition("top-right"), false)
+	if !strings.Contains(helper, `data-pos-x="right" data-pos-y="top" data-logs="false"`) {
+		t.Fatalf("position or logs not applied: %s", helper)
 	}
 	encoded := regexp.MustCompile("atob\\(`([^`]*)`\\)").FindStringSubmatch(helper)[1]
 	decoded, err := base64.StdEncoding.DecodeString(encoded)

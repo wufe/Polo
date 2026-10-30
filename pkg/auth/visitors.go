@@ -9,11 +9,12 @@ import (
 
 // Visitors are the people who did not sign in: the role anonymous. Of the applications they
 // get what their roles say (capabilities.go: nothing by default); of Polo itself only what goes
-// with those capabilities: the start of a session (watch: its build page, the logs of its start,
-// its health check, its failure), its helper (helper: the status of its session, its exit, its
-// "View logs"), its notes (read_notes), opening it (use: tracking it), and starting or stopping
-// sessions (build: the handlers check the application). Everything else asks for a sign-in. Of
-// the logs they get the build only, unless logs.
+// with those capabilities: following a session (watch: its build page, the log of its start, its
+// health check, its failure; with helper too, the build log of a running session, the helper's
+// Logs), its helper (helper: the status of its session, its exit),
+// its notes (read_notes), opening it (use: tracking it), and starting or stopping sessions (build:
+// the handlers check the application). Everything else asks for a sign-in. Of the logs they get
+// the build only, unless logs; of the session not where it runs (output.Session.WithoutRuntime).
 
 // SessionLookup returns the status of the session with that UUID, its application and its
 // checkout; found is false when there is none
@@ -28,8 +29,8 @@ var (
 	visitorSessionAPI = regexp.MustCompile(`^/_polo_/api/session/` + uuidPattern + `(/healthcheck|/logs/[^/]+)?$`)
 	visitorFailedAPI  = regexp.MustCompile(`^/_polo_/api/failed/` + uuidPattern + `(/logs)?$`)
 	visitorTrackAPI   = regexp.MustCompile(`^/_polo_/api/session/` + uuidPattern + `/track$`)
-	// What the helper asks for: the status of its session, and the exit (its "View logs" reads
-	// the session and its logs, visitorSessionAPI)
+	// What the helper asks for: the status of its session, and the exit (its "Logs" opens the
+	// build page, for who may watch)
 	visitorStatusAPI  = regexp.MustCompile(`^/_polo_/api/session/` + uuidPattern + `/status$`)
 	visitorUntrackAPI = regexp.MustCompile(`^/_polo_/api/session/[^/]+/track$`)
 	visitorNotesAPI   = regexp.MustCompile(`^/_polo_/api/session/` + uuidPattern + `/notes$`)
@@ -62,14 +63,13 @@ func (a *Authenticator) visitorMay(r *http.Request) bool {
 		// The build pages: the page itself holds no data, the API calls are checked
 		if match := visitorSessionPage.FindStringSubmatch(path); match != nil {
 			_, watch := may(match[1], Watch)
-			_, helper := may(match[1], Helper)
-			return watch || helper
+			return watch
 		}
 		if match := visitorSessionAPI.FindStringSubmatch(path); match != nil {
 			status, watch := may(match[1], Watch)
 			_, helper := may(match[1], Helper)
-			// With the helper its "View logs" too: the build logs of a running session
-			return (watch && watchable(status)) || (helper && status.IsAlive())
+			// A running session's build log is the helper's Logs: watch and helper
+			return watch && (watchable(status) || (helper && status.IsAlive()))
 		}
 		if match := visitorFailedAPI.FindStringSubmatch(path); match != nil {
 			status, watch := may(match[1], Watch)

@@ -29,7 +29,7 @@ const groups: { label: string; icon: TIcon; rows: { key: string; label: string; 
     { label: 'Sessions', icon: IconGitBranch, rows: [
         { key: 'use', label: 'Open', text: 'Use the application running in a session.', verb: 'open the sessions' },
         { key: 'watch', label: 'Watch', text: 'Follow a session while it starts: its build page, build log and health check.', verb: 'watch them start' },
-        { key: 'helper', label: 'Helper', text: 'Get the helper on the pages of a session.', verb: 'get the helper' },
+        { key: 'helper', label: 'Helper', text: 'Get the helper on the pages of a session. Its Logs needs Watch too.', verb: 'get the helper' },
         { key: 'logs', label: 'Logs', text: 'Read the output of the application’s own server, next to the build log.', verb: 'read the application’s logs' },
         { key: 'build', label: 'Build', text: 'Start, stop and switch sessions, and fetch the repository.', verb: 'start and stop sessions' },
     ] },

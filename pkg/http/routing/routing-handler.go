@@ -12,6 +12,7 @@ import (
 	"net/netip"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/wufe/polo/pkg/auth"
@@ -360,8 +361,15 @@ func (h *Handler) buildSessionEnhancerProxy(session *models.Session) proxy.Build
 	return func(url *url.URL) *httputil.ReverseProxy {
 		reverseProxy := proxy.HandleErrors(httputil.NewSingleHostReverseProxy(url), h.logger, session.LogTag())
 		// A page that gets the helper is asked with the application's validators only when the
-		// browser's copy carries this helper (validators.go): otherwise it comes whole
-		version := h.helperVersion(session)
+		// browser's copy carries this helper (validators.go): otherwise it comes whole. Who may
+		// not read the manager gets a helper of its own (the session without where it runs)
+		helperVersion := h.helperVersion(session)
+		version := func(r *http.Request) string {
+			if mayOnSession(r, session, auth.Manager) {
+				return helperVersion
+			}
+			return helperVersion + "v"
+		}
 		pages := func(r *http.Request) bool {
 			return mayOnSession(r, session, auth.Helper) && strings.Contains(r.Header.Get("Accept"), "text/html")
 		}
@@ -369,13 +377,13 @@ func (h *Handler) buildSessionEnhancerProxy(session *models.Session) proxy.Build
 		reverseProxy.Director = func(r *http.Request) {
 			director(r)
 			if pages(r) {
-				applicationConditions(version, r.Header)
+				applicationConditions(version(r), r.Header)
 			}
 		}
 		reverseProxy.ModifyResponse = func(r *http.Response) error {
 			// The application confirms the browser's copy, which carries this helper
 			if r.StatusCode == http.StatusNotModified && pages(r.Request) {
-				h.helperValidators(r.Header, version, session)
+				h.helperValidators(r.Header, version(r.Request), session)
 				return nil
 			}
 			// Only who signed in may see it (its roles): no shared cache keeps it
@@ -411,11 +419,16 @@ func (h *Handler) buildSessionEnhancerProxy(session *models.Session) proxy.Build
 			}
 
 			conf := session.GetConfiguration()
-			helper := renderHelper(h.static.GetSessionHelperContent(), session.ToOutput(), conf.Helper.Position)
+			data := session.ToOutput()
+			if !mayOnSession(r.Request, session, auth.Manager) {
+				data = data.WithoutRuntime()
+			}
+			// Its Logs opens the build page: for who may watch the session
+			helper := renderHelper(h.static.GetSessionHelperContent(), data, conf.Helper.Position, mayOnSession(r.Request, session, auth.Watch))
 			page := injectHelper(string(body), helper, conf.Helper.Injection.Always, conf.CompiledHelperInjectionPatterns(), r.Request.URL.Path)
 			if page != string(body) {
 				// The application's validators are of the page without the helper
-				h.helperValidators(r.Header, version, session)
+				h.helperValidators(r.Header, version(r.Request), session)
 			}
 
 			if gzipped {
@@ -448,8 +461,9 @@ func gunzip(data []byte) ([]byte, error) {
 	return io.ReadAll(reader)
 }
 
-// renderHelper fills the helper template with the session (as base64 JSON) and its position
-func renderHelper(template string, session output.Session, position models.HelperPosition) string {
+// renderHelper fills the helper template with the session (as base64 JSON), its position and
+// whether it leads to the build log (logs)
+func renderHelper(template string, session output.Session, position models.HelperPosition, logs bool) string {
 	serializedSession, err := json.Marshal(session)
 	if err != nil {
 		serializedSession = []byte(`{}`)
@@ -460,6 +474,7 @@ func renderHelper(template string, session output.Session, position models.Helpe
 	positionX, positionY := position.GetStyle()
 	helper = strings.ReplaceAll(helper, "SESSION_HELPER_X", positionX)
 	helper = strings.ReplaceAll(helper, "SESSION_HELPER_Y", positionY)
+	helper = strings.ReplaceAll(helper, "SESSION_HELPER_LOGS", strconv.FormatBool(logs))
 	return helper
 }
 

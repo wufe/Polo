@@ -48,6 +48,7 @@ func TestVisitorsMayOnlyWatchSessionsStart(t *testing.T) {
 		{"POST", "/_polo_/api/session/" + running + "/track", true},
 		{"POST", "/_polo_/api/session/" + starting + "/track", true},
 
+		// The build log of a running session is the helper's Logs: watch and helper
 		{"GET", "/_polo_/api/session/" + running, false},
 		{"GET", "/_polo_/api/session/" + running + "/logs/<none>", false},
 		{"GET", "/_polo_/api/session/" + stopped + "/logs/<none>", false},
@@ -88,14 +89,16 @@ func TestVisitorsMayOnlyWatchSessionsStart(t *testing.T) {
 	}
 }
 
+// The helper gives visitors the status of their session and its exit; its Logs (the build page)
+// needs watch too
 func TestTheHelperCapabilityLetsVisitorsUseTheHelper(t *testing.T) {
 	const running = "00000000-0000-0000-0000-000000000004"
 	lookup := func(uuid string) (models.SessionStatus, string, string, bool) {
 		return models.SessionStatusStarted, "app", "main", uuid == running
 	}
-	conf := models.AuthConfiguration{Tokens: []models.AuthToken{{Name: "ci", Token: "0123456789abcdef0123"}}, Roles: models.Roles{"anonymous": {"use", "watch"}}}
+	conf := models.AuthConfiguration{Tokens: []models.AuthToken{{Name: "ci", Token: "0123456789abcdef0123"}}, Roles: models.Roles{"anonymous": {"use"}}}
 	without := newTestAuthenticator(t, conf).WithSessions(lookup)
-	conf.Roles = models.Roles{"anonymous": {"use", "watch", "helper"}}
+	conf.Roles = models.Roles{"anonymous": {"use", "helper"}}
 	with := newTestAuthenticator(t, conf).WithSessions(lookup)
 	cases := []struct {
 		method, path string
@@ -104,9 +107,11 @@ func TestTheHelperCapabilityLetsVisitorsUseTheHelper(t *testing.T) {
 		{"GET", "/_polo_/api/session/" + running + "/status", true},
 		{"DELETE", "/_polo_/api/session/<none>/track", true},
 		{"GET", "/_polo_/api/session/00000000-0000-0000-0000-000000000099/status", false},
-		{"DELETE", "/_polo_/api/session/" + running, false},              // stopping it is for builders
-		{"GET", "/_polo_/api/session/" + running + "/logs/<none>", true}, // "View logs"
-		{"GET", "/_polo_/api/session/" + running, true},
+		{"DELETE", "/_polo_/api/session/" + running, false}, // stopping it is for builders
+		// Its Logs is the build page: watch
+		{"GET", "/_polo_/session/" + running + "/logs/page", false},
+		{"GET", "/_polo_/api/session/" + running + "/logs/<none>", false},
+		{"GET", "/_polo_/api/session/" + running, false},
 	}
 	for _, c := range cases {
 		r := httptest.NewRequest(c.method, "http://polo.test"+c.path, nil)
@@ -116,6 +121,14 @@ func TestTheHelperCapabilityLetsVisitorsUseTheHelper(t *testing.T) {
 		// Leaving a session only clears Polo's cookie: anybody may
 		if c.want && without.visitorMay(r) && c.method != "DELETE" {
 			t.Errorf("without helper, %s %s is open", c.method, c.path)
+		}
+	}
+	// With watch too, its Logs opens the build log of the running session
+	conf.Roles = models.Roles{"anonymous": {"use", "watch", "helper"}}
+	both := newTestAuthenticator(t, conf).WithSessions(lookup)
+	for _, path := range []string{"/_polo_/session/" + running + "/logs/page", "/_polo_/api/session/" + running + "/logs/<none>", "/_polo_/api/session/" + running} {
+		if !both.visitorMay(httptest.NewRequest(http.MethodGet, "http://polo.test"+path, nil)) {
+			t.Errorf("with watch and helper, GET %s is closed", path)
 		}
 	}
 }

@@ -444,7 +444,7 @@ do with the application, as a list of **capabilities**:
 |---|---|
 | `use` | Open its sessions: their pages, its smart URLs and permalinks of running sessions, its main branch, its subdomains. |
 | `watch` | Follow the start of a session and its failure: the build page, the build log, the health check. |
-| `helper` | The session helper in its pages. |
+| `helper` | The session helper in its pages: the status of the session, its exit. Its Logs (the build log of the running session) needs `watch` too. |
 | `logs` | The application's own output (the lines of the `fire_and_forget` commands); without it, the build log only. |
 | `build` | Start sessions (the API, smart URLs, permalinks, subdomains), stop and switch them, fetch the remote. |
 | `read_notes` | Read the review notes (the helper, the REST API, the MCP server's `list_notes` and `get_note`). |

@@ -161,18 +161,12 @@ func (h *Handler) getSession(query *services.QueryService) httprouter.Handle {
 }
 
 // sessionFor is a session as the request may read it: who may not read the manager (the visitors,
-// an API key without manager) follows its build, not where it runs (target, port, folder), the
-// values its commands printed (variables) nor its integrations. The fields stay, empty
+// an API key without manager) follows its build, not where it runs (WithoutRuntime)
 func sessionFor(r *http.Request, session output.Session) output.Session {
 	if auth.Can(r, session.ApplicationName, session.Checkout, auth.Manager) {
 		return session
 	}
-	session.Target = ""
-	session.Port = 0
-	session.Folder = ""
-	session.Variables = map[string]string{}
-	session.Integrations = nil
-	return session
+	return session.WithoutRuntime()
 }
 
 func (h *Handler) confirmSession(request *services.RequestService) httprouter.Handle {

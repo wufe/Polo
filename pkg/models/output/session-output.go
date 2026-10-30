@@ -33,6 +33,18 @@ type Session struct {
 	Integrations      *integrations_output_models.Session `json:"integrations"`
 }
 
+// WithoutRuntime is the session without where it runs (target, port, folder), the values its
+// commands printed (variables) and its integrations: what who may not read the manager gets. The
+// fields stay, empty
+func (s Session) WithoutRuntime() Session {
+	s.Target = ""
+	s.Port = 0
+	s.Folder = ""
+	s.Variables = map[string]string{}
+	s.Integrations = nil
+	return s
+}
+
 type SessionConfiguration struct {
 	// Application configuration
 	IsDefault bool `json:"isDefault"`

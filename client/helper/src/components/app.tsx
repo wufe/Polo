@@ -12,6 +12,8 @@ import { loadPlacement, placeHost, TPlacement } from './placement';
 type TProps = {
     session: IAPISession | null;
     placement: TPlacement;
+    /** Its Logs leads to the build page: for who may watch the session */
+    logs: boolean;
 }
 export const App = (props: TProps) => {
 
@@ -31,7 +33,7 @@ export const App = (props: TProps) => {
         <HelperStatusContext.Consumer>
             {({ helperStatus }) => <HelperOverlay helperStatus={helperStatus} />}
         </HelperStatusContext.Consumer>
-        <HelperSession session={props.session} placement={props.placement} />
+        <HelperSession session={props.session} placement={props.placement} logs={props.logs} />
     </HelperStatusProvider>
 };
 
@@ -70,7 +72,7 @@ const mount = (host: HTMLElement) => {
     const container = document.createElement('div');
     shadow.append(style, container);
     const root = createRoot(container);
-    root.render(<App session={session} placement={placement} />);
+    root.render(<App session={session} placement={placement} logs={host.getAttribute('data-logs') !== 'false'} />);
     return root;
 };
 
@@ -89,6 +91,7 @@ setInterval(() =>
         helper.id = 'polo-session-helper';
         helper.setAttribute('data-pos-x', mountedOn?.getAttribute('data-pos-x') ?? 'left');
         helper.setAttribute('data-pos-y', mountedOn?.getAttribute('data-pos-y') ?? 'bottom');
+        helper.setAttribute('data-logs', mountedOn?.getAttribute('data-logs') ?? 'true');
         document.body.prepend(helper);
 
         mountedOn = helper;

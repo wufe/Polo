@@ -17,6 +17,8 @@ type TView = 'collapsed' | 'menu' | 'confirm';
 type TProps = {
     session: IAPISession;
     placement: TPlacement;
+    /** Its Logs leads to the build page: for who may watch the session */
+    logs: boolean;
 }
 
 // Under five minutes left, the ring and the timer turn red, and the dock stays out
@@ -67,7 +69,7 @@ const saveReviewing = (reviewing: boolean) => {
  * Its Review leaves notes on the elements of the page (design: Polo Review Notes): a coding
  * agent reads them through Polo's MCP server.
  */
-export const HelperSession = ({ session, placement: initial }: TProps) => {
+export const HelperSession = ({ session, placement: initial, logs }: TProps) => {
     const [view, setView] = useState<TView>('collapsed');
     const [hidden, setHidden] = useState(loadHidden);
     const [reviewing, setReviewing] = useState(loadReviewing);
@@ -218,7 +220,7 @@ export const HelperSession = ({ session, placement: initial }: TProps) => {
         ...(session.smartURL ? [{ name: copied === 'link' ? 'Copied' : 'Link', icon: (copied === 'link' ? 'check' : 'clipboard') as TIconName, title: 'Copy link', go: () => copyURL('link'), done: copied === 'link' }] : []),
         { name: copied === 'perma' ? 'Copied' : 'Permalink', icon: copied === 'perma' ? 'check' : 'link', title: 'Copy permalink', go: () => copyURL('perma'), done: copied === 'perma' },
         ...(notes.canWrite ? [{ name: 'Review', icon: 'review' as TIconName, title: 'Leave notes on the page · Alt+Shift+R', go: () => review(true), accent: true }] : []),
-        { name: 'Logs', icon: 'logs', title: 'View the build log', go: viewLogs },
+        ...(logs ? [{ name: 'Logs', icon: 'logs' as TIconName, title: 'View the build log', go: viewLogs }] : []),
         { name: 'Hide', icon: 'hide', title: 'Tuck into the edge · Alt+Shift+P', go: () => hide(true) },
         { name: 'Exit', icon: 'exit', title: 'Exit the session', go: () => setView('confirm') },
     ];

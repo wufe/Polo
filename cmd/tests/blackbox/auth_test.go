@@ -279,8 +279,17 @@ func TestTheHelperCapabilityShowsTheHelperToVisitors(t *testing.T) {
 	}
 	uuid := e.createSession("main", "app")["uuid"].(string)
 	e.waitForStatus(uuid, "started")
-	if page := e.polo.Get("/page", "Cookie", "PoloSession="+uuid); !hasHelper(string(page.Body)) {
+	page := e.polo.Get("/page", "Cookie", "PoloSession="+uuid)
+	if !hasHelper(string(page.Body)) {
 		t.Fatalf("no helper for a visitor: %s", page.Body)
+	}
+	// The session it carries is without where it runs; its Logs is there (watch)
+	if seen := helperSession(t, string(page.Body)); seen["folder"] != "" || seen["port"] != float64(0) || seen["uuid"] != uuid ||
+		!strings.Contains(string(page.Body), `data-logs="true"`) {
+		t.Fatalf("the helper of a visitor: %v", seen)
+	}
+	if whole := helperSession(t, string(e.polo.Get("/page", "Cookie", "PoloSession="+uuid+"; "+signIn(t, e, builderToken)).Body)); whole["port"] == float64(0) {
+		t.Fatalf("the helper of a builder: %v", whole)
 	}
 	if r := e.polo.Get("/_polo_/api/session/" + uuid + "/status"); r.StatusCode != http.StatusOK {
 		t.Fatalf("visitor status of the session: %d", r.StatusCode)
