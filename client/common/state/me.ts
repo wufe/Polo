@@ -47,7 +47,7 @@ export function useMe() {
 
 /**
  * useVisitor tells whether whoever looks at the page did not sign in to a Polo that asks for it
- * (global.auth): with public_sessions they may only watch sessions start. known is false until
+ * (global.auth): they may at most what the anonymous role may. known is false until
  * Polo answered.
  */
 export function useVisitor() {

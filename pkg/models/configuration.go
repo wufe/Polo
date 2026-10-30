@@ -90,12 +90,6 @@ type AuthConfiguration struct {
 	CookieDomain string `yaml:"cookie_domain"`
 	// SessionTTL is how long a sign-in lasts, in hours (default 12)
 	SessionTTL int `yaml:"session_ttl"`
-	// PublicSessions leaves the sessions (the proxied applications) open: only the manager,
-	// the API and the builds need a sign-in
-	PublicSessions bool `yaml:"public_sessions"`
-	// PublicHelper shows the helper to the visitors of the public sessions too (who did not
-	// sign in): its session status and its exit work for them, its other links ask for a sign-in
-	PublicHelper bool `yaml:"public_helper"`
 	// Roles says what each role may do with every application, unless an application (or a
 	// branch rule) says otherwise for that role
 	Roles Roles `yaml:"roles"`

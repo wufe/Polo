@@ -132,7 +132,7 @@ Object.assign(userFailures, {
 /** What a role may at a level (the applications', or every application's), and where it comes from */
 export interface IRoleAccess {
     capabilities: string[];
-    /** application, access (still read), global, public_sessions (still read), default */
+    /** application, global, setup (the default of anonymous the setup chose), default */
     source      : string;
     /** This level says it itself */
     set         : boolean;
@@ -141,9 +141,8 @@ export interface IRoleAccess {
 export interface IApplicationAccess {
     name    : string;
     file    : string;
-    access? : string;
     roles   : Record<string, IRoleAccess>;
-    branches: { test: string; access?: string; roles?: Record<string, string[]> }[];
+    branches: { test: string; roles?: Record<string, string[]> }[];
 }
 
 export interface IAccess {

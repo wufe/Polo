@@ -140,12 +140,12 @@ func TestReviewNotesFollowTheBranch(t *testing.T) {
 	}
 }
 
-// Notes go to a coding agent: visitors (public_sessions, public_helper) never read nor write
+// Notes go to a coding agent: visitors (even with use, watch and helper) never read nor write
 // them, viewers read them, builders write them
 func TestReviewNotesNeedASignIn(t *testing.T) {
 	t.Parallel()
 	fixedSince(t, "review notes are new in v2")
-	e := authEnv(t, "  public_sessions: true", "  public_helper: true")
+	e := authEnv(t, "  roles:", "    anonymous: [use, watch, helper]")
 	uuid := e.createSession("main", "app")["uuid"].(string)
 	e.waitForStatus(uuid, "started")
 	path := "/_polo_/api/session/" + uuid + "/notes"

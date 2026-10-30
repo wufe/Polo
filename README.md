@@ -116,8 +116,7 @@ applications:
       anonymous: []            # ...but this one
 ```
 
-`public_sessions`, `public_helper` and `access` are still read. See
-[Who may do what](docs/configuration.md#who-may-do-what-roles).
+See [Who may do what](docs/configuration.md#who-may-do-what-roles).
 
 ***
 

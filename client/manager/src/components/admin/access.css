@@ -42,9 +42,7 @@
 .ac-chip.--inherit { padding: 0 9px; border: 1px dashed var(--line-3); color: var(--muted-2); }
 .ac-chip.--inherit:hover { border-color: var(--faint); color: var(--text); }
 .ac-chip.--own { gap: 4px; padding: 0 4px 0 9px; border: 1px solid var(--accent); background: #2a1c1e; color: #f2c3c1; }
-.ac-legacy { font-family: var(--mono); font-size: 10px; font-weight: 500; color: inherit; }
-.ac-legacy:hover { text-decoration: underline; text-underline-offset: 3px; }
-.ac-chip.--own .ac-legacy:only-child { padding-right: 5px; }
+.ac-chip.--setup { padding: 0 9px; border: 1px solid var(--line-2); color: var(--faint); cursor: help; }
 .ac-reset { width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; border-radius: 9px; color: var(--link); }
 .ac-reset:hover { background: #3a2427; color: #fff; }
 .ac-group { display: flex; align-items: center; gap: 8px; padding: 10px 16px; font-family: var(--mono); font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--faint); }

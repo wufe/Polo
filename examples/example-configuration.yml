@@ -20,13 +20,6 @@ global:
   # auth:
   #   cookie_secret: ${POLO_COOKIE_SECRET} # 32 characters at least; random (signed out on restart) when missing
   #   cookie_domain: example.com          # shares the sign-in with the session subdomains
-  #   public_sessions: false              # true: the applications stay open, the manager and builds do not;
-  #                                       # visitors only watch the start of a session (its build page) and
-  #                                       # its failure, and get the applications without the helper; of
-  #                                       # the logs they read the build, not the application running (the
-  #                                       # fire_and_forget commands): signing in shows them all
-  #                                       # (still read: roles.anonymous says it now, below)
-  #   public_helper: false                # true: visitors get the helper too (its status and its exit)
   #   roles:                              # What each role may do with every application (an application
   #     anonymous: []                     # or a branch rule may say otherwise for a role): use, watch,
   #     viewer: [use, watch, helper, logs, read_notes]  # helper, logs, build, read_notes, write_notes,

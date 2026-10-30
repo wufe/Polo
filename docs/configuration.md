@@ -31,7 +31,7 @@ not a configuration of Polo (`pnpm-lock.yaml`, a compose file): Polo skips it, w
   applies.
 - **A YAML syntax error skips the file whole**, its `global:` too. The error is in the log.
 - **An application that fails validation is left out alone** (no `name`, no `remote`, no start
-  command, an invalid `test` regex, an unknown `recycle.replace` or `access`, a `forwards` pattern
+  command, an invalid `test` regex, an unknown `recycle.replace` or role, a `forwards` pattern
   that does not compile…): the rest of its file, `global:` and the other applications, loads. The
   error names the file, the application (or its position, `#2`, when it has no name) and the reason.
 - **Unknown keys and values of the wrong type** do not stop the file: each is logged as a warning and
@@ -156,7 +156,8 @@ INFO  No admin yet: create one at https://polo.example.com/_polo_/auth/setup wit
 Whoever has the code opens `/_polo_/auth/setup` and creates the admin, with a name and a password (10
 characters at least); a new code at each start, until then. Polo works as configured meanwhile: a Polo
 open to everybody stays open until the admin exists, and its setup page can keep the applications open to
-visitors (as `public_sessions` would). The users are kept in `polo.db` (their passwords as argon2id
+visitors: the default of the `anonymous` role is then `use` and `watch` (kept in `polo.db`), until
+`roles` say otherwise. The users are kept in `polo.db` (their passwords as argon2id
 hashes), and sign in with their name and password on the sign-in page. `tokens` and `oidc` keep working
 next to them.
 
@@ -254,8 +255,6 @@ reads them from its environment, and leaves those variables out of the commands 
 | `cookie_domain` | string | the host | Shares the sign-in between hosts: `example.com` covers `polo.example.com` and the session subdomains. |
 | `session_ttl` | int (hours) | `12` | How long a sign-in lasts. |
 | `roles` | map | | What each role (`anonymous`, `viewer`, `builder`) may do with every application, unless an application or a branch rule names that role: see [Who may do what](#who-may-do-what-roles). |
-| `public_sessions` | bool | `false` | Still read, when `roles.anonymous` is not set: visitors may `use` and `watch` the applications that say nothing of their own (`roles.anonymous: [use, watch]` says the same; Polo warns). |
-| `public_helper` | bool | `false` | Still read with `public_sessions` and `access: public`: visitors get `helper` too. |
 
 ```yaml
 global:
@@ -463,7 +462,7 @@ roles:
 A role the application names replaces, there, what `global.auth.roles` (or the default) gives it; the
 roles it does not name keep theirs. A branch rule's roles replace the application's the same way.
 **Defaults**: `builder` may everything, `viewer` `use`, `watch`, `helper`, `logs` and `read_notes`,
-`anonymous` nothing; `admin` may everything, always (it cannot be configured). Anonymous may not write,
+`anonymous` nothing (`use` and `watch` when the setup kept the applications open); `admin` may everything, always (it cannot be configured). Anonymous may not write,
 answer, resolve or delete notes (a note is signed by who wrote it). The manager (its status, events and
 graphs) is for the signed-in roles. While nobody has to sign in (no users, tokens or OIDC), everybody may
 everything, as before.
@@ -474,13 +473,9 @@ capabilities, where a role of an application inherits from every application unt
 own there. Its API: `GET /_polo_/api/access` (each role's capabilities and where they come from, and its
 `members`: the people and the tokens with that role), `PUT /_polo_/api/access/global` and
 `PUT /_polo_/api/access/applications/:name` with `{"roles": {"anonymous": ["use"], "viewer": null}}`, null
-giving a role back to the level above. Polo writes them in the configuration files (an application's
-`access` goes when its `roles.anonymous` is written or given back), and takes them at once. The branch
+giving a role back to the level above. Polo writes them in the configuration files, and takes them at
+once. The branch
 rules' roles are written in the files by hand.
-
-**`access`** (*shared*) is still read where `roles.anonymous` is not set: `public` gives visitors `use`
-and `watch` (and `helper` with `auth.public_helper`), `signed_in` nothing. Polo warns that it is still
-read, naming the `roles` that say the same.
 
 ### The session lifecycle
 
@@ -641,8 +636,8 @@ matches:
 
 | Overridden | How |
 |---|---|
-| `host`, `remote`, `target`, `access`, `preserve_host`, `disable_terminal_prompt`, `recurse_submodules` | when set |
-| `roles` | role by role (a branch's `access` replaces the application's `roles.anonymous`) |
+| `host`, `remote`, `target`, `preserve_host`, `disable_terminal_prompt`, `recurse_submodules` | when set |
+| `roles` | role by role |
 | `helper.position`, `helper.injection.only` | when set |
 | `helper.injection.always` | only when `true` (a branch cannot turn it off) |
 | `forwards` | the whole list, when not empty (an invalid forward of a branch is skipped with a warning) |

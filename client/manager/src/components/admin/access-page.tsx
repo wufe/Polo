@@ -67,15 +67,13 @@ class Access {
     level(scope: string): IApplicationAccess | undefined {
         return scope === '' ? this.data.global : this.data.applications.find(a => a.name === scope);
     }
-    /** legacy: the level still reads the role from an option of before (an application's access, public_sessions) */
-    legacy(scope: string, role: TRole) {
-        const source = this.level(scope)?.roles[role]?.source;
-        return (scope === '' ? source === 'public_sessions' : source === 'access') ? source! : '';
-    }
-    /** savedOwn: the level says it itself, in roles or, still, in access */
+    /** savedOwn: the level's file sets the role */
     savedOwn(scope: string, role: TRole) {
-        const saved = this.level(scope)?.roles[role];
-        return !!saved && (saved.set || (scope !== '' && saved.source === 'access'));
+        return !!this.level(scope)?.roles[role]?.set;
+    }
+    /** setup: every application's anonymous is the default the setup chose */
+    setup(scope: string, role: TRole) {
+        return scope === '' && this.draft['']?.[role] === undefined && this.level('')?.roles[role]?.source === 'setup';
     }
     own(scope: string, role: TRole) {
         if (scope === '') return true;
@@ -93,8 +91,8 @@ class Access {
         return this.saved(scope, role);
     }
     /**
-     * changes are the draft's of a level that change something: other capabilities, an application's
-     * role getting rules of its own (or inheriting again), a legacy role written as roles
+     * changes are the draft's of a level that change something: other capabilities, or an
+     * application's role getting rules of its own (or inheriting again)
      */
     changes(scope: string): TRolesChange {
         const changes: TRolesChange = {};
@@ -102,7 +100,7 @@ class Access {
             const level = this.level(scope)?.roles[role];
             const differs = change === null
                 ? this.savedOwn(scope, role)
-                : !sameSet(change, level?.capabilities ?? []) || (scope === '' ? !!this.legacy('', role) : !level?.set);
+                : !sameSet(change, level?.capabilities ?? []) || (scope !== '' && !level?.set);
             if (differs) changes[role] = change;
         }
         return changes;
@@ -249,19 +247,14 @@ export const AccessPage = () => {
                             {roles.map(r => {
                                 const role = r.key as TRole;
                                 const own = isApp && r.key !== 'admin' && access.own(scope, role);
-                                const legacy = r.key !== 'admin' && !(draft[scope]?.[role] !== undefined) ? access.legacy(scope, role) : '';
                                 return <div key={r.key} className={`ac-col ${own ? '--own' : ''}`} role="columnheader">
                                     <span className="ac-col-name"><span className="ac-dot" style={{ background: r.color }} />{r.label}</span>
                                     <span className="ac-col-who">{who(r.key, data.members)}</span>
                                     {r.key === 'admin' && <span className="ac-always"><IconLock className="icon" />Always</span>}
-                                    {legacy && <span className="ac-chip --own">
-                                        <button type="button" className="ac-legacy" onClick={() => change(role, access.effective(scope, role))}
-                                            title={`Still read from ${legacy === 'access' ? `access: ${level.access}` : 'public_sessions'}: a click writes it as roles.anonymous`}>
-                                            {legacy === 'access' ? `access: ${level.access}` : 'public_sessions'}</button>
-                                        {isApp && <button type="button" className="ac-reset" onClick={() => change(role, null)} title="Inherit from every application again">
-                                            <IconArrowBackUp className="icon" /></button>}
-                                    </span>}
-                                    {!legacy && isApp && r.key !== 'admin' && (own
+                                    {r.key !== 'admin' && access.setup(scope, role) && <span className="ac-chip --setup"
+                                        title="Polo’s setup kept the applications open to visitors: they may open and watch the sessions until a box here says otherwise">
+                                        Chosen at setup</span>}
+                                    {isApp && r.key !== 'admin' && (own
                                         ? <span className="ac-chip --own">Set here
                                             <button type="button" className="ac-reset" onClick={() => change(role, null)} title="Inherit from every application again">
                                                 <IconArrowBackUp className="icon" /></button></span>
@@ -320,7 +313,6 @@ export const AccessPage = () => {
                     {level.branches.length > 0 && <div className="ac-branches">
                         <span className="ph-eyebrow">Branch rules say more, in the file</span>
                         {level.branches.map(b => <span key={b.test} className="ac-branch"><span className="mono">{b.test}</span>
-                            {b.access && <span>access: {b.access}</span>}
                             {b.roles && Object.entries(b.roles).map(([role, capabilities]) => <span key={role}>{role}: [{capabilities.join(', ')}]</span>)}
                         </span>)}
                     </div>}

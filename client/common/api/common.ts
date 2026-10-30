@@ -48,7 +48,7 @@ export async function request<T>(method: string, url: string, body?: unknown, he
         if (response.status === 401 && location.pathname.startsWith('/_polo_/') && !location.pathname.startsWith('/_polo_/session/')
             && !location.pathname.startsWith('/_polo_/auth/')) {
             // Signed out (global.auth): the manager goes through the sign-in page again.
-            // Not the session pages: visitors may watch a session start there (public_sessions),
+            // Not the session pages: visitors may watch a session start there (their role may watch),
             // and the page decides where to go once they may not
             location.href = `/_polo_/auth/login?next=${encodeURIComponent(location.href)}`;
         }

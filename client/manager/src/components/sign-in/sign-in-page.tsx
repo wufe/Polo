@@ -346,7 +346,7 @@ export const SetupPage = () => {
                 disabled={busy} error={wrong('password')} ok={status === 'ok'} shake={shake} secret autoComplete="new-password" />
             {open && <label className="si-check">
                 <input type="checkbox" checked={keepPublic} onChange={e => setKeepPublic(e.target.checked)} disabled={busy} />
-                <span>Keep the applications public<small>Polo is open to everybody now. From now on the manager asks for a sign-in; the applications stay open unless their access says otherwise.</small></span>
+                <span>Keep the applications public<small>Polo is open to everybody now. From now on the manager asks for a sign-in; visitors may still open and watch the sessions, until the Access page says otherwise.</small></span>
             </label>}
             {status === 'error' && reason && <span role="alert" className="si-error"><IconAlertCircle className="icon" />{setupFailures[reason] ?? setupFailures.failed}</span>}
             <Submit status={status} empty={empty} label="Create the admin" />

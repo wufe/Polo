@@ -15,7 +15,7 @@ func TestVisitorsMayOnlyWatchSessionsStart(t *testing.T) {
 		failed   = "00000000-0000-0000-0000-000000000003"
 		running  = "00000000-0000-0000-0000-000000000004"
 		stopped  = "00000000-0000-0000-0000-000000000005"
-		// Of an application that is not public (access: signed_in)
+		// Of an application whose visitors may nothing (roles.anonymous: [])
 		private = "00000000-0000-0000-0000-000000000006"
 	)
 	statuses := map[string]models.SessionStatus{
@@ -29,7 +29,7 @@ func TestVisitorsMayOnlyWatchSessionsStart(t *testing.T) {
 		}
 		return status, "app", "main", found
 	}
-	conf := models.AuthConfiguration{Tokens: []models.AuthToken{{Name: "ci", Token: "0123456789abcdef0123"}}, PublicSessions: true}
+	conf := models.AuthConfiguration{Tokens: []models.AuthToken{{Name: "ci", Token: "0123456789abcdef0123"}}, Roles: models.Roles{"anonymous": {"use", "watch"}}}
 	a := withApplications(newTestAuthenticator(t, conf)).WithSessions(lookup)
 	cases := []struct {
 		method, path string
@@ -64,7 +64,7 @@ func TestVisitorsMayOnlyWatchSessionsStart(t *testing.T) {
 		{"GET", "/_polo_/api/status", false},
 		{"GET", "/_polo_/api/events", false},
 
-		// The sessions of an application that is not public, even while they start
+		// The sessions of an application whose visitors may nothing, even while they start
 		{"GET", "/_polo_/session/" + private + "/", false},
 		{"GET", "/_polo_/api/session/" + private, false},
 		{"GET", "/_polo_/api/session/" + private + "/logs/<none>", false},
@@ -77,25 +77,25 @@ func TestVisitorsMayOnlyWatchSessionsStart(t *testing.T) {
 		}
 	}
 
-	// The application decides (its access, else public_sessions): "app" says public itself
-	conf.PublicSessions = false
+	// The application decides, else every application: "app" lets visitors watch itself
+	conf.Roles = nil
 	closed := withApplications(newTestAuthenticator(t, conf)).WithSessions(lookup)
 	if !closed.visitorMay(httptest.NewRequest(http.MethodGet, "http://polo.test/_polo_/api/session/"+starting, nil)) {
-		t.Fatal("visitors cannot watch the start of a public application without public_sessions")
+		t.Fatal("visitors cannot watch the start of an application whose roles let them")
 	}
 	if closed.visitorMay(httptest.NewRequest(http.MethodGet, "http://polo.test/_polo_/api/session/"+private, nil)) {
-		t.Fatal("visitors watch the start of an application that is not public")
+		t.Fatal("visitors watch the start of an application whose roles do not let them")
 	}
 }
 
-func TestPublicHelperLetsVisitorsUseTheHelper(t *testing.T) {
+func TestTheHelperCapabilityLetsVisitorsUseTheHelper(t *testing.T) {
 	const running = "00000000-0000-0000-0000-000000000004"
 	lookup := func(uuid string) (models.SessionStatus, string, string, bool) {
 		return models.SessionStatusStarted, "app", "main", uuid == running
 	}
-	conf := models.AuthConfiguration{Tokens: []models.AuthToken{{Name: "ci", Token: "0123456789abcdef0123"}}, PublicSessions: true}
+	conf := models.AuthConfiguration{Tokens: []models.AuthToken{{Name: "ci", Token: "0123456789abcdef0123"}}, Roles: models.Roles{"anonymous": {"use", "watch"}}}
 	without := newTestAuthenticator(t, conf).WithSessions(lookup)
-	conf.PublicHelper = true
+	conf.Roles = models.Roles{"anonymous": {"use", "watch", "helper"}}
 	with := newTestAuthenticator(t, conf).WithSessions(lookup)
 	cases := []struct {
 		method, path string
@@ -111,24 +111,24 @@ func TestPublicHelperLetsVisitorsUseTheHelper(t *testing.T) {
 	for _, c := range cases {
 		r := httptest.NewRequest(c.method, "http://polo.test"+c.path, nil)
 		if got := with.visitorMay(r); got != c.want {
-			t.Errorf("public_helper, %s %s: %v, want %v", c.method, c.path, got, c.want)
+			t.Errorf("with helper, %s %s: %v, want %v", c.method, c.path, got, c.want)
 		}
 		// Leaving a session only clears Polo's cookie: anybody may
 		if c.want && without.visitorMay(r) && c.method != "DELETE" {
-			t.Errorf("without public_helper, %s %s is open", c.method, c.path)
+			t.Errorf("without helper, %s %s is open", c.method, c.path)
 		}
 	}
 }
 
-// withApplications gives the authenticator two applications: app, public by its access (as
-// public_sessions would), and private (access: signed_in)
+// withApplications gives the authenticator two applications: app, whose visitors may use and
+// watch it, and private, whose visitors may nothing
 func withApplications(a *Authenticator) *Authenticator {
 	return a.WithApplications(func(name string, checkout string) (models.ApplicationConfiguration, bool) {
 		switch name {
 		case "app":
-			return models.ApplicationConfiguration{SharedConfiguration: models.SharedConfiguration{Access: models.AccessPublic}}, true
+			return models.ApplicationConfiguration{SharedConfiguration: models.SharedConfiguration{Roles: models.Roles{"anonymous": {"use", "watch"}}}}, true
 		case "private":
-			return models.ApplicationConfiguration{SharedConfiguration: models.SharedConfiguration{Access: models.AccessSignedIn}}, true
+			return models.ApplicationConfiguration{SharedConfiguration: models.SharedConfiguration{Roles: models.Roles{"anonymous": {}}}}, true
 		}
 		return models.ApplicationConfiguration{}, false
 	}, func() []string { return []string{"app", "private"} })

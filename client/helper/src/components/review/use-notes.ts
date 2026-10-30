@@ -22,7 +22,7 @@ export type TNotes = {
 export function useNotes(uuid: string, reviewing: boolean): TNotes {
     const [state, setState] = useState({ available: false, canWrite: false, you: '', notes: [] as INote[] });
     const unmounted = useRef(false);
-    // A visitor (public_helper) is not asked again
+    // A visitor (whose role has the helper) is not asked again
     const denied = useRef(false);
 
     const refresh = useCallback(async () => {

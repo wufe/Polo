@@ -32,16 +32,14 @@ type RoleAccessObject struct {
 
 // BranchAccessObject is a branch rule that says something of the roles
 type BranchAccessObject struct {
-	Test   string              `json:"test"`
-	Access string              `json:"access,omitempty"`
-	Roles  map[string][]string `json:"roles,omitempty"`
+	Test  string              `json:"test"`
+	Roles map[string][]string `json:"roles,omitempty"`
 }
 
 // ApplicationAccessObject is what each role may with an application
 type ApplicationAccessObject struct {
 	Name     string                      `json:"name"`
 	File     string                      `json:"file"`
-	Access   string                      `json:"access,omitempty"`
 	Roles    map[string]RoleAccessObject `json:"roles"`
 	Branches []BranchAccessObject        `json:"branches"`
 }
@@ -88,15 +86,15 @@ func (h *Handler) accessState(authenticator *auth.Authenticator) AccessResponseO
 		conf := application.GetConfiguration()
 		var file string
 		application.WithRLock(func(a *models.Application) { file = a.Filename })
-		item := ApplicationAccessObject{Name: conf.Name, File: file, Access: conf.Access, Roles: map[string]RoleAccessObject{}, Branches: []BranchAccessObject{}}
+		item := ApplicationAccessObject{Name: conf.Name, File: file, Roles: map[string]RoleAccessObject{}, Branches: []BranchAccessObject{}}
 		for _, role := range models.ConfigurableRoles {
 			capabilities, source := authenticator.Explain(auth.Role(role), conf.Name)
 			_, set := conf.Roles[role]
 			item.Roles[role] = RoleAccessObject{Capabilities: capabilityNames(capabilities), Source: source, Set: set}
 		}
 		for _, branch := range conf.Branches {
-			if branch.Access != "" || len(branch.Roles) > 0 {
-				item.Branches = append(item.Branches, BranchAccessObject{Test: branch.Test, Access: branch.Access, Roles: branch.Roles})
+			if len(branch.Roles) > 0 {
+				item.Branches = append(item.Branches, BranchAccessObject{Test: branch.Test, Roles: branch.Roles})
 			}
 		}
 		result.Applications = append(result.Applications, item)
@@ -126,12 +124,6 @@ func (c rolesChange) validate(location string) error {
 		}
 	}
 	return models.ValidateRoles(set, location)
-}
-
-// names tells whether the change says something of a role
-func (c rolesChange) names(role string) bool {
-	_, named := c.Roles[role]
-	return named
 }
 
 func contains(list []string, value string) bool {
@@ -193,11 +185,6 @@ func (h *Handler) setApplicationAccess(authenticator *auth.Authenticator) httpro
 				return err
 			}
 			change.apply(node)
-			// access says what roles.anonymous would: it goes when anonymous is set here, or given back
-			// to the level above (where it would still decide)
-			if change.names("anonymous") {
-				storage.DeletePath(node, []string{"access"})
-			}
 			return nil
 		})
 		if err != nil {
@@ -207,7 +194,7 @@ func (h *Handler) setApplicationAccess(authenticator *auth.Authenticator) httpro
 		// Polo reads the file again within 2 seconds: the answer waits for it
 		deadline := time.Now().Add(6 * time.Second)
 		for time.Now().Before(deadline) {
-			if conf := application.GetConfiguration(); applied(conf.Roles, change) && !(change.names("anonymous") && conf.Access != "") {
+			if applied(application.GetConfiguration().Roles, change) {
 				break
 			}
 			time.Sleep(100 * time.Millisecond)

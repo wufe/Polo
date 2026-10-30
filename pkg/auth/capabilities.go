@@ -3,7 +3,6 @@ package auth
 import (
 	"context"
 	"net/http"
-	"strings"
 
 	"github.com/wufe/polo/pkg/models"
 )
@@ -11,11 +10,10 @@ import (
 // What each role may do, per application. A request has a role: anonymous when nobody signed in,
 // else the role of its credential. Admins may everything, always; the other roles get what the
 // configuration says at the checkout: the branch rule's roles.<role>, else the application's,
-// else global.auth.roles.<role>, else the built-in default. Still read for anonymous, where its
-// roles are not set: access (public: use and watch, plus helper with public_helper; signed_in:
-// nothing) and public_sessions (or the setup's choice). An API key restricts its user's role to
-// its own capabilities (Identity.Scopes). While nobody has to sign in, everybody may everything,
-// as Polo always did.
+// else global.auth.roles.<role>, else the built-in default: for anonymous, use and watch when
+// the setup kept the applications open (setupVisitors), else nothing. An API key restricts its
+// user's role to its own capabilities (Identity.Scopes). While nobody has to sign in, everybody
+// may everything, as Polo always did.
 
 // Capability is something a role may do with an application (models.Capabilities)
 type Capability string
@@ -91,33 +89,16 @@ func (a *Authenticator) WithApplications(lookup ApplicationLookup, names func() 
 	return a
 }
 
-// legacyPublic is what access: public (and public_sessions) gave the visitors
-func (a *Authenticator) legacyPublic() grants {
-	if a.conf.PublicHelper {
-		return grantsOf([]Capability{Use, Watch, Helper})
-	}
-	return grantsOf([]Capability{Use, Watch})
-}
-
-// grantsNames writes grants as the configuration does: [use, watch]
-func grantsNames(g grants) string {
-	names := []string{}
-	for _, capability := range applicationCapabilities {
-		if g[capability] {
-			names = append(names, string(capability))
-		}
-	}
-	return "[" + strings.Join(names, ", ") + "]"
-}
+// setupVisitors is what visitors may when the setup kept the applications open
+var setupVisitors = []Capability{Use, Watch}
 
 // Where the capabilities of a role come from, at a checkout of an application (Explain)
 const (
-	FromAdmin          = "admin"           // admins may everything
-	FromApplication    = "application"     // its roles (or its branch rule's)
-	FromAccess         = "access"          // its access, still read
-	FromGlobal         = "global"          // global.auth.roles
-	FromPublicSessions = "public_sessions" // public_sessions or the setup's choice, still read
-	FromDefault        = "default"         // the built-in default
+	FromAdmin       = "admin"       // admins may everything
+	FromApplication = "application" // its roles (or its branch rule's)
+	FromGlobal      = "global"      // global.auth.roles
+	FromSetup       = "setup"       // the default of anonymous, chosen at the setup (setupVisitors)
+	FromDefault     = "default"     // the built-in default
 )
 
 // Grants returns what a role may do at a checkout of an application
@@ -147,19 +128,13 @@ func (a *Authenticator) explain(role Role, application string, checkout string) 
 			if names, set := conf.Roles[string(role)]; set {
 				return grantsOfNames(names), FromApplication
 			}
-			if role == Anonymous && conf.Access != "" {
-				if conf.Access == models.AccessPublic {
-					return a.legacyPublic(), FromAccess
-				}
-				return grants{}, FromAccess
-			}
 		}
 	}
 	if names, set := a.GlobalRoles()[string(role)]; set {
 		return grantsOfNames(names), FromGlobal
 	}
-	if role == Anonymous && (a.conf.PublicSessions || a.PublicByDefault()) {
-		return a.legacyPublic(), FromPublicSessions
+	if role == Anonymous && a.VisitorsByDefault() {
+		return grantsOf(setupVisitors), FromSetup
 	}
 	return grantsOf(defaultGrants[role]), FromDefault
 }

@@ -25,9 +25,10 @@ const (
 	SetupPage = "/_polo_/auth/setup"
 	// setupFile is the code, in Polo's folder
 	setupFile = "setup-code"
-	// publicKey, in polo.db, opens the applications without an access of their own to the
-	// visitors, as public_sessions: chosen at the setup of a Polo that was open
-	publicKey = "public_sessions"
+	// visitorsKey, in polo.db, is the setup's choice to keep a Polo that was open open to the
+	// visitors: the default of anonymous is then use and watch (setupVisitors). The key keeps the
+	// name it was written with
+	visitorsKey = "public_sessions"
 )
 
 // codeAlphabet is Crockford's base32: no I, L, O, U
@@ -166,10 +167,10 @@ func (a *Authenticator) setupAdmin(w http.ResponseWriter, r *http.Request) {
 	a.setup.hash = nil
 	os.Remove(a.setup.file)
 	if r.PostFormValue("public") == "true" {
-		if err := a.database.SaveKey(publicKey, []byte("true")); err != nil {
-			a.log.Errorf("Setup: could not keep the applications public: %s", err)
+		if err := a.database.SaveKey(visitorsKey, []byte("true")); err != nil {
+			a.log.Errorf("Setup: could not keep the applications open to the visitors: %s", err)
 		}
-		a.public.Store(true)
+		a.visitors.Store(true)
 	}
 	a.log.Infof("Admin %s created: from now on Polo asks for a sign-in", user.Name)
 	if err := a.signIn(w, r, &Identity{Who: userRef(user), Name: user.Name, Role: Admin}, user.Stamp); err != nil {

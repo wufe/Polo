@@ -241,7 +241,7 @@ func TestTheSetupCodeCreatesTheFirstAdmin(t *testing.T) {
 	if !a.Enabled() || a.identity("") != nil {
 		t.Fatal("after the setup, Polo is still open")
 	}
-	if !a.PublicByDefault() {
+	if !a.VisitorsByDefault() {
 		t.Fatal("the applications were to stay public")
 	}
 	if _, err := os.Stat(filepath.Join(a.folder, setupFile)); !os.IsNotExist(err) {
@@ -254,8 +254,16 @@ func TestTheSetupCodeCreatesTheFirstAdmin(t *testing.T) {
 	os.WriteFile(filepath.Join(a.folder, setupFile), []byte("old"), 0600)
 	b := newAuth(t, a.db, models.AuthConfiguration{})
 	b.OfferSetup(a.folder, "")
-	if b.setupActive() || !b.PublicByDefault() {
-		t.Fatalf("restarted: setup %v, public %v", b.setupActive(), b.PublicByDefault())
+	if b.setupActive() || !b.VisitorsByDefault() {
+		t.Fatalf("restarted: setup %v, public %v", b.setupActive(), b.VisitorsByDefault())
+	}
+	// It is the default of anonymous, until every application's roles say otherwise
+	if capabilities, source := b.Explain(Anonymous, ""); source != FromSetup || len(capabilities) != 2 {
+		t.Fatalf("anonymous after the setup: %v, from %s", capabilities, source)
+	}
+	b.SetGlobalRoles(models.Roles{"anonymous": {}})
+	if capabilities, source := b.Explain(Anonymous, ""); source != FromGlobal || len(capabilities) != 0 {
+		t.Fatalf("anonymous with roles: %v, from %s", capabilities, source)
 	}
 	if _, err := os.Stat(filepath.Join(a.folder, setupFile)); !os.IsNotExist(err) {
 		t.Fatal("the setup code file is left")

@@ -23,7 +23,6 @@ func TestRolesGiveCapabilitiesPerApplication(t *testing.T) {
 	}, auth: []string{"Authorization", "Bearer " + builderToken}, globalExtra: []string{
 		"auth:",
 		"  cookie_secret: test-cookie-secret-0123456789abcdef",
-		"  public_sessions: true", // replaced by global roles below: anonymous may nothing
 		"  roles:",
 		"    anonymous: []",
 		"  tokens:",
@@ -97,7 +96,7 @@ func TestAdminsSetWhatTheRolesMay(t *testing.T) {
 		"      password_hash: " + hash,
 		"      role: admin",
 	}, apps: func(remote string) []polotest.App {
-		return []polotest.App{{Name: "app", Remote: remote, IsDefault: true, Extra: "access: public\nbranches:\n  - test: ^main$\n    main: true"}}
+		return []polotest.App{{Name: "app", Remote: remote, IsDefault: true, Extra: "roles:\n  anonymous: [use, watch]\nbranches:\n  - test: ^main$\n    main: true"}}
 	}})
 	admin := passwordSignIn(t, e, "simone", adminPassword)
 	if r := e.polo.Get("/_polo_/api/access", e.auth...); r.StatusCode != http.StatusForbidden {
@@ -109,8 +108,8 @@ func TestAdminsSetWhatTheRolesMay(t *testing.T) {
 		return asObject(t, asObject(t, app["roles"])["anonymous"])
 	}
 	state := asObject(t, result(t, e.polo.Get("/_polo_/api/access", "Cookie", admin)))
-	if role := anonymous(state); role["source"] != "access" || len(asArray(t, role["capabilities"])) != 2 {
-		t.Fatalf("anonymous, from access: public: %v", role)
+	if role := anonymous(state); role["source"] != "application" || role["set"] != true || len(asArray(t, role["capabilities"])) != 2 {
+		t.Fatalf("anonymous, from the file: %v", role)
 	}
 
 	put := func(path string, body string) object {
@@ -124,20 +123,12 @@ func TestAdminsSetWhatTheRolesMay(t *testing.T) {
 	if admins := asObject(t, asObject(t, state["members"])["admin"]); admins["people"] != float64(1) {
 		t.Fatalf("the admins: %v", admins)
 	}
-	// Given back to the level above, anonymous no longer reads the access it had
-	state = put("/_polo_/api/access/applications/app", `{"roles": {"anonymous": null}}`)
-	if role := anonymous(state); role["source"] == "access" || role["set"] != false {
-		t.Fatalf("anonymous, inherited: %v", role)
-	}
-	if before, _ := os.ReadFile(filepath.Join(e.polo.Home, "polo.yml")); strings.Contains(string(before), "access:") {
-		t.Fatalf("polo.yml keeps the access:\n%s", before)
-	}
 	state = put("/_polo_/api/access/applications/app", `{"roles": {"anonymous": ["use"], "viewer": ["use", "read_notes"]}}`)
 	if role := anonymous(state); role["source"] != "application" || role["set"] != true || len(asArray(t, role["capabilities"])) != 1 {
 		t.Fatalf("anonymous, from the application: %v", role)
 	}
 	content, _ := os.ReadFile(filepath.Join(e.polo.Home, "polo.yml"))
-	if !strings.Contains(string(content), "anonymous: [use]") || strings.Contains(string(content), "access: public") {
+	if !strings.Contains(string(content), "anonymous: [use]") || strings.Contains(string(content), "anonymous: [use, watch]") {
 		t.Fatalf("polo.yml after the change:\n%s", content)
 	}
 	if r := e.polo.Do(nil, http.MethodPut, "/_polo_/api/access/applications/app", `{"roles": {"anonymous": ["write_notes"]}}`,

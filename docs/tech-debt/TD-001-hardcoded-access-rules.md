@@ -7,9 +7,14 @@
 | **Status** | `partly fixed` 2026-10-30 — roles and per-application capabilities (`pkg/auth/capabilities.go`, `roles` in the configuration); left: the manager per application, the session JSON |
 | **Verified** | ✅ written with the code, 2026-10-21 |
 | **Decided** | 2026-10-21 (Simone): hardcode the rules for now, capabilities later |
-| **Affects** | `global.auth`, `public_sessions`, the build page, the helper |
+| **Affects** | `global.auth`, the build page, the helper |
 
 ---
+
+**2026-10-30, later:** `public_sessions`, `public_helper` and `access` are gone (they came with the
+sign-in on v2 and were never released; `roles.anonymous` says all of it). The setup's "Keep the
+applications public" is now the default of `anonymous`, `use` and `watch`, until `roles` say otherwise.
+The text below keeps their names as they were.
 
 **2026-10-30:** the rules below are now the **defaults** of configurable roles: `roles` per application,
 per branch rule and in `global.auth` give `anonymous`, `viewer` and `builder` capabilities (`use`, `watch`,

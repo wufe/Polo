@@ -42,7 +42,7 @@ export const BuildPage = () => {
     const actions = useSessionActions();
     const { visitor } = useVisitor();
     const [cancelled, setCancelled] = useState(false);
-    // Visitors (global.auth, public_sessions) may read the logs until the session started
+    // Visitors (whose role may watch) read the logs until the session started
     const live = useSessionLogs(uuid, !cancelled, visitor && !logsOnly);
     const building = live.status === SessionStatus.STARTING || live.status === SessionStatus.DEGRADED || live.status == null;
     const { data: session, error: sessionError } = useSession(uuid, building ? 2000 : false);

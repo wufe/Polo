@@ -23,10 +23,6 @@ type SharedConfiguration struct {
 	// PreserveHost sends the session the Host the client asked for (ibis.example.com)
 	// instead of the host of its target (127.0.0.1:{{port}}); host, when set, still wins
 	PreserveHost *bool `yaml:"preserve_host" json:"preserveHost,omitempty"`
-	// Access says who may use the sessions while global.auth is on: signed_in only the
-	// people signed in to Polo, public everybody; unset, auth.public_sessions decides.
-	// Still read: roles.anonymous says it now (and wins when both are set)
-	Access string `yaml:"access" json:"access,omitempty"`
 	// Roles says what each role may do here: role → capabilities. A role set here replaces
 	// what global.auth.roles (or the built-in default) gives it
 	Roles Roles `yaml:"roles" json:"roles,omitempty"`
@@ -72,42 +68,9 @@ func contains(list []string, value string) bool {
 	return false
 }
 
-const (
-	AccessPublic   = "public"
-	AccessSignedIn = "signed_in"
-)
-
 // KeepsHost tells whether the session gets the Host of the client (preserve_host)
 func (c SharedConfiguration) KeepsHost() bool {
 	return c.PreserveHost != nil && *c.PreserveHost
-}
-
-// IsPublic tells whether people who did not sign in may use the sessions: as access says,
-// else as auth.public_sessions (byDefault)
-func (c SharedConfiguration) IsPublic(byDefault bool) bool {
-	switch c.Access {
-	case AccessPublic:
-		return true
-	case AccessSignedIn:
-		return false
-	}
-	return byDefault
-}
-
-// accessReplacement says what replaces an access, for the warning that it is still read
-func accessReplacement(access string) string {
-	if access == AccessPublic {
-		return "roles: { anonymous: [use, watch] } says the same (plus helper with auth.public_helper)"
-	}
-	return "roles: { anonymous: [] } says the same"
-}
-
-func validateAccess(access string, location string) error {
-	switch access {
-	case "", AccessPublic, AccessSignedIn:
-		return nil
-	}
-	return fmt.Errorf("%s.access %q: use signed_in or public (unset, auth.public_sessions decides)", location, access)
 }
 
 type Warmups struct {

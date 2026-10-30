@@ -72,8 +72,8 @@ type Authenticator struct {
 	// roles is global.auth.roles: the admin page changes it while Polo runs
 	rolesMutex sync.RWMutex
 	roles      models.Roles
-	// public is publicKey of polo.db (see setup.go)
-	public atomic.Bool
+	// visitors is visitorsKey of polo.db (see setup.go)
+	visitors atomic.Bool
 
 	// base and master sign the cookies (see cookieKey)
 	keyMutex sync.RWMutex
@@ -140,9 +140,6 @@ func New(conf models.AuthConfiguration, database storage.Database, logger loggin
 	}
 	a.readConfiguredUsers(conf.Users)
 	a.roles = conf.Roles
-	if _, set := conf.Roles[string(Anonymous)]; !set && (conf.PublicSessions || conf.PublicHelper) {
-		logger.Warnf("global.auth.public_sessions and public_helper are still read: global.auth.roles.anonymous says it now (%s)", grantsNames(a.legacyPublic()))
-	}
 	// The cookies are signed with cookie_secret when set, else with a key made once and kept
 	// in polo.db: a restart signs nobody out
 	if secret := secretValue(conf.CookieSecret); secret != "" {
@@ -161,8 +158,8 @@ func New(conf models.AuthConfiguration, database storage.Database, logger loggin
 		return nil, fmt.Errorf("the key of the sign-in cookies: %w", err)
 	}
 	a.master = masterKey(a.base, epoch)
-	if public, err := database.LoadKey(publicKey); err == nil && string(public) == "true" {
-		a.public.Store(true)
+	if visitors, err := database.LoadKey(visitorsKey); err == nil && string(visitors) == "true" {
+		a.visitors.Store(true)
 	}
 	a.ttl = time.Duration(conf.SessionTTL) * time.Hour
 	if a.ttl <= 0 {
@@ -179,10 +176,10 @@ func (a *Authenticator) Enabled() bool {
 	return len(a.tokens) > 0 || len(a.configured) > 0 || a.conf.OIDC != nil || a.users.Count() > 0
 }
 
-// PublicByDefault tells whether the applications without an access of their own are open to
-// visitors because of the setup (public_sessions says it in the configuration)
-func (a *Authenticator) PublicByDefault() bool {
-	return a.public.Load()
+// VisitorsByDefault tells whether the setup kept the applications open: then anonymous may use
+// and watch them, unless the configuration's roles say otherwise
+func (a *Authenticator) VisitorsByDefault() bool {
+	return a.visitors.Load()
 }
 
 // Users are the users of polo.db
@@ -269,7 +266,7 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 		}
 		if identity == nil {
 			// The applications: the router knows which one a request goes to, and asks for a
-			// sign-in unless it is public (access, or public_sessions; routing/access.go)
+			// sign-in unless anonymous may use it (routing/access.go)
 			if !polo {
 				next.ServeHTTP(w, r)
 				return

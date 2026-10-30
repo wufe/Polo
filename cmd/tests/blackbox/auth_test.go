@@ -107,11 +107,12 @@ func TestAuthWithTokens(t *testing.T) {
 	}
 }
 
-// public_sessions: true leaves the applications open, not the manager nor the builds
-func TestAuthWithPublicSessions(t *testing.T) {
+// Visitors who may use the applications (roles.anonymous: [use, watch]) open them, not the
+// manager nor the builds
+func TestAuthWithOpenApplications(t *testing.T) {
 	t.Parallel()
 	fixedSince(t, "S1: v1 has no authentication")
-	e := authEnv(t, "  public_sessions: true")
+	e := authEnv(t, "  roles:", "    anonymous: [use, watch]")
 	r := e.polo.Do(nil, http.MethodPost, "/_polo_/api/session/", map[string]string{"checkout": "main", "applicationName": "app"},
 		"Authorization", "Bearer "+builderToken)
 	uuid := asObject(t, result(t, r))["uuid"].(string)
@@ -151,17 +152,18 @@ func signIn(t *testing.T, e *env, token string) string {
 	return ""
 }
 
-// With public_sessions, visitors who did not sign in use the application: while it starts
+// Visitors who may use and watch the application use it: while it starts
 // they watch its build page (the session, its logs, its health check), once it failed its
 // failure; nothing else of Polo, and no helper in the pages (TD-001)
-func TestVisitorsWatchAPublicSessionStart(t *testing.T) {
+func TestVisitorsWatchASessionStart(t *testing.T) {
 	t.Parallel()
 	fixedSince(t, "visitors' access to the build pages is new in v2")
 	builder := []string{"Authorization", "Bearer " + builderToken}
 	e := startEnv(t, envOptions{auth: builder, globalExtra: []string{
 		"auth:",
 		"  cookie_secret: test-cookie-secret-0123456789abcdef",
-		"  public_sessions: true",
+		"  roles:",
+		"    anonymous: [use, watch]",
 		"  tokens:",
 		"    - name: ci",
 		"      token: " + builderToken,
@@ -259,11 +261,11 @@ func TestVisitorsWatchAPublicSessionStart(t *testing.T) {
 	}
 }
 
-// public_helper: visitors who did not sign in get the helper too, and what it asks for
-func TestPublicHelperShowsTheHelperToVisitors(t *testing.T) {
+// Visitors with the helper capability get the helper too, and what it asks for
+func TestTheHelperCapabilityShowsTheHelperToVisitors(t *testing.T) {
 	t.Parallel()
-	fixedSince(t, "auth.public_helper is new in v2")
-	e := authEnv(t, "  public_sessions: true", "  public_helper: true")
+	fixedSince(t, "the helper for visitors is new in v2")
+	e := authEnv(t, "  roles:", "    anonymous: [use, watch, helper]")
 	if page := e.polo.Get("/_polo_/public/session-helper.html"); len(page.Body) == 0 {
 		t.Skip("the client is not built into this binary")
 	}
@@ -277,7 +279,7 @@ func TestPublicHelperShowsTheHelperToVisitors(t *testing.T) {
 	}
 	// Its "View logs": the logs of the running session
 	if r := e.polo.Get("/_polo_/api/session/" + uuid + "/logs/<none>"); r.StatusCode != http.StatusOK {
-		t.Fatalf("visitor reading the logs of a running session (public_helper): %d", r.StatusCode)
+		t.Fatalf("visitor reading the logs of a running session (helper): %d", r.StatusCode)
 	}
 	if r := e.polo.Do(nil, http.MethodDelete, "/_polo_/api/session/<none>/track", nil); r.StatusCode != http.StatusOK {
 		t.Fatalf("visitor leaving the session: %d", r.StatusCode)
@@ -287,16 +289,17 @@ func TestPublicHelperShowsTheHelperToVisitors(t *testing.T) {
 	}
 }
 
-// access: signed_in keeps an application to the people signed in to Polo while public_sessions
-// leaves the others open: visitors are asked to sign in for its pages, its smart URLs, its main
+// An application whose visitors may nothing keeps itself to the people signed in to Polo while
+// every application lets them use and watch: visitors are asked to sign in for its pages, its smart URLs, its main
 // branch and its build pages, and no shared cache keeps what it answers
 func TestAnApplicationCanAskVisitorsToSignIn(t *testing.T) {
 	t.Parallel()
-	fixedSince(t, "access is new in v2")
+	fixedSince(t, "roles are new in v2")
 	e := startEnv(t, envOptions{auth: []string{"Authorization", "Bearer " + builderToken}, globalExtra: []string{
 		"auth:",
 		"  cookie_secret: test-cookie-secret-0123456789abcdef",
-		"  public_sessions: true",
+		"  roles:",
+		"    anonymous: [use, watch]",
 		"  tokens:",
 		"    - name: ci",
 		"      token: " + builderToken,
@@ -306,7 +309,7 @@ func TestAnApplicationCanAskVisitorsToSignIn(t *testing.T) {
 	}, apps: func(remote string) []polotest.App {
 		return []polotest.App{
 			{Name: "secret", Remote: remote, IsDefault: true, ExtraCommands: []string{"sleep 2"},
-				Extra: "access: signed_in\nbranches:\n  - test: ^main$\n    main: true"},
+				Extra: "roles:\n  anonymous: []\nbranches:\n  - test: ^main$\n    main: true"},
 			{Name: "open", Remote: remote},
 		}
 	}})
@@ -352,11 +355,11 @@ func TestAnApplicationCanAskVisitorsToSignIn(t *testing.T) {
 	}
 }
 
-// access: public opens an application to visitors while public_sessions keeps the others to
-// the people signed in: its main branch, and its start
+// An application whose visitors may use and watch it opens itself to them while the others stay
+// to the people signed in: its main branch, and its start
 func TestAnApplicationCanBePublicAlone(t *testing.T) {
 	t.Parallel()
-	fixedSince(t, "access is new in v2")
+	fixedSince(t, "roles are new in v2")
 	e := startEnv(t, envOptions{auth: []string{"Authorization", "Bearer " + builderToken}, globalExtra: []string{
 		"auth:",
 		"  cookie_secret: test-cookie-secret-0123456789abcdef",
@@ -366,7 +369,7 @@ func TestAnApplicationCanBePublicAlone(t *testing.T) {
 	}, apps: func(remote string) []polotest.App {
 		return []polotest.App{
 			{Name: "app", Remote: remote, IsDefault: true, ExtraCommands: []string{"sleep 2"},
-				Extra: "access: public\nbranches:\n  - test: ^main$\n    main: true"},
+				Extra: "roles:\n  anonymous: [use, watch]\nbranches:\n  - test: ^main$\n    main: true"},
 			{Name: "closed", Remote: remote},
 		}
 	}})
@@ -406,8 +409,8 @@ func TestVisitorsReadTheBuildLogsOnly(t *testing.T) {
 		return polotest.GlobalConfiguration(port, home,
 			"auth:",
 			"  cookie_secret: test-cookie-secret-0123456789abcdef",
-			"  public_sessions: true",
-			"  public_helper: true",
+			"  roles:",
+			"    anonymous: [use, watch, helper]",
 			"  tokens:",
 			"    - name: ci",
 			"      token: "+builderToken,
@@ -442,7 +445,7 @@ func TestVisitorsReadTheBuildLogsOnly(t *testing.T) {
 	polotest.Eventually(t, 10*time.Second, "the server output in the logs", func() bool {
 		return strings.Contains(strings.Join(e.sessionLogs(uuid, builder...), "\n"), "listening on 127.0.0.1")
 	})
-	// The helper's "View logs" (public_helper): the build, and Polo's lines
+	// The helper's "View logs" (helper): the build, and Polo's lines
 	visitor := strings.Join(e.sessionLogs(uuid), "\n")
 	if !strings.Contains(visitor, "build: done") || !strings.Contains(visitor, "Running in the background") {
 		t.Fatalf("visitor without the build logs:\n%s", visitor)
