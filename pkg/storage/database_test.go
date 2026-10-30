@@ -298,3 +298,41 @@ func TestSQLiteDatabaseKeepsKeys(t *testing.T) {
 		t.Fatalf("saved = %q", value)
 	}
 }
+
+func TestSQLiteDatabaseKeepsAPIKeys(t *testing.T) {
+	db := NewDB(t.TempDir(), logging.Discard())
+	defer db.Close()
+	at := time.Date(2026, 10, 30, 12, 0, 0, 0, time.UTC)
+	key := APIKeyRecord{ID: "k1", UserID: "u1", Name: "claude", Hash: []byte("hash-1"), Prefix: "polo_AbCd", Capabilities: []string{"read_notes", "resolve_notes"}, CreatedAt: at}
+	if err := db.SaveAPIKey(key); err != nil {
+		t.Fatal(err)
+	}
+	db.SaveAPIKey(APIKeyRecord{ID: "k2", UserID: "u1", Name: "ci", Hash: []byte("hash-2"), Prefix: "polo_EfGh", Applications: []string{"app"}, CreatedAt: at.Add(time.Hour), ExpiresAt: at.Add(48 * time.Hour)})
+	db.SaveAPIKey(APIKeyRecord{ID: "k3", UserID: "u2", Name: "other", Hash: []byte("hash-3"), Prefix: "polo_IjKl", CreatedAt: at})
+	if err := db.SaveAPIKey(APIKeyRecord{ID: "k4", UserID: "u2", Name: "same hash", Hash: []byte("hash-3"), CreatedAt: at}); err == nil {
+		t.Fatal("two keys with one hash")
+	}
+	keys, err := db.LoadAPIKeys("u1")
+	if err != nil || len(keys) != 2 || keys[0].ID != "k2" || !keys[0].ExpiresAt.Equal(at.Add(48*time.Hour)) || len(keys[0].Applications) != 1 {
+		t.Fatalf("u1's keys = %+v, %v", keys, err)
+	}
+	found, _ := db.LoadAPIKey([]byte("hash-1"))
+	if found == nil || found.Name != "claude" || len(found.Capabilities) != 2 || !found.LastUsedAt.IsZero() {
+		t.Fatalf("by hash = %+v", found)
+	}
+	db.TouchAPIKey("k1", at.Add(time.Minute))
+	if found, _ := db.LoadAPIKey([]byte("hash-1")); !found.LastUsedAt.Equal(at.Add(time.Minute)) {
+		t.Fatalf("last used = %v", found.LastUsedAt)
+	}
+	if missing, err := db.LoadAPIKey([]byte("nope")); missing != nil || err != nil {
+		t.Fatalf("missing = %+v, %v", missing, err)
+	}
+	db.DeleteAPIKeys("u1", "k1", "k3") // k3 is u2's: left
+	if keys, _ := db.LoadAPIKeys("u2"); len(keys) != 1 {
+		t.Fatal("another user's key was deleted")
+	}
+	db.DeleteAPIKeys("u1")
+	if keys, _ := db.LoadAPIKeys("u1"); len(keys) != 0 {
+		t.Fatalf("after deleting all: %v", keys)
+	}
+}

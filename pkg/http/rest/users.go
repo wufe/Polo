@@ -27,6 +27,136 @@ func (h *Handler) registerUsers(router *httprouter.Router, authenticator *auth.A
 	// Signs everybody out (the admin who asks stays)
 	router.DELETE("/_polo_/api/sign-ins", h.admins(h.signOutEverybody(authenticator)))
 	router.POST("/_polo_/api/account/password", h.changePassword(authenticator))
+	// The API keys of the user who asks (a user of polo.db, signed in themselves)
+	router.GET("/_polo_/api/account/keys", h.getKeys(authenticator))
+	router.POST("/_polo_/api/account/keys", h.addKey(authenticator))
+	router.DELETE("/_polo_/api/account/keys/:id", h.deleteKey(authenticator))
+}
+
+// KeyResponseObject is an API key, without the key (shown once, when made)
+type KeyResponseObject struct {
+	ID           string     `json:"id"`
+	Name         string     `json:"name"`
+	Prefix       string     `json:"prefix"`
+	Capabilities []string   `json:"capabilities"`
+	Applications []string   `json:"applications"`
+	CreatedAt    time.Time  `json:"createdAt"`
+	LastUsedAt   *time.Time `json:"lastUsedAt"`
+	ExpiresAt    *time.Time `json:"expiresAt"`
+}
+
+// KeysResponseObject are the keys of a user, and what a new one may be given
+type KeysResponseObject struct {
+	Keys         []KeyResponseObject `json:"keys"`
+	Capabilities []string            `json:"capabilities"`
+	Applications []string            `json:"applications"`
+}
+
+// NewKeyResponseObject is a key just made: the key itself, this once
+type NewKeyResponseObject struct {
+	KeyResponseObject
+	Key string `json:"key"`
+}
+
+func timeOrNil(at time.Time) *time.Time {
+	if at.IsZero() {
+		return nil
+	}
+	return &at
+}
+
+func keyObject(key storage.APIKeyRecord) KeyResponseObject {
+	capabilities, applications := key.Capabilities, key.Applications
+	if capabilities == nil {
+		capabilities = []string{}
+	}
+	if applications == nil {
+		applications = []string{}
+	}
+	return KeyResponseObject{ID: key.ID, Name: key.Name, Prefix: key.Prefix, Capabilities: capabilities, Applications: applications,
+		CreatedAt: key.CreatedAt, LastUsedAt: timeOrNil(key.LastUsedAt), ExpiresAt: timeOrNil(key.ExpiresAt)}
+}
+
+// accountUser is the user of polo.db who sends the request, signed in themselves (not with a key)
+func accountUser(r *http.Request) (string, auth.Role, bool) {
+	identity := auth.FromRequest(r)
+	if identity == nil || identity.Kind() != "user" {
+		return "", "", false
+	}
+	return strings.TrimPrefix(identity.Who, "u:"), identity.Role, true
+}
+
+func (h *Handler) getKeys(authenticator *auth.Authenticator) httprouter.Handle {
+	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
+		userID, role, ok := accountUser(r)
+		if !ok {
+			h.refuse(w, auth.ErrNotAUser)
+			return
+		}
+		keys, err := authenticator.APIKeys(userID)
+		if err != nil {
+			h.refuse(w, err)
+			return
+		}
+		result := KeysResponseObject{Keys: []KeyResponseObject{}, Capabilities: []string{}, Applications: authenticator.ApplicationNames()}
+		for _, key := range keys {
+			result.Keys = append(result.Keys, keyObject(key))
+		}
+		for _, capability := range authenticator.GivableCapabilities(role) {
+			result.Capabilities = append(result.Capabilities, string(capability))
+		}
+		h.r.Write(w)(h.r.Ok(result))
+	}
+}
+
+func (h *Handler) addKey(authenticator *auth.Authenticator) httprouter.Handle {
+	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
+		userID, _, ok := accountUser(r)
+		if !ok {
+			h.refuse(w, auth.ErrNotAUser)
+			return
+		}
+		var input struct {
+			Name         string   `json:"name"`
+			Capabilities []string `json:"capabilities"`
+			Applications []string `json:"applications"`
+			// ExpiresInDays: 0 never
+			ExpiresInDays int `json:"expiresInDays"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&input); err != nil || input.ExpiresInDays < 0 {
+			h.r.Write(w)(h.r.BadRequest())
+			return
+		}
+		capabilities := []auth.Capability{}
+		for _, capability := range input.Capabilities {
+			capabilities = append(capabilities, auth.Capability(capability))
+		}
+		expires := time.Time{}
+		if input.ExpiresInDays > 0 {
+			expires = time.Now().AddDate(0, 0, input.ExpiresInDays)
+		}
+		record, key, err := authenticator.CreateAPIKey(userID, input.Name, capabilities, input.Applications, expires)
+		if err != nil {
+			h.refuse(w, err)
+			return
+		}
+		h.r.Write(w)(h.r.Ok(NewKeyResponseObject{KeyResponseObject: keyObject(record), Key: key}))
+	}
+}
+
+func (h *Handler) deleteKey(authenticator *auth.Authenticator) httprouter.Handle {
+	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
+		userID, _, ok := accountUser(r)
+		if !ok {
+			h.refuse(w, auth.ErrNotAUser)
+			return
+		}
+		if err := authenticator.DeleteAPIKey(userID, p.ByName("id")); err != nil {
+			h.refuse(w, err)
+			return
+		}
+		h.r.Write(w)(h.r.Ok(nil))
+	}
 }
 
 // UserResponseObject is a user of polo.db
@@ -86,8 +216,14 @@ func (h *Handler) refuse(w http.ResponseWriter, err error) {
 		write(h.r.BuildResponse(response_builder.ResponseObjectWithFailingReason{ResponseObject: response_builder.ResponseObject{Message: message}, Reason: reason}, status))
 	}
 	switch {
-	case errors.Is(err, auth.ErrNoUser):
+	case errors.Is(err, auth.ErrNoUser), auth.IsNoKey(err):
 		write(h.r.NotFound())
+	case errors.Is(err, auth.ErrKeyName):
+		reason(http.StatusBadRequest, "invalid_key_name")
+	case errors.Is(err, auth.ErrKeyCapabilities):
+		reason(http.StatusBadRequest, "invalid_capabilities")
+	case errors.Is(err, auth.ErrKeyApplication):
+		reason(http.StatusBadRequest, "invalid_application")
 	case errors.Is(err, auth.ErrNameRules):
 		reason(http.StatusBadRequest, "invalid_name")
 	case auth.IsWeakPassword(err):

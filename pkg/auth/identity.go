@@ -50,6 +50,8 @@ func (i *Identity) Kind() string {
 		return "token"
 	case strings.HasPrefix(i.Who, "o:"):
 		return "oidc"
+	case strings.HasPrefix(i.Who, "k:"):
+		return "key"
 	}
 	return ""
 }

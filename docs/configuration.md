@@ -150,6 +150,15 @@ out their other browsers. Behind the pages, for scripts with an admin's token:
 A refusal says why in `reason`: `invalid_name`, `weak_password`, `invalid_role`, `name_taken`,
 `last_admin`, `wrong_password`, `too_many`, `not_a_user`.
 
+**API keys.** Each user of `polo.db` makes keys for machines in their account page (`/_polo_/account`,
+or `POST /_polo_/api/account/keys` with `{"name", "capabilities", "applications", "expiresInDays"}`): a
+coding agent, a script. A key goes as `Authorization: Bearer polo_…` on Polo's own paths and acts as
+its user, restricted to the capabilities it was given (among the ones the user's role has somewhere,
+and `manager` for the manager, its status, events and graphs) and maybe to some applications: it may
+what the role may there and what the key says, both. Polo keeps its hash only (the key shows once); it
+ends when its user revokes it, when it expires, and with its user (disabled, deleted). Keys do not
+manage users or keys.
+
 **Users in the configuration.** `users` lists people who sign in with a name and a password too, for a
 Polo configured by files (a ConfigMap): their hashes come from `polo hash-password`. A user of `polo.db`
 with the same name wins (Polo warns). From the admin page an admin **promotes** one into `polo.db`, where
@@ -245,10 +254,10 @@ the applications whose `remote` is that repository fetch right away (instead of 
 
 | Option | Type | Default | What it does |
 |---|---|---|---|
-| `mcp.enabled` | bool | `false` | Serves an MCP server for coding agents at `/_polo_/mcp` (Streamable HTTP): they read the review notes left on the pages of the sessions, reply to them and resolve them. With `auth` it takes the same tokens (a viewer's reads the notes, a builder's also answers and resolves them); without `auth` it answers localhost only. |
+| `mcp.enabled` | bool | `false` | Serves an MCP server for coding agents at `/_polo_/mcp` (Streamable HTTP): they read the review notes left on the pages of the sessions, reply to them and resolve them. Once somebody signs in it takes an [API key](#sign-in-auth) (or a token): `list_notes` and `get_note` need `read_notes`, `reply_to_note` `reply_notes`, `resolve_note` `resolve_notes`, per application; without any sign-in it answers localhost only. |
 
 ```sh
-claude mcp add --transport http polo https://polo.example.com/_polo_/mcp --header "Authorization: Bearer <token>"
+claude mcp add --transport http polo https://polo.example.com/_polo_/mcp --header "Authorization: Bearer polo_…"
 ```
 
 ### Integrations

@@ -2,6 +2,7 @@ package storage
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -44,7 +45,33 @@ type Database interface {
 	// EnsureKey returns the key of that name, storing value as that key first if there is none
 	// (two that ask at once get the same)
 	EnsureKey(name string, value []byte) ([]byte, error)
+	// LoadAPIKeys returns the API keys of a user, newest first; LoadAPIKey the one with that
+	// hash, nil when there is none
+	LoadAPIKeys(userID string) ([]APIKeyRecord, error)
+	LoadAPIKey(hash []byte) (*APIKeyRecord, error)
+	SaveAPIKey(key APIKeyRecord) error
+	// TouchAPIKey records a use of a key
+	TouchAPIKey(id string, at time.Time) error
+	// DeleteAPIKeys removes keys of a user: those IDs, or all of them without IDs
+	DeleteAPIKeys(userID string, ids ...string) error
 	Close() error
+}
+
+// APIKeyRecord is an API key as the database keeps it: its hash, never the key
+type APIKeyRecord struct {
+	ID     string
+	UserID string
+	Name   string
+	Hash   []byte
+	// Prefix is the beginning of the key, to tell keys apart in a list (polo_AbCd…)
+	Prefix       string
+	Capabilities []string
+	// Applications are the applications it may act on: all of them when empty
+	Applications []string
+	CreatedAt    time.Time
+	// LastUsedAt and ExpiresAt are zero for never
+	LastUsedAt time.Time
+	ExpiresAt  time.Time
 }
 
 // UserRecord is a user who signs in with a password, as the database keeps it
@@ -187,6 +214,21 @@ var migrations = []string{
 		value BLOB NOT NULL,
 		created_at INTEGER NOT NULL
 	)`,
+	// 3: the API keys of the users (the hash of the key, never the key; capabilities and
+	// applications as JSON lists, empty applications: all of them; 0: never used, never expires)
+	`CREATE TABLE api_keys (
+		id TEXT PRIMARY KEY,
+		user_id TEXT NOT NULL,
+		name TEXT NOT NULL,
+		hash BLOB NOT NULL UNIQUE,
+		prefix TEXT NOT NULL,
+		capabilities TEXT NOT NULL,
+		applications TEXT NOT NULL,
+		created_at INTEGER NOT NULL,
+		last_used_at INTEGER NOT NULL DEFAULT 0,
+		expires_at INTEGER NOT NULL DEFAULT 0
+	);
+	CREATE INDEX api_keys_by_user ON api_keys (user_id)`,
 }
 
 // migrate runs the migrations the database has not had, each with its version in a transaction
@@ -364,6 +406,90 @@ func (d *sqliteDatabase) SaveKey(name string, value []byte) error {
 	_, err := d.db.Exec(`INSERT INTO keys (name, value, created_at) VALUES (?, ?, ?)
 		ON CONFLICT(name) DO UPDATE SET value = excluded.value, created_at = excluded.created_at`,
 		name, value, time.Now().UnixNano())
+	return err
+}
+
+func (d *sqliteDatabase) LoadAPIKeys(userID string) ([]APIKeyRecord, error) {
+	return d.queryAPIKeys(`WHERE user_id = ? ORDER BY created_at DESC`, userID)
+}
+
+func (d *sqliteDatabase) LoadAPIKey(hash []byte) (*APIKeyRecord, error) {
+	keys, err := d.queryAPIKeys(`WHERE hash = ?`, hash)
+	if err != nil || len(keys) == 0 {
+		return nil, err
+	}
+	return &keys[0], nil
+}
+
+func (d *sqliteDatabase) queryAPIKeys(where string, args ...interface{}) ([]APIKeyRecord, error) {
+	rows, err := d.db.Query(`SELECT id, user_id, name, hash, prefix, capabilities, applications, created_at, last_used_at, expires_at FROM api_keys `+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	keys := []APIKeyRecord{}
+	for rows.Next() {
+		var key APIKeyRecord
+		var capabilities, applications string
+		var createdAt, lastUsedAt, expiresAt int64
+		if err := rows.Scan(&key.ID, &key.UserID, &key.Name, &key.Hash, &key.Prefix, &capabilities, &applications, &createdAt, &lastUsedAt, &expiresAt); err != nil {
+			return nil, err
+		}
+		json.Unmarshal([]byte(capabilities), &key.Capabilities)
+		json.Unmarshal([]byte(applications), &key.Applications)
+		key.CreatedAt = time.Unix(0, createdAt)
+		key.LastUsedAt, key.ExpiresAt = unixOrZero(lastUsedAt), unixOrZero(expiresAt)
+		keys = append(keys, key)
+	}
+	return keys, rows.Err()
+}
+
+func unixOrZero(nanoseconds int64) time.Time {
+	if nanoseconds == 0 {
+		return time.Time{}
+	}
+	return time.Unix(0, nanoseconds)
+}
+
+func zeroOrUnix(at time.Time) int64 {
+	if at.IsZero() {
+		return 0
+	}
+	return at.UnixNano()
+}
+
+func (d *sqliteDatabase) SaveAPIKey(key APIKeyRecord) error {
+	capabilities, _ := json.Marshal(nonNil(key.Capabilities))
+	applications, _ := json.Marshal(nonNil(key.Applications))
+	_, err := d.db.Exec(`INSERT INTO api_keys (id, user_id, name, hash, prefix, capabilities, applications, created_at, last_used_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET name = excluded.name, capabilities = excluded.capabilities, applications = excluded.applications, expires_at = excluded.expires_at`,
+		key.ID, key.UserID, key.Name, key.Hash, key.Prefix, string(capabilities), string(applications), key.CreatedAt.UnixNano(), zeroOrUnix(key.LastUsedAt), zeroOrUnix(key.ExpiresAt))
+	return err
+}
+
+func nonNil(list []string) []string {
+	if list == nil {
+		return []string{}
+	}
+	return list
+}
+
+func (d *sqliteDatabase) TouchAPIKey(id string, at time.Time) error {
+	_, err := d.db.Exec(`UPDATE api_keys SET last_used_at = ? WHERE id = ?`, at.UnixNano(), id)
+	return err
+}
+
+func (d *sqliteDatabase) DeleteAPIKeys(userID string, ids ...string) error {
+	if len(ids) == 0 {
+		_, err := d.db.Exec(`DELETE FROM api_keys WHERE user_id = ?`, userID)
+		return err
+	}
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	args := []interface{}{userID}
+	for _, id := range ids {
+		args = append(args, id)
+	}
+	_, err := d.db.Exec(`DELETE FROM api_keys WHERE user_id = ? AND id IN (`+placeholders+`)`, args...)
 	return err
 }
 

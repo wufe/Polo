@@ -251,6 +251,10 @@ func (a *Authenticator) Middleware(next http.Handler) http.Handler {
 			a.challenge(w, r)
 			return
 		}
+		if identity.Scopes != nil && !keyMay(r, identity) {
+			writeJSON(w, http.StatusForbidden, map[string]string{"message": "Forbidden", "reason": "This API key may not do that (its capabilities)"})
+			return
+		}
 		next.ServeHTTP(w, r.WithContext(withIdentity(r.Context(), identity)))
 	})
 }
@@ -280,7 +284,12 @@ func (a *Authenticator) serveOpen(w http.ResponseWriter, r *http.Request, next h
 func (a *Authenticator) identify(r *http.Request, polo bool) *Identity {
 	if polo {
 		if header := r.Header.Get("Authorization"); strings.HasPrefix(header, "Bearer ") {
-			return a.byToken(strings.TrimSpace(strings.TrimPrefix(header, "Bearer ")))
+			value := strings.TrimSpace(strings.TrimPrefix(header, "Bearer "))
+			if identity := a.byToken(value); identity != nil {
+				return identity
+			}
+			// An API key of a user (keys.go)
+			return a.byAPIKey(value)
 		}
 	}
 	cookie, err := r.Cookie(CookieName)

@@ -91,6 +91,8 @@ func (a *Authenticator) DeleteUser(id string) error {
 	if err := a.users.Delete(id); err != nil {
 		return err
 	}
+	// Their keys end with them
+	a.database.DeleteAPIKeys(id)
 	a.log.Infof("User %s deleted", describe(user))
 	return nil
 }

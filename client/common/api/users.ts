@@ -51,3 +51,57 @@ export const userFailures: Record<string, string> = {
 };
 
 export const failure = (reason: string | undefined) => (reason && userFailures[reason]) || 'That did not work: Polo’s log says why.';
+
+/** An API key of the user (the key itself only when made) */
+export interface IAPIKey {
+    id          : string;
+    name        : string;
+    prefix      : string;
+    capabilities: string[];
+    /** Empty: every application */
+    applications: string[];
+    createdAt   : string;
+    lastUsedAt  : string | null;
+    expiresAt   : string | null;
+    key?        : string;
+}
+
+export interface IAPIKeys {
+    keys        : IAPIKey[];
+    /** What the user may give a key: what their role has somewhere, and manager */
+    capabilities: string[];
+    applications: string[];
+}
+
+export const retrieveKeysAPI = () => request<IAPIKeys>('GET', '/_polo_/api/account/keys');
+export const addKeyAPI = (key: { name: string; capabilities: string[]; applications: string[]; expiresInDays: number }) =>
+    request<IAPIKey>('POST', '/_polo_/api/account/keys', key);
+export const deleteKeyAPI = (id: string) => request<null>('DELETE', `/_polo_/api/account/keys/${encodeURIComponent(id)}`);
+
+/** What each capability lets do, for the pages */
+export const capabilityText: Record<string, string> = {
+    use          : 'Use its sessions',
+    watch        : 'Watch sessions start',
+    helper       : 'The session helper',
+    logs         : 'The application’s own logs',
+    build        : 'Start, stop, switch sessions; fetch',
+    read_notes   : 'Read review notes',
+    write_notes  : 'Write review notes',
+    reply_notes  : 'Reply to review notes',
+    resolve_notes: 'Resolve review notes',
+    delete_notes : 'Delete review notes',
+    manager      : 'The manager: status, events, graphs',
+};
+
+/** The capabilities in groups, as the pages show them */
+export const capabilityGroups: { title: string; capabilities: string[] }[] = [
+    { title: 'Sessions', capabilities: ['use', 'watch', 'helper', 'logs', 'build'] },
+    { title: 'Review notes', capabilities: ['read_notes', 'write_notes', 'reply_notes', 'resolve_notes', 'delete_notes'] },
+    { title: 'Polo', capabilities: ['manager'] },
+];
+
+Object.assign(userFailures, {
+    invalid_key_name    : 'A key has a name of 1 to 64 characters.',
+    invalid_capabilities: 'A key has at least one capability, among the ones your role has.',
+    invalid_application : 'There is no application of that name.',
+});

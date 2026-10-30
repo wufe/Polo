@@ -178,3 +178,65 @@ func TestUsersOfTheConfigurationArePromoted(t *testing.T) {
 		t.Fatalf("polo.yml after the last promotion:\n%s", content)
 	}
 }
+
+// A user makes API keys for machines: a key acts as them, restricted to its capabilities (the
+// MCP tools and the REST API check them per application), and the rest of Polo needs manager
+func TestAPIKeysActAsTheirUser(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "API keys are new in v2")
+	e := startEnv(t, envOptions{globalExtra: []string{"mcp:", "  enabled: true"}})
+	r := postForm(e, "/_polo_/auth/setup", url.Values{"code": {setupCode(t, e)}, "name": {"simone"}, "password": {adminPassword}})
+	admin := sessionCookie(t, r)
+	makeKey := func(capabilities ...string) string {
+		t.Helper()
+		r := e.polo.Do(nil, http.MethodPost, "/_polo_/api/account/keys",
+			map[string]interface{}{"name": "agent", "capabilities": capabilities, "applications": []string{}}, "Cookie", admin)
+		key, _ := asObject(t, result(t, r))["key"].(string)
+		if r.StatusCode != http.StatusOK || !strings.HasPrefix(key, "polo_") {
+			t.Fatalf("making a key: %d %s", r.StatusCode, r.Body)
+		}
+		return "Bearer " + key
+	}
+	reader := makeKey("read_notes")
+
+	e.auth = []string{"Cookie", admin}
+	uuid := e.createSession("main", "app")["uuid"].(string)
+	e.waitForStatus(uuid, "started")
+	r = e.polo.Do(nil, http.MethodPost, "/_polo_/api/session/"+uuid+"/notes", noteInput("Bigger title", "h1"), "Cookie", admin)
+	id := asObject(t, result(t, r))["id"].(string)
+
+	if text, isError := e.toolText("list_notes", object{}, "Authorization", reader); isError || !strings.Contains(text, "Bigger title") {
+		t.Fatalf("list_notes with read_notes: %q", text)
+	}
+	if text, isError := e.toolText("resolve_note", object{"id": id}, "Authorization", reader); !isError || !strings.Contains(text, "resolve_notes") {
+		t.Fatalf("resolve_note without resolve_notes: %q", text)
+	}
+	if r := e.polo.Get("/_polo_/api/status", "Authorization", reader); r.StatusCode != http.StatusForbidden {
+		t.Fatalf("the status without manager: %d", r.StatusCode)
+	}
+	if r := e.polo.Do(nil, http.MethodDelete, "/_polo_/api/session/"+uuid, nil, "Authorization", reader); r.StatusCode != http.StatusForbidden {
+		t.Fatalf("stopping a session without build: %d", r.StatusCode)
+	}
+
+	resolver := makeKey("read_notes", "resolve_notes", "reply_notes", "manager")
+	if text, isError := e.toolText("resolve_note", object{"id": id, "reply": "Done"}, "Authorization", resolver); isError {
+		t.Fatalf("resolve_note with resolve_notes: %q", text)
+	}
+	if r := e.polo.Get("/_polo_/api/status", "Authorization", resolver); r.StatusCode != http.StatusOK {
+		t.Fatalf("the status with manager: %d", r.StatusCode)
+	}
+
+	keys := asObject(t, result(t, e.polo.Get("/_polo_/api/account/keys", "Cookie", admin)))
+	list := asArray(t, keys["keys"])
+	if len(list) != 2 || asObject(t, list[0])["lastUsedAt"] == nil {
+		t.Fatalf("the keys = %v", keys)
+	}
+	readerID := asObject(t, list[1])["id"].(string)
+	if r := e.polo.Do(nil, http.MethodDelete, "/_polo_/api/account/keys/"+readerID, nil, "Cookie", admin); r.StatusCode != http.StatusOK {
+		t.Fatalf("revoking: %d %s", r.StatusCode, r.Body)
+	}
+	if r := e.polo.Do(nil, http.MethodPost, "/_polo_/mcp", object{"jsonrpc": "2.0", "id": 1, "method": "tools/list"}, "Authorization", reader,
+		"Accept", "application/json, text/event-stream"); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("a revoked key: %d", r.StatusCode)
+	}
+}

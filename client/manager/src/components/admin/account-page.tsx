@@ -4,6 +4,7 @@ import { changePasswordAPI, failure } from '@polo/common/api/users';
 import { useMe } from '@polo/common/state/me';
 import { IconAlertTriangle, IconCheck } from '../home/icons';
 import { Frame } from './frame';
+import { APIKeys } from './keys';
 import '../home/home.css';
 import './admin.css';
 
@@ -61,6 +62,7 @@ export const AccountPage = () => {
                 {message.ok ? <IconCheck className="icon" /> : <IconAlertTriangle className="icon" />}{message.text}</span>}
             <div><button className="ad-btn --primary" type="submit" disabled={busy || !current || !password || !again}>Change the password</button></div>
         </form>}
+        {me?.kind === 'user' && <APIKeys />}
     </Frame>;
 };
 
