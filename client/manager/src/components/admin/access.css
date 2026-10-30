@@ -14,16 +14,17 @@
 .ac-scope > .icon { width: 16px; height: 16px; color: var(--faint); }
 .ac-scope-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .ac-scope-name { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ac-scope-sub { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--muted); }
-.ac-scope-sub.--quiet { color: var(--fainter); }
-.ac-scope-sub > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ac-scope-sub { min-width: 0; font-size: 12px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The roles of an application: anonymous, viewer, builder; solid where set there, dashed where inherited */
+.ac-marks { display: flex; gap: 4px; }
+.ac-mark { width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; border: 1px dashed var(--line-2); border-radius: 4px; font-family: var(--mono); font-size: 10px; color: var(--fainter); }
+.ac-mark.--own { border-style: solid; border-color: var(--accent); background: #2a1c1e; color: #f2c3c1; }
 .ac-scope .ap-changed { margin: 0; }
 
 .ac-inner { max-width: 1180px; display: flex; flex-direction: column; gap: 22px; }
 .ac-inner .ap-issues { margin-top: 0; }
 .ac-sub { font-size: 15px; line-height: 1.5; color: var(--muted-2); text-wrap: pretty; }
 .ac-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
-.ac-dot.--small { width: 7px; height: 7px; }
 
 .ac-matrix { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; background: #1a191c; overflow-x: auto; }
 .ac-row { display: grid; grid-template-columns: minmax(180px, 1.7fr) repeat(4, minmax(86px, 1fr)); min-width: 540px; align-items: stretch; border-bottom: 1px solid #232126; }

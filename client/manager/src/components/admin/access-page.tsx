@@ -151,8 +151,16 @@ export const AccessPage = () => {
 
     const q = query.trim().toLowerCase();
     const applications = data.applications.filter(a => !q || a.name.toLowerCase().includes(q));
-    const roleLabel = (role: string) => roles.find(r => r.key === role)!.label.toLowerCase();
-    const ownRoles = (app: string) => configurable.filter(role => access.own(app, role));
+    const labels = Object.fromEntries(groups.flatMap(g => g.rows.map(r => [r.key, r.label.toLowerCase()])));
+    /** marks are an application's roles as the list shows them: set there (and how it differs), or inherited */
+    const marks = (app: string): TMark[] => configurable.map(role => {
+        const label = roles.find(r => r.key === role)!.label;
+        if (!access.own(app, role)) return { letter: label[0], own: false, title: `${label}: inherited from every application` };
+        const here = access.effective(app, role), every = access.effective('', role);
+        const difference = [...order.filter(c => here.includes(c) && !every.includes(c)).map(c => `+${labels[c]}`),
+            ...order.filter(c => every.includes(c) && !here.includes(c)).map(c => `−${labels[c]}`)];
+        return { letter: label[0], own: true, title: `${label}: set here, ${difference.length ? difference.join(' ') : 'the same as every application'}` };
+    });
     const changed = (s: string) => access.scopes.includes(s);
     const count = access.scopes.reduce((n, s) => n + Object.keys(access.changes(s)).length, 0);
 
@@ -213,14 +221,8 @@ export const AccessPage = () => {
                     <Scope icon={IconStack2} name="Every application" sub="The rules every application starts from" active={!isApp}
                         changed={changed('')} onClick={() => go('')} />
                     {applications.length > 0 && <span className="ac-scope-head">Applications</span>}
-                    {applications.map(app => {
-                        const own = ownRoles(app.name);
-                        const differ = own.filter(role => !sameSet(access.effective(app.name, role), access.effective('', role)));
-                        const sub = !own.length ? 'Same as every application' : differ.length ? `Own rules for ${list(own.map(roleLabel))}` : 'Set here, same as every application';
-                        return <Scope key={app.name} icon={IconAppWindow} name={app.name} sub={sub} quiet={!own.length} active={scope === app.name}
-                            dots={own.map(role => ({ color: roles.find(r => r.key === role)!.color, title: role }))}
-                            changed={changed(app.name)} onClick={() => go(app.name)} />;
-                    })}
+                    {applications.map(app => <Scope key={app.name} icon={IconAppWindow} name={app.name} marks={marks(app.name)}
+                        active={scope === app.name} changed={changed(app.name)} onClick={() => go(app.name)} />)}
                     {q && !applications.length && <span className="ac-scope-none">No application is called like that.</span>}
                 </div>
             </aside>
@@ -346,18 +348,22 @@ export const AccessPage = () => {
     </Frame>;
 };
 
-/** Scope is an item of the list: every application, or one */
-const Scope = ({ icon: Icon, name, sub, quiet, dots = [], active, changed, onClick }: {
-    icon: TIcon; name: string; sub: string; quiet?: boolean; dots?: { color: string; title: string }[]; active: boolean; changed: boolean; onClick: () => void;
+/** A role of an application in the list: its initial, drawn as the grid draws its boxes (solid when set there) */
+type TMark = { letter: string; own: boolean; title: string };
+
+/** Scope is an item of the list: every application (with what it is), or one (with its roles) */
+const Scope = ({ icon: Icon, name, sub, marks, active, changed, onClick }: {
+    icon: TIcon; name: string; sub?: string; marks?: TMark[]; active: boolean; changed: boolean; onClick: () => void;
 }) =>
-    <button type="button" className={`ac-scope ${active ? '--active' : ''}`} onClick={onClick} aria-current={active ? 'page' : undefined}>
+    <button type="button" className={`ac-scope ${active ? '--active' : ''}`} onClick={onClick} aria-current={active ? 'page' : undefined}
+        title={marks?.map(m => m.title).join('\n')}>
         <Icon className="icon" />
         <span className="ac-scope-text">
             <span className="ac-scope-name">{name}</span>
-            <span className={`ac-scope-sub ${quiet ? '--quiet' : ''}`}>
-                {dots.map(d => <span key={d.title} className="ac-dot --small" style={{ background: d.color }} title={d.title} />)}
-                <span>{sub}</span>
-            </span>
+            {sub && <span className="ac-scope-sub">{sub}</span>}
+            {marks && <span className="ac-marks" aria-label={marks.map(m => m.title).join('; ')}>
+                {marks.map(m => <span key={m.letter} className={`ac-mark ${m.own ? '--own' : ''}`}>{m.letter}</span>)}
+            </span>}
         </span>
         {changed && <span className="ap-changed" title="Unsaved changes" />}
     </button>;
