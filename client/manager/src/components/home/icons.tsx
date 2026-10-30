@@ -5,7 +5,8 @@ import {
     IconLogin, IconLogout, IconMessage, IconMoodEmpty, IconRefresh, IconSelector, IconShare2, IconTag, IconTrash, IconX,
     IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLayoutGrid, IconChartDots, IconPlug, IconSettings,
     IconUsers, IconKey, IconShield, IconHelpCircle, IconArrowDown, IconArrowLeft, IconChevronRight, IconClock, IconFold,
-    IconSearch, IconTextWrap, IconPlayerPause, IconExternalLink, IconEyeOff, IconAlertCircle, IconUser, IconLock, IconServer, IconArrowUp, IconHome, IconInfoCircle, IconPlus, IconPlayerPlay, IconPlayerStop, IconWash, IconAdjustmentsHorizontal, IconCopy, IconDeviceFloppy, IconFilter, IconFolder, IconApps, IconServerCog, IconCircleCheck, IconDeviceDesktop, IconDeviceLaptop, IconDeviceMobile, IconTool, IconUserCheck, IconUserOff, IconUserPlus, type Icon,
+    IconSearch, IconTextWrap, IconPlayerPause, IconExternalLink, IconEyeOff, IconAlertCircle, IconUser, IconLock, IconServer, IconArrowUp, IconHome, IconInfoCircle, IconPlus, IconPlayerPlay, IconPlayerStop, IconWash, IconAdjustmentsHorizontal, IconCopy, IconDeviceFloppy, IconFilter, IconFolder, IconApps, IconServerCog, IconCircleCheck, IconDeviceDesktop, IconDeviceLaptop, IconDeviceMobile, IconTool, IconUserCheck, IconUserOff, IconUserPlus,
+    IconStack2, IconAppWindow, IconArrowDownRight, IconArrowBackUp, IconMinus, type Icon,
 } from '@tabler/icons-react';
 import React from 'react';
 
@@ -21,6 +22,7 @@ export {
     IconSearch, IconTextWrap, IconPlayerPause, IconExternalLink, IconEyeOff, IconAlertCircle, IconUser, IconLock, IconServer,
     IconArrowUp, IconHome, IconInfoCircle, IconPlus, IconPlayerPlay, IconPlayerStop, IconWash, IconAdjustmentsHorizontal, IconCopy, IconDeviceFloppy, IconFilter, IconFolder, IconApps, IconServerCog,
     IconCircleCheck, IconDeviceDesktop, IconDeviceLaptop, IconDeviceMobile, IconTool, IconUserCheck, IconUserOff, IconUserPlus,
+    IconStack2, IconAppWindow, IconArrowDownRight, IconArrowBackUp, IconMinus,
 };
 
 /** The Polo mark: a mountain line */

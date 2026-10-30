@@ -14,8 +14,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// What each role may do with each application (the admin page's Access, temporary until its
-// design): the roles of the applications and of global.auth, with where each comes from, and
+// What each role may do with each application (the admin page's Access): the roles of the applications and of global.auth, with where each comes from, and
 // their changes, written in the configuration files (Polo reads them again every 2 seconds)
 func (h *Handler) registerAccess(router *httprouter.Router, authenticator *auth.Authenticator) {
 	router.GET("/_polo_/api/access", h.admins(h.getAccess(authenticator)))
@@ -53,6 +52,14 @@ type AccessResponseObject struct {
 	Capabilities []string                  `json:"capabilities"`
 	Global       ApplicationAccessObject   `json:"global"`
 	Applications []ApplicationAccessObject `json:"applications"`
+	// Members are who has each role (admin too): people and tokens
+	Members map[string]MembersObject `json:"members"`
+}
+
+// MembersObject is who has a role: the people who sign in with it, and the tokens of the configuration
+type MembersObject struct {
+	People int `json:"people"`
+	Tokens int `json:"tokens"`
 }
 
 func capabilityNames(capabilities []auth.Capability) []string {
@@ -65,7 +72,11 @@ func capabilityNames(capabilities []auth.Capability) []string {
 
 func (h *Handler) accessState(authenticator *auth.Authenticator) AccessResponseObject {
 	configurationFile := authenticator.ConfigurationFile()
-	result := AccessResponseObject{Roles: models.ConfigurableRoles, Capabilities: models.Capabilities, Applications: []ApplicationAccessObject{}}
+	result := AccessResponseObject{Roles: models.ConfigurableRoles, Capabilities: models.Capabilities, Applications: []ApplicationAccessObject{}, Members: map[string]MembersObject{}}
+	members := authenticator.MembersOf()
+	for _, role := range append([]string{string(auth.Admin)}, models.ConfigurableRoles...) {
+		result.Members[role] = MembersObject{People: members[auth.Role(role)].People, Tokens: members[auth.Role(role)].Tokens}
+	}
 	global := authenticator.GlobalRoles()
 	result.Global = ApplicationAccessObject{Name: "", File: configurationFile, Roles: map[string]RoleAccessObject{}, Branches: []BranchAccessObject{}}
 	for _, role := range models.ConfigurableRoles {
@@ -115,6 +126,12 @@ func (c rolesChange) validate(location string) error {
 		}
 	}
 	return models.ValidateRoles(set, location)
+}
+
+// names tells whether the change says something of a role
+func (c rolesChange) names(role string) bool {
+	_, named := c.Roles[role]
+	return named
 }
 
 func contains(list []string, value string) bool {
@@ -176,8 +193,9 @@ func (h *Handler) setApplicationAccess(authenticator *auth.Authenticator) httpro
 				return err
 			}
 			change.apply(node)
-			// roles.anonymous says what access said: the access it replaces goes
-			if anonymous, named := change.Roles["anonymous"]; named && anonymous != nil {
+			// access says what roles.anonymous would: it goes when anonymous is set here, or given back
+			// to the level above (where it would still decide)
+			if change.names("anonymous") {
 				storage.DeletePath(node, []string{"access"})
 			}
 			return nil
@@ -189,7 +207,7 @@ func (h *Handler) setApplicationAccess(authenticator *auth.Authenticator) httpro
 		// Polo reads the file again within 2 seconds: the answer waits for it
 		deadline := time.Now().Add(6 * time.Second)
 		for time.Now().Before(deadline) {
-			if applied(application.GetConfiguration().Roles, change) {
+			if conf := application.GetConfiguration(); applied(conf.Roles, change) && !(change.names("anonymous") && conf.Access != "") {
 				break
 			}
 			time.Sleep(100 * time.Millisecond)

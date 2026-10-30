@@ -151,6 +151,8 @@ export interface IAccess {
     capabilities: string[];
     global      : IApplicationAccess;
     applications: IApplicationAccess[];
+    /** Who has each role (admin too): the people who sign in with it, the tokens of the configuration */
+    members     : Record<string, { people: number; tokens: number }>;
 }
 
 /** A change of roles: a list sets a role there, null gives it back to the level above */

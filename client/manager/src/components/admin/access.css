@@ -1,0 +1,86 @@
+/* What each role may (design: Polo Admin Access), in the manager's tokens (home.css) */
+.ac-scopes { flex: 1 1 260px; min-width: 0; display: flex; flex-direction: column; gap: 12px; padding: 22px 12px 120px; background: var(--bg-sub); }
+.ac-search { display: flex; align-items: center; gap: 8px; height: 34px; max-width: 420px; margin: 0 4px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--bg-quote); }
+.ac-search:focus-within { border-color: var(--accent); }
+.ac-search .icon { width: 14px; height: 14px; color: var(--faint); }
+.ac-search input { flex: 1; min-width: 0; border: none; outline: none; background: transparent; color: var(--text); font-family: inherit; font-size: 13px; }
+.ac-search input::placeholder { color: var(--ghost); }
+.ac-scope-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 2px 6px; align-content: start; }
+.ac-scope-head { grid-column: 1 / -1; padding: 14px 10px 6px; font-family: var(--mono); font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--fainter); }
+.ac-scope-none { grid-column: 1 / -1; padding: 12px 10px; font-size: 13px; color: var(--fainter); }
+.ac-scope { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 9px 10px; border-radius: 6px; text-align: left; }
+.ac-scope:hover { background: var(--wash-nav); }
+.ac-scope.--active { background: var(--line); }
+.ac-scope > .icon { width: 16px; height: 16px; color: var(--faint); }
+.ac-scope-text { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.ac-scope-name { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ac-scope-sub { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 12px; color: var(--muted); }
+.ac-scope-sub.--quiet { color: var(--fainter); }
+.ac-scope-sub > span:last-child { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ac-scope .ap-changed { margin: 0; }
+
+.ac-inner { max-width: 1180px; display: flex; flex-direction: column; gap: 22px; }
+.ac-inner .ap-issues { margin-top: 0; }
+.ac-sub { font-size: 15px; line-height: 1.5; color: var(--muted-2); text-wrap: pretty; }
+.ac-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; }
+.ac-dot.--small { width: 7px; height: 7px; }
+
+.ac-matrix { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 12px; background: #1a191c; overflow-x: auto; }
+.ac-row { display: grid; grid-template-columns: minmax(180px, 1.7fr) repeat(4, minmax(86px, 1fr)); min-width: 540px; align-items: stretch; border-bottom: 1px solid #232126; }
+.ac-row:not(.--head):not(.--group):hover { background: #1e1c21; }
+.ac-row.--head { border-bottom-color: var(--line); background: #1d1b1f; }
+.ac-row.--group { border-bottom-color: #26232a; background: var(--bg); }
+.ac-corner { display: flex; align-items: flex-end; padding: 14px 16px; font-family: var(--mono); font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--fainter); }
+.ac-col { display: flex; flex-direction: column; align-items: center; justify-content: flex-end; gap: 5px; padding: 14px 8px 12px; border-left: 1px solid #26232a; text-align: center; }
+.ac-col.--own, .ac-cell.--own { background: rgba(155, 60, 65, 0.06); }
+.ac-col-name { display: flex; align-items: center; gap: 7px; font-size: 14px; font-weight: 700; }
+.ac-col-who { font-size: 11px; line-height: 1.35; color: var(--faint); }
+.ac-always { display: flex; align-items: center; gap: 5px; height: 24px; margin-top: 3px; font-size: 11px; font-weight: 600; color: var(--fainter); }
+.ac-always .icon { width: 12px; height: 12px; }
+.ac-chip { display: flex; align-items: center; gap: 5px; height: 24px; margin-top: 3px; border-radius: 12px; font-size: 11px; font-weight: 600; white-space: nowrap; }
+.ac-chip .icon { width: 12px; height: 12px; }
+.ac-chip.--inherit { padding: 0 9px; border: 1px dashed var(--line-3); color: var(--muted-2); }
+.ac-chip.--inherit:hover { border-color: var(--faint); color: var(--text); }
+.ac-chip.--own { gap: 4px; padding: 0 4px 0 9px; border: 1px solid var(--accent); background: #2a1c1e; color: #f2c3c1; }
+.ac-legacy { font-family: var(--mono); font-size: 10px; font-weight: 500; color: inherit; }
+.ac-legacy:hover { text-decoration: underline; text-underline-offset: 3px; }
+.ac-chip.--own .ac-legacy:only-child { padding-right: 5px; }
+.ac-reset { width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; border-radius: 9px; color: var(--link); }
+.ac-reset:hover { background: #3a2427; color: #fff; }
+.ac-group { display: flex; align-items: center; gap: 8px; padding: 10px 16px; font-family: var(--mono); font-size: 10px; letter-spacing: 0.14em; text-transform: uppercase; color: var(--faint); }
+.ac-group .icon { width: 14px; height: 14px; }
+.ac-cell { display: flex; align-items: center; justify-content: center; border-left: 1px solid #26232a; }
+.ac-what { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: 12px 16px; }
+.ac-what-name { display: flex; align-items: baseline; gap: 8px; font-size: 14px; font-weight: 600; }
+.ac-what-name .mono { font-size: 11px; font-weight: 400; color: var(--ghost); }
+.ac-what-text { font-size: 12px; line-height: 1.4; color: var(--muted-2); text-wrap: pretty; }
+
+/* A box: allowed (filled), not allowed (outlined), inherited (lighter, dashed when not allowed), fixed or locked */
+.ac-toggle { position: relative; width: 44px; height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 8px; }
+.ac-toggle:hover:not(:disabled) { background: var(--line); }
+.ac-box { width: 22px; height: 22px; display: flex; align-items: center; justify-content: center; border: 1.5px solid var(--line-hover); border-radius: 5px; transition: background 0.12s, border-color 0.12s; }
+.ac-box .icon { width: 14px; height: 14px; }
+.ac-toggle.--on .ac-box, .ac-box.--sample.--on { border-color: var(--danger); background: var(--danger); color: #fff; }
+.ac-toggle.--inherited .ac-box, .ac-box.--sample.--inherited { border-style: dashed; border-color: var(--line-2); }
+.ac-toggle.--inherited.--on .ac-box, .ac-box.--sample.--inherited.--on { border-style: solid; border-color: #7e3a3f; background: rgba(155, 60, 65, 0.22); color: var(--link); }
+.ac-box.--fixed { border-color: var(--line-2); background: var(--wash); color: var(--fainter); }
+.ac-box.--locked { border-color: var(--line); color: var(--line-2); }
+.ac-changed { position: absolute; top: 7px; right: 7px; width: 6px; height: 6px; border-radius: 50%; background: var(--link); }
+.ac-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 18px; padding: 12px 16px; font-size: 12px; color: var(--faint); }
+.ac-legend > span { display: flex; align-items: center; gap: 7px; }
+.ac-legend .ac-box { width: 16px; height: 16px; border-radius: 4px; }
+.ac-legend .ac-box .icon { width: 11px; height: 11px; }
+
+.ac-branches { display: flex; flex-direction: column; gap: 6px; padding: 12px 16px; border: 1px solid var(--line); border-radius: 10px; font-size: 13px; color: var(--muted-2); }
+.ac-branches .ph-eyebrow { font-size: 10px; color: var(--fainter); }
+.ac-branch { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.ac-branch .mono { color: var(--text-2); }
+.ac-warnings { display: flex; flex-direction: column; border: 1px solid #5c4a2e; border-radius: 10px; background: #1f1c17; }
+.ac-warning { display: flex; align-items: flex-start; gap: 10px; padding: 10px 14px; border-top: 1px solid #3a3122; font-size: 13px; line-height: 1.5; color: #ecdcbf; }
+.ac-warning:first-child { border-top: none; }
+.ac-warning .icon { flex: none; width: 15px; height: 15px; margin-top: 2px; color: #e0b97a; }
+.ac-words { display: flex; flex-direction: column; gap: 12px; }
+.ac-words .ph-eyebrow { font-size: 11px; color: var(--faint); }
+.ac-word-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 12px; }
+.ac-word { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; font-size: 14px; line-height: 1.55; color: var(--text-2); text-wrap: pretty; }
+.ac-where { font-size: 12px; font-weight: 400; color: var(--faint); }

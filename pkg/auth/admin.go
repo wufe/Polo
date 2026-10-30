@@ -204,3 +204,33 @@ func (a *Authenticator) setSignIn(w http.ResponseWriter, r *http.Request, identi
 		a.setCookie(w, r, CookieName, value, a.ttl)
 	}
 }
+
+// Members are who has a role: people (the users of polo.db that are not disabled, and those of
+// the configuration) and the tokens of the configuration; OIDC people are not known in advance
+type Members struct {
+	People int
+	Tokens int
+}
+
+// MembersOf counts who has each role
+func (a *Authenticator) MembersOf() map[Role]Members {
+	members := map[Role]Members{}
+	for _, user := range a.users.List() {
+		if !user.Disabled {
+			m := members[Role(user.Role)]
+			m.People++
+			members[Role(user.Role)] = m
+		}
+	}
+	for _, user := range a.ConfiguredUsers() {
+		m := members[user.Role]
+		m.People++
+		members[user.Role] = m
+	}
+	for _, t := range a.tokens {
+		m := members[t.role]
+		m.Tokens++
+		members[t.role] = m
+	}
+	return members
+}

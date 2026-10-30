@@ -121,6 +121,17 @@ func TestAdminsSetWhatTheRolesMay(t *testing.T) {
 		}
 		return asObject(t, result(t, r))
 	}
+	if admins := asObject(t, asObject(t, state["members"])["admin"]); admins["people"] != float64(1) {
+		t.Fatalf("the admins: %v", admins)
+	}
+	// Given back to the level above, anonymous no longer reads the access it had
+	state = put("/_polo_/api/access/applications/app", `{"roles": {"anonymous": null}}`)
+	if role := anonymous(state); role["source"] == "access" || role["set"] != false {
+		t.Fatalf("anonymous, inherited: %v", role)
+	}
+	if before, _ := os.ReadFile(filepath.Join(e.polo.Home, "polo.yml")); strings.Contains(string(before), "access:") {
+		t.Fatalf("polo.yml keeps the access:\n%s", before)
+	}
 	state = put("/_polo_/api/access/applications/app", `{"roles": {"anonymous": ["use"], "viewer": ["use", "read_notes"]}}`)
 	if role := anonymous(state); role["source"] != "application" || role["set"] != true || len(asArray(t, role["capabilities"])) != 1 {
 		t.Fatalf("anonymous, from the application: %v", role)

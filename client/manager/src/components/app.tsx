@@ -29,7 +29,7 @@ const Manager = () => {
                 <Route path="/_polo_/" element={<Home />} />
                 <Route path="/_polo_/admin" element={<Navigate to="/_polo_/admin/users" replace />} />
                 <Route path="/_polo_/admin/users" element={<Admin />} />
-                <Route path="/_polo_/admin/access" element={<Access />} />
+                <Route path="/_polo_/admin/access/:name?" element={<Access />} />
                 <Route path="/_polo_/admin/applications/:name?/:tab?" element={<Applications />} />
                 <Route path="/_polo_/admin/server" element={<Server />} />
                 <Route path="/_polo_/account" element={<Account />} />
