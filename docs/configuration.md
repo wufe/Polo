@@ -341,7 +341,7 @@ Each command:
 | Option | Type | Default | What it does |
 |---|---|---|---|
 | `command` | string | required | Run with `/bin/sh -c` (`cmd /S /C` on Windows). Accepts placeholders. |
-| `environment` | list of `NAME=value` | | Added to Polo's environment for this command (the last of two with the same name counts). Values accept placeholders; `${VAR}` is not expanded here. |
+| `environment` | list of `NAME=value` | | Added to Polo's environment for this command (the last of two with the same name counts). Values accept placeholders, and `${VAR}`, read from Polo's environment, secrets included (see [Secrets](#secrets)). |
 | `working_dir` | path | the folder of the session | A relative path is relative to the folder of the session; an absolute one is used as it is. |
 | `output_variable` | string | | Stores the last line the command printed in this variable (`{{container_id}}`). See [Output variables](#output-variables). |
 | `continue_on_error` | bool | `false` | A failure is logged, and the next command runs. Without it, a failing start command fails the session. |
@@ -572,8 +572,23 @@ secret, written as the whole value:
 The commands of the sessions run with Polo's environment **without** the variables those secrets name,
 the ones of every application: a build runs code nobody reads (the install scripts of its
 dependencies), and a token or the key of a remote would let it act as a builder or on the repository.
+
+A command that does need one names it in its own `environment`: there `${VAR}` reads Polo's whole
+environment, anywhere in the value (`URL=https://ci:${POLO_CI_TOKEN}@…`), and that command alone gets
+it. A variable that is not set reads empty; `$VAR`, without braces, stays as it is. `${VAR}` is read
+before the placeholders are replaced, so the value of an output variable (what a build printed) never
+names a secret.
+
+```yaml
+commands:
+  start:
+    - command: ./deploy-preview.sh
+      environment:
+        - GIT_PASSWORD=${GIT_PASSWORD}   # the password of credentials, for this command only
+```
+
 Anywhere else, `${VAR}` is plain text; in a `command` the shell expands it from the command's
-environment, which no longer has those variables.
+environment, which has those variables only when its `environment` names them.
 
 ## A complete example
 

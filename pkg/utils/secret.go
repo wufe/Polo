@@ -8,6 +8,9 @@ import (
 
 var envReference = regexp.MustCompile(`^\$\{([A-Za-z_][A-Za-z0-9_]*)\}$`)
 
+// envReferences are the ${ENV_VAR} anywhere in a text
+var envReferences = regexp.MustCompile(`\$\{([A-Za-z_][A-Za-z0-9_]*)\}`)
+
 // SecretValue reads a secret of the configuration: ${ENV_VAR} comes from the environment
 func SecretValue(value string) string {
 	if name, ok := SecretVariable(value); ok {
@@ -22,4 +25,12 @@ func SecretVariable(value string) (string, bool) {
 		return match[1], true
 	}
 	return "", false
+}
+
+// ExpandVariables replaces each ${ENV_VAR} of value with that variable of Polo's environment
+// (empty when it is not set). $ENV_VAR, without braces, stays as it is.
+func ExpandVariables(value string) string {
+	return envReferences.ReplaceAllStringFunc(value, func(reference string) string {
+		return os.Getenv(reference[2 : len(reference)-1])
+	})
 }

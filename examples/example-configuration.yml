@@ -156,6 +156,9 @@ applications:
           output_variable: 'container_id'
           environment:
             - ENV=development
+            # ${VAR} reads Polo's environment, the secrets of the configuration (left out of the
+            # commands) included: this command alone gets the variable it names
+            # - NPM_TOKEN=${NPM_TOKEN}
           continue_on_error: false
           working_dir: /nginx-hello
           start_healthchecking: true

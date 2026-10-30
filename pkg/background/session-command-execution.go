@@ -18,6 +18,7 @@ import (
 	"github.com/wufe/polo/pkg/http/net"
 	"github.com/wufe/polo/pkg/models"
 	"github.com/wufe/polo/pkg/storage"
+	"github.com/wufe/polo/pkg/utils"
 )
 
 type SessionCommandExecution interface {
@@ -113,7 +114,7 @@ func (ce *sessionCommandExecutionImpl) ExecCommand(ctx context.Context, command 
 // are left out. A build runs code nobody reads (the install scripts of its dependencies), and a
 // builder's token, or the key of a remote, would let it act as that builder or on the vault.
 // Only Polo's git commands get the password (see TD-007). A command that does need one of them
-// names it in its own environment.
+// names it in its own environment (TOKEN=${POLO_CI_TOKEN}: see buildEnvironmentVariables).
 func (ce *sessionCommandExecutionImpl) environment(command *models.Command, session *models.Session) []string {
 	variables := ce.buildEnvironmentVariables(command.Environment, session)
 	environ := withoutVariables(os.Environ(), ce.secretVariables(session))
@@ -170,9 +171,17 @@ func colorEnvironment(environments ...[]string) []string {
 	return forcedColors
 }
 
+// buildEnvironmentVariables are the command's own variables (its environment): in their values,
+// ${ENV_VAR} reads Polo's whole environment, the secrets left out of the rest included (the
+// command opted in by naming them), then the placeholders are replaced. In this order, so that the
+// value of a placeholder (an output variable: what the build printed, code nobody reads) cannot
+// name a secret to be expanded.
 func (ce *sessionCommandExecutionImpl) buildEnvironmentVariables(variables []string, session *models.Session) []string {
 	ret := []string{}
 	for _, variable := range variables {
+		if name, value, ok := strings.Cut(variable, "="); ok {
+			variable = name + "=" + utils.ExpandVariables(value)
+		}
 		ret = append(ret, session.Variables.ApplyTo(variable))
 	}
 	return ret
