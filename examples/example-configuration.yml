@@ -3,7 +3,6 @@ global:
   sessions_folder: ./.sessions
   max_concurrent_sessions: 10
   debug: false # true: pprof on 127.0.0.1:7779, and debug lines in the log (the output of the commands of the sessions)
-  public_url: https://testserver.polo.bembi.dev
   features_preview:
     advanced_terminal_output: true
   integrations:
@@ -64,7 +63,10 @@ global:
   #   enabled: true
 applications:
   - name: hello-world # Mandatory
-    is_default: true # Useful for reaching it via /<branch-name>
+    # The default application: the smart URL /s/<branch> (no application named) opens a checkout
+    # of it, a session subdomain (<branch>.<domain>) looks in it first, and the requests no session
+    # claims (no cookie, no smart URL) go to its main branch, on the hosts no default_hosts lists
+    is_default: true
     # The hosts this application is the default one on instead: there, what no session claims
     # (no cookie, no smart URL) goes to its main branch, never to the is_default application's.
     # Host names only (port and case ignored); a proxy in front of Polo must keep the client's Host.
@@ -94,7 +96,7 @@ applications:
     # paths:
     #   - apps/web
     #   - packages/ui
-    use_folder_copy: false # Copy files and directories instead of cloning
+    use_folder_copy: false # true: each session copies Polo's own clone of the repository (_base) instead of cloning it again
     clean_on_exit: true
     helper:
       position: bottom-left
@@ -132,8 +134,8 @@ applications:
       url: /
       status: 200
       max_retries: 5
-      retry_interval: 30 # in seconds
-      retry_timeout: 20 # in seconds
+      retry_interval: 30 # in seconds: the wait before the first probe and between probes
+      timeout: 20 # in seconds: the time one probe may take
     startup:
       timeout: 300
       retries: 5
@@ -173,28 +175,20 @@ applications:
       - test: ^main$
         watch: true
         main: true
-      - test: ^feature/.*
-        watch: false
-        host: ''
-        remote: ''
-        target: ''
-        helper:
-          position: 'bottom-left'
-        forwards: [] # Same as the application forwards, for this branch only
-        headers:
-          add: []
-          del: []
-          set: []
-          replace: []
-        healthcheck:
-          method: GET
-          url: /
+      # Previews of the feature branches, built on demand (not watched: a smart URL, the manager).
+      # A rule's options replace the application's for the checkouts its test matches (a Go regular
+      # expression, not anchored; the first matching rule wins); an empty value ('', [], 0) keeps the
+      # application's, so a rule sets only what changes
+      - test: ^feature/
+        access: signed_in # With global.auth: only signed-in people use the previews
+        recycle:
+          inactivity_timeout: 1200 # A preview nobody used for 20 minutes stops
         startup:
           retries: 3
-        recycle:
-          inactivity_timeout: 1200
-        commands:
-          start: []
-          stop: []
-        port:
-          except: [9876]
+        healthcheck: # Field by field: the method, status and timeouts stay the application's
+          max_retries: 10
+        helper:
+          position: top-right # The helper of the previews in another corner
+        headers:
+          set:
+            - X-Robots-Tag=noindex # The previews stay out of search engines

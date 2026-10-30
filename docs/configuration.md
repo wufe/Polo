@@ -82,7 +82,7 @@ the default `target` (`http://127.0.0.1:{{port}}`) proxies to it.
 | `host` | string | `0.0.0.0` | The address Polo listens on. |
 | `port` | int | `8888` | The port Polo listens on. With `443` Polo serves HTTPS, with `tls_cert` and `tls_key`. |
 | `tls_cert`, `tls_key` | path | | The certificate and key of the HTTPS server. Read only when `port` is `443`. |
-| `public_url` | string | `http://127.0.0.1:<port>` (`https` with port 443) | Filled in at load, but nothing in Polo reads it at present. |
+| `public_url` | string | | Unused: still accepted, for the configurations of v1, but nothing in Polo reads it. The URL the manager links to for the integrations is `integrations.server.public_url`. |
 | `debug` | bool | `false` | Serves pprof on `127.0.0.1:7779` and logs the debug lines (the output of the commands). `GO_ENV=development` turns the debug lines on too. |
 | `force_colors` | bool | `false` | Sets `FORCE_COLOR=1` and `CLICOLOR_FORCE=1` for every command, so that tools colour their output when it is not a terminal (the manager draws the colours). Not set when `NO_COLOR` is, in Polo's environment or the command's. |
 

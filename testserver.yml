@@ -88,7 +88,7 @@ applications:
     healthcheck:
       max_retries: 2
       retry_interval: 5
-      retry_timeout: 10
+      timeout: 10
   # - name: test
   #   remote: https://bembi@bitbucket.org/bembi/test.git
   #   fetch:

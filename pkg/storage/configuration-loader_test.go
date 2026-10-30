@@ -2,7 +2,12 @@ package storage
 
 import (
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/wufe/polo/pkg/logging"
+	"github.com/wufe/polo/pkg/models"
+	"github.com/wufe/polo/pkg/utils"
 )
 
 func TestParseConfigurationWarnsAboutUnknownKeys(t *testing.T) {
@@ -49,5 +54,23 @@ func TestParseConfigurationRejectsSyntaxErrors(t *testing.T) {
 	_, _, err := ParseConfiguration([]byte("applications:\n  - name: app\n   remote: x\n"))
 	if err == nil {
 		t.Fatal("expected a syntax error")
+	}
+}
+
+// The configuration files of the repository are examples people copy: they load as they are,
+// with no warning (a misspelled key, retry_timeout, did nothing in them)
+func TestTheExampleConfigurationsLoadWithoutWarnings(t *testing.T) {
+	builder := models.NewApplicationBuilder(func() utils.RWLocker { return &sync.RWMutex{} }, logging.Discard())
+	for _, file := range []string{"../../examples/example-configuration.yml", "../../testserver.yml"} {
+		root, warnings, err := ReadConfiguration(file, builder)
+		if err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		if len(warnings) != 0 {
+			t.Errorf("%s: warnings = %q", file, warnings)
+		}
+		if len(root.ApplicationConfigurations) == 0 {
+			t.Errorf("%s: no applications", file)
+		}
 	}
 }
