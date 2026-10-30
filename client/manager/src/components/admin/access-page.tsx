@@ -106,12 +106,16 @@ const RolesCard = ({ title, subtitle, file, access, capabilities, roles, save, o
                 const changed = changes[role] !== undefined;
                 const inherited = changes[role] === null;
                 const own = changed ? !inherited : access.roles[role].set;
+                // What an option of before still says (access, public_sessions) is written as it is
+                const legacy = !changed && (access.roles[role].source === 'access' || access.roles[role].source === 'public_sessions');
                 const source = changed ? (inherited ? 'given back to the level above' : 'changed, not saved') : sources[access.roles[role].source] ?? access.roles[role].source;
                 return <React.Fragment key={role}>
                     <span className="ad-grid-role">{role}
                         <small>{roleText[role]} · <span className={changed ? '--changed' : ''}>{source}</span>
                             {own && <> · <button className="ad-link" onClick={() => setChanges(c => ({ ...c, [role]: null }))}
                                 title="Give it back to the level above">Reset</button></>}
+                            {legacy && <> · <button className="ad-link" onClick={() => setChanges(c => ({ ...c, [role]: access.roles[role].capabilities }))}
+                                title={`Write what it says as roles.${role}, then Save`}>Write as roles</button></>}
                         </small>
                     </span>
                     {capabilities.map(c => {

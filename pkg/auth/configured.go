@@ -3,7 +3,6 @@ package auth
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
 	"strings"
 
 	"github.com/google/uuid"
@@ -33,31 +32,15 @@ func (u configuredUser) stamp() string {
 	return hex.EncodeToString(sum[:16])
 }
 
-// readConfiguredUsers checks global.auth.users: a name each, once, an argon2id hash, a role
-func (a *Authenticator) readConfiguredUsers(users []models.AuthUser) error {
-	seen := map[string]bool{}
+// readConfiguredUsers reads global.auth.users (CheckConfiguration checked them)
+func (a *Authenticator) readConfiguredUsers(users []models.AuthUser) {
 	for i, u := range users {
-		hash := secretValue(u.PasswordHash)
-		if CheckNameRules(u.Name) != nil {
-			return fmt.Errorf("global.auth.users[%d]: %s", i, ErrNameRules)
-		}
-		if seen[strings.ToLower(u.Name)] {
-			return fmt.Errorf("global.auth.users[%d]: %s is there twice", i, u.Name)
-		}
-		seen[strings.ToLower(u.Name)] = true
-		if _, err := ParsePasswordHash(hash); err != nil {
-			return fmt.Errorf("global.auth.users[%d].password_hash: %s; polo hash-password makes one", i, err)
-		}
-		role, ok := ParseRole(u.Role)
-		if !ok {
-			return fmt.Errorf("global.auth.users[%d].role %q: use admin, builder or viewer", i, u.Role)
-		}
-		a.configured = append(a.configured, configuredUser{name: u.Name, hash: hash, role: role})
+		role, _ := ParseRole(u.Role)
+		a.configured = append(a.configured, configuredUser{name: u.Name, hash: secretValue(u.PasswordHash), role: role})
 		if _, ok := a.users.ByName(u.Name); ok {
 			a.log.Warnf("global.auth.users[%d]: %s is a user of polo.db too, which wins: remove it from the configuration", i, u.Name)
 		}
 	}
-	return nil
 }
 
 // configuredUser is the user of the configuration with that name, unless polo.db has one

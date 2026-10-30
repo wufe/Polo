@@ -39,21 +39,50 @@ not a configuration of Polo (`pnpm-lock.yaml`, a compose file): Polo skips it, w
 
 ### Reloading
 
-Every two seconds Polo reads again the file of each application it loaded. When an application's
+Every two seconds Polo reads again the configuration files it read at start. When an application's
 section changed (matched by `name`), the new configuration replaces the old one, and its sessions take
 it, with the overrides of their branch worked out again. What the sessions read when they use it applies
 from then on: the proxying (`target`, `host`, `headers`, `forwards`, `helper`) at the next request, the
 commands at the next start or stop, the health check at the next session, `fetch.interval` after the
-current wait.
+current wait. An application added to one of these files is loaded, fetched and watched as at start.
 
 An edit that makes the file unreadable (a YAML syntax error) is ignored, and so is one that makes an
 application invalid: the application keeps its previous configuration until it is fixed (the error is
-logged once), while the other applications of the file take their changes. These need a restart of
-Polo:
+logged once), while the other applications of the file take their changes. An application added with
+the name of one Polo has already (names are compared without case) is left out. These need a restart
+of Polo:
 
-- anything in `global:` (including `auth`, `mcp`, `webhooks`, `subdomains`);
-- adding an application, or renaming one (the new name is a new application);
-- removing an application (it keeps running until the restart).
+- anything in `global:` (including `auth`, `mcp`, `webhooks`, `subdomains`), but its `auth.roles` when
+  the manager writes them;
+- a new configuration file;
+- removing an application, or renaming one: the old one keeps running until the restart (the new name
+  is a new application, loaded at once).
+
+### Changing it from the manager
+
+Admins change the configuration from the manager's administration, which writes the files: Polo edits
+them as YAML nodes, so what a change does not touch stays as written, comments included (in Polo's
+layout: two spaces). Its API, for admins only:
+
+| Endpoint | What it does |
+|---|---|
+| `GET /_polo_/api/configuration` | The files Polo reads, each with its applications: whether Polo has each (`loaded`) and runs it as the file writes it (`applied`), why it leaves one out (`error`), the file's `warnings` about it; `globalFile`; `removed`, the applications Polo keeps until it restarts though no file has them. |
+| `GET /_polo_/api/configuration/applications/:name` | An application as its file writes it (`set`), what Polo makes of it (`effective`, with the defaults; `null` when it is left out), what it uses for a key left out (`defaults`), and its `yaml`; keys as in the file. The `ETag` is the file's `version`. |
+| `PATCH /_polo_/api/configuration/applications/:name` | Changes it with a [JSON Patch](https://www.rfc-editor.org/rfc/rfc6902) (`[{"op": "replace", "path": "/healthcheck/url", "value": "/ready"}]`), paths under the application. The answer comes once Polo runs the change (6 seconds at most). |
+| `POST /_polo_/api/configuration/applications` | Adds `{"file": "polo.yml", "application": {"name": …, "remote": …, "commands": …}}` at the end of a file's applications (the file by its path or its name). |
+| `GET /_polo_/api/configuration/global`, `PATCH …/global` | The global section, likewise: `restart` says the file differs from what Polo runs with. A change of `auth.roles` applies at once, the rest at the next start. It goes to the file of the global section, else to the first file. |
+
+Two differences from JSON Patch, for keys that may be left to their defaults: `add` and `replace` both
+set a key, making the mappings missing on the way, and `remove` of a key that is not set does nothing
+(the mappings it leaves empty go too). `move`, `copy` and `test` are as in the RFC.
+
+A change Polo would not read as it is written is not written, and answered `422` with the reason: an
+application it would leave out (a required key missing, a pattern that is not a regex), a name another
+application has, a key it would ignore (misspelled, or a value of the wrong type), or a `global.auth` that
+would stop it at its start. A malformed patch is `400`. With `If-Match: "<version>"` a change made on a
+file that changed since gets `412`. Secrets are shown masked (`***`: `credentials.password`, the passwords
+and tokens of the remotes, the secrets of `auth` and `webhooks`; a `${VAR}` as written): a change that
+sends one back masked is refused (`400`), one that sends a new value writes it.
 
 Changing an application's `remote` does not reach its existing clone (see TD-003 in
 [the tech debt register](tech-debt/README.md)).
@@ -719,6 +748,7 @@ A v1 configuration works in v2 as it is. These answers differ, on purpose:
 | Output variables (`polo[KEY=value]`, `output_variable`, `{{last_output}}`) | With the colour codes of the line | Without them | Nothing. |
 | A fetch of the remote that fails | Reported at once | Reported after three more tries (2, 5 and 15 seconds later) | Nothing. |
 | `.yaml` files | Not read | Read, when they have `global:` or `applications:` | Rename a `.yaml` file that must not load. |
+| An application added to a configuration file while Polo runs | Loaded at the next restart | Loaded within 2 seconds ([Reloading](#reloading)) | Nothing. |
 | A password in a remote's URL | Shown (API, manager, logs) | Masked | Move it to [`credentials`](#the-repository). |
 
 ## A complete example

@@ -87,42 +87,64 @@ type Authenticator struct {
 // secretValue reads ${ENV_VAR} values from the environment
 var secretValue = utils.SecretValue
 
+// CheckConfiguration tells what is wrong with global.auth: what stops Polo at its start (the
+// administration checks a change before writing it)
+func CheckConfiguration(conf models.AuthConfiguration) error {
+	for i, t := range conf.Tokens {
+		if t.Name == "" || len(secretValue(t.Token)) < 16 {
+			return fmt.Errorf("global.auth.tokens[%d]: a name and a token of 16 characters at least are required", i)
+		}
+		if _, ok := ParseRole(t.Role); !ok {
+			return fmt.Errorf("global.auth.tokens[%d].role %q: use admin, builder or viewer", i, t.Role)
+		}
+	}
+	seen := map[string]bool{}
+	for i, u := range conf.Users {
+		if CheckNameRules(u.Name) != nil {
+			return fmt.Errorf("global.auth.users[%d]: %s", i, ErrNameRules)
+		}
+		if seen[strings.ToLower(u.Name)] {
+			return fmt.Errorf("global.auth.users[%d]: %s is there twice", i, u.Name)
+		}
+		seen[strings.ToLower(u.Name)] = true
+		if _, err := ParsePasswordHash(secretValue(u.PasswordHash)); err != nil {
+			return fmt.Errorf("global.auth.users[%d].password_hash: %s; polo hash-password makes one", i, err)
+		}
+		if _, ok := ParseRole(u.Role); !ok {
+			return fmt.Errorf("global.auth.users[%d].role %q: use admin, builder or viewer", i, u.Role)
+		}
+	}
+	if err := models.ValidateRoles(conf.Roles, "global.auth"); err != nil {
+		return err
+	}
+	if o := conf.OIDC; o != nil && (o.Issuer == "" || o.ClientID == "" || o.RedirectURL == "") {
+		return errors.New("global.auth.oidc: issuer, client_id and redirect_url are required")
+	}
+	if secret := secretValue(conf.CookieSecret); secret != "" && len(secret) < 32 {
+		return errors.New("global.auth.cookie_secret: 32 characters at least")
+	}
+	return nil
+}
+
 // New checks the configuration, and reads the users and the keys of the database; an error
 // must stop Polo (it must not start open by mistake)
 func New(conf models.AuthConfiguration, database storage.Database, logger logging.Logger) (*Authenticator, error) {
+	if err := CheckConfiguration(conf); err != nil {
+		return nil, err
+	}
 	a := &Authenticator{conf: conf, log: logger, database: database, users: NewUsers(database), limits: newLimiter()}
-	for i, t := range conf.Tokens {
-		value := secretValue(t.Token)
-		if t.Name == "" || len(value) < 16 {
-			return nil, fmt.Errorf("global.auth.tokens[%d]: a name and a token of 16 characters at least are required", i)
-		}
-		role, ok := ParseRole(t.Role)
-		if !ok {
-			return nil, fmt.Errorf("global.auth.tokens[%d].role %q: use admin, builder or viewer", i, t.Role)
-		}
-		a.tokens = append(a.tokens, token{name: t.Name, hash: sha256.Sum256([]byte(value)), role: role})
+	for _, t := range conf.Tokens {
+		role, _ := ParseRole(t.Role)
+		a.tokens = append(a.tokens, token{name: t.Name, hash: sha256.Sum256([]byte(secretValue(t.Token))), role: role})
 	}
-	if err := a.readConfiguredUsers(conf.Users); err != nil {
-		return nil, err
-	}
-	if err := models.ValidateRoles(conf.Roles, "global.auth"); err != nil {
-		return nil, err
-	}
+	a.readConfiguredUsers(conf.Users)
 	a.roles = conf.Roles
 	if _, set := conf.Roles[string(Anonymous)]; !set && (conf.PublicSessions || conf.PublicHelper) {
 		logger.Warnf("global.auth.public_sessions and public_helper are still read: global.auth.roles.anonymous says it now (%s)", grantsNames(a.legacyPublic()))
 	}
-	if o := conf.OIDC; o != nil {
-		if o.Issuer == "" || o.ClientID == "" || o.RedirectURL == "" {
-			return nil, errors.New("global.auth.oidc: issuer, client_id and redirect_url are required")
-		}
-	}
 	// The cookies are signed with cookie_secret when set, else with a key made once and kept
 	// in polo.db: a restart signs nobody out
 	if secret := secretValue(conf.CookieSecret); secret != "" {
-		if len(secret) < 32 {
-			return nil, errors.New("global.auth.cookie_secret: 32 characters at least")
-		}
 		a.base = []byte(secret)
 	} else {
 		random := make([]byte, 32)

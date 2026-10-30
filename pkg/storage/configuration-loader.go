@@ -99,6 +99,10 @@ func unmarshalConfigurations(files []string, applicationBuilder *models.Applicat
 	for _, file := range files {
 		logger.Infof("Found configuration file %s", file)
 		root, err := UnmarshalConfiguration(file, applicationBuilder, logger)
+		if errors.Is(err, ErrNotAConfiguration) {
+			continue
+		}
+		rootConfiguration.Files = append(rootConfiguration.Files, file)
 		if err != nil {
 			continue
 		}
@@ -140,53 +144,54 @@ func unmarshalConfigurations(files []string, applicationBuilder *models.Applicat
 		}
 	}
 
-	// Default global configurations
-	if rootConfiguration.Global.Port == 0 {
-		rootConfiguration.Global.Port = mainServerPort
-	}
-
-	if rootConfiguration.Global.Host == "" {
-		rootConfiguration.Global.Host = mainServerHost
-	}
-
-	if rootConfiguration.Global.PublicURL == "" {
-		scheme := "http"
-		if rootConfiguration.Global.Port == 443 {
-			scheme = "https"
-		}
-		rootConfiguration.Global.PublicURL = fmt.Sprintf("%s://127.0.0.1:%d", scheme, rootConfiguration.Global.Port)
-	}
-
 	// A relative sessions folder is in Polo's folder (POLO_CWD, else the executable's), with the
 	// default one and polo.db: the working directory is / under launchd. Not in the folder of the
 	// file that sets it, which may be /etc/polo, read-only in the image and in the Helm chart
-	if rootConfiguration.Global.SessionsFolder == "" {
-		rootConfiguration.Global.SessionsFolder = filepath.Join(environment.GetExecutableFolder(), ".sessions")
-	} else if !filepath.IsAbs(rootConfiguration.Global.SessionsFolder) {
-		rootConfiguration.Global.SessionsFolder = sessionsFolder(rootConfiguration.Global.SessionsFolder, environment.GetExecutableFolder(), logger)
+	if folder := rootConfiguration.Global.SessionsFolder; folder != "" && !filepath.IsAbs(folder) {
+		rootConfiguration.Global.SessionsFolder = sessionsFolder(folder, environment.GetExecutableFolder(), logger)
 	}
-
-	if rootConfiguration.Global.MaxConcurrentSessions == 0 {
-		rootConfiguration.Global.MaxConcurrentSessions = 10
-	}
-
-	if rootConfiguration.Global.Integrations.Server.Host == "" {
-		rootConfiguration.Global.Integrations.Server.Host = integrationsServerHost
-	}
-
-	if rootConfiguration.Global.Integrations.Server.Port == 0 {
-		rootConfiguration.Global.Integrations.Server.Port = integrationsServerPort
-	}
-
-	if rootConfiguration.Global.Integrations.Server.PublicURL == "" {
-		scheme := "http"
-		if rootConfiguration.Global.Integrations.Server.Port == 443 {
-			scheme = "https"
-		}
-		rootConfiguration.Global.Integrations.Server.PublicURL = fmt.Sprintf("%s://127.0.0.1:%d", scheme, rootConfiguration.Global.Integrations.Server.Port)
-	}
+	ApplyGlobalDefaults(&rootConfiguration.Global, environment.GetExecutableFolder())
 
 	return rootConfiguration, applications
+}
+
+// ApplyGlobalDefaults fills what the global section leaves out; folder is Polo's (POLO_CWD, else
+// the executable's)
+func ApplyGlobalDefaults(global *models.GlobalConfiguration, folder string) {
+	if global.Port == 0 {
+		global.Port = mainServerPort
+	}
+	if global.Host == "" {
+		global.Host = mainServerHost
+	}
+	if global.PublicURL == "" {
+		scheme := "http"
+		if global.Port == 443 {
+			scheme = "https"
+		}
+		global.PublicURL = fmt.Sprintf("%s://127.0.0.1:%d", scheme, global.Port)
+	}
+	if global.SessionsFolder == "" {
+		global.SessionsFolder = filepath.Join(folder, ".sessions")
+	} else if !filepath.IsAbs(global.SessionsFolder) {
+		global.SessionsFolder = filepath.Join(folder, global.SessionsFolder)
+	}
+	if global.MaxConcurrentSessions == 0 {
+		global.MaxConcurrentSessions = 10
+	}
+	if global.Integrations.Server.Host == "" {
+		global.Integrations.Server.Host = integrationsServerHost
+	}
+	if global.Integrations.Server.Port == 0 {
+		global.Integrations.Server.Port = integrationsServerPort
+	}
+	if global.Integrations.Server.PublicURL == "" {
+		scheme := "http"
+		if global.Integrations.Server.Port == 443 {
+			scheme = "https"
+		}
+		global.Integrations.Server.PublicURL = fmt.Sprintf("%s://127.0.0.1:%d", scheme, global.Integrations.Server.Port)
+	}
 }
 
 // UnmarshalConfiguration reads a configuration file, logging what is wrong with it
@@ -238,7 +243,11 @@ func ReadConfiguration(file string, applicationBuilder *models.ApplicationBuilde
 	if err != nil {
 		return models.RootConfiguration{}, nil, nil, fmt.Errorf("could not read the file: %w", err)
 	}
+	return ReadConfigurationContent(content, applicationBuilder)
+}
 
+// ReadConfigurationContent is ReadConfiguration of the contents of a file
+func ReadConfigurationContent(content []byte, applicationBuilder *models.ApplicationBuilder) (root models.RootConfiguration, warnings []string, invalid []error, err error) {
 	var top yaml.MapSlice
 	if yaml.Unmarshal(content, &top) == nil && !hasKey(top, "global", "applications") {
 		return models.RootConfiguration{}, nil, nil, ErrNotAConfiguration

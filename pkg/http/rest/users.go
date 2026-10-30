@@ -201,7 +201,7 @@ func userObject(user storage.UserRecord) UserResponseObject {
 func (h *Handler) admins(handle httprouter.Handle) httprouter.Handle {
 	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
 		if !auth.CanAdminister(r) {
-			h.r.Write(w)(h.r.Forbidden("only admins manage the users"))
+			h.r.Write(w)(h.r.Forbidden("only admins administer Polo"))
 			return
 		}
 		handle(w, r, p)

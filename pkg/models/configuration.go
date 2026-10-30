@@ -20,6 +20,9 @@ type RootConfiguration struct {
 	ApplicationConfigurations []*ApplicationConfiguration `yaml:"applications"`
 	// GlobalFile is the file Global was read from ("" when none has a global section)
 	GlobalFile string `yaml:"-" json:"-"`
+	// Files are the configuration files Polo read at start, in order (those it could not read
+	// too): it reads them again every 2 seconds
+	Files []string `yaml:"-" json:"-"`
 }
 
 type GlobalConfiguration struct {

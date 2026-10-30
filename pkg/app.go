@@ -190,6 +190,7 @@ func NewApp(options AppOptions) *App {
 	// The limits on sign-in attempts count by client address; promoted users leave this file
 	authenticator.WithClientAddress(routingHandler.ClientAddress).WithConfigurationFile(configuration.GlobalFile)
 	restHandler := rest.NewHandler(environment, staticService, routingHandler, proxyHandler, queryService, requestService, graphService, notesService, hub, health, authenticator, logger)
+	restHandler.RegisterConfiguration(configuration, environment.GetExecutableFolder(), applicationBuilder, authenticator)
 	webhooks.NewHandler(configuration.Global.Webhooks, applicationStorage, sessionStorage, mediator, logger).Register(restHandler.Router)
 	if configuration.Global.MCP.Enabled {
 		mcp.NewHandler(notesService, applicationStorage, authenticator.Enabled).Register(restHandler.Router)

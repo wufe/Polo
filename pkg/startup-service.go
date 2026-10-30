@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 
@@ -168,7 +169,7 @@ func (s *Startup) Start(options *StartupOptions) {
 	s.loadApplications()
 	s.storeApplications()
 	if options.WatchApplications {
-		s.watchApplications(context.Background())
+		s.watchConfiguration(context.Background())
 	}
 	s.loadSessions()
 	s.startSessions()
@@ -224,63 +225,137 @@ func (s *Startup) storeApplications() {
 	}
 }
 
-func (s *Startup) watchApplications(ctx context.Context) {
-	for _, application := range s.applications {
-		var filename string
-		application.WithRLock(func(a *models.Application) {
-			filename = a.Filename
-		})
-		conf := application.GetConfiguration()
-		s.log.Infof("Watching file %s for app %s", filename, conf.Name)
-		go func(filename string, application *models.Application, conf models.ApplicationConfiguration) {
-			// The error that leaves this application out of its file, as last logged
-			lastInvalid := ""
-			for {
-				select {
-				case <-ctx.Done():
-					return
-				default:
-					time.Sleep(2 * time.Second)
-					// Read quietly: problems get logged once, when the configuration changes
-					rootConfig, warnings, invalid, err := storage.ReadConfiguration(filename, s.applicationBuilder)
-					if err != nil {
-						continue
-					}
-					// An edit that makes the application invalid leaves its configuration as it is
-					invalidNow := ""
-					for _, problem := range invalid {
-						var invalidApplication *storage.InvalidApplicationError
-						if errors.As(problem, &invalidApplication) && invalidApplication.Name == conf.Name {
-							invalidNow = problem.Error()
-						}
-					}
-					if invalidNow != "" && invalidNow != lastInvalid {
-						s.log.Errorf("Configuration file %s: %s (its configuration stays as it was)", filename, invalidNow)
-					}
-					lastInvalid = invalidNow
-					if rootConfig.ApplicationConfigurations != nil {
-						for _, c := range rootConfig.ApplicationConfigurations {
-							if c.Name == conf.Name {
-								newConf := *c
-								if !models.ConfigurationAreEqual(conf, newConf) {
-									s.log.Infof("[APP:%s] Configuration changed", newConf.Name)
-									for _, warning := range warnings {
-										s.log.Warnf("Configuration file %s: %s", filename, warning)
-									}
-									application.SetConfiguration(newConf)
-									conf = newConf
-									sessions := s.sesStorage.GetByApplicationName(conf.Name)
-									for _, session := range sessions {
-										session.InitializeConfiguration()
-									}
-								}
-							}
-						}
-					}
-				}
-			}
-		}(filename, application, conf)
+// watchConfiguration reads the configuration files again every 2 seconds: an application whose
+// configuration changed takes it (an edit that makes it invalid leaves it as it was), a new one
+// is loaded; one gone from its file stays until Polo restarts
+func (s *Startup) watchConfiguration(ctx context.Context) {
+	files := s.configuration.Files
+	for _, file := range files {
+		s.log.Infof("Watching file %s", file)
 	}
+	// The problems of each file, as last logged: each is logged once (the loader did, at start)
+	logged := map[string]string{}
+	for _, file := range files {
+		s.reloadConfiguration(file, logged, true)
+	}
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(2 * time.Second):
+			}
+			for _, file := range files {
+				s.reloadConfiguration(file, logged, false)
+			}
+		}
+	}()
+}
+
+// reloadConfiguration applies what a configuration file says now to its applications; quiet
+// takes its problems as logged already
+func (s *Startup) reloadConfiguration(file string, logged map[string]string, quiet bool) {
+	// Read quietly: problems get logged once, when they change
+	rootConfig, warnings, invalid, err := storage.ReadConfiguration(file, s.applicationBuilder)
+	if err != nil {
+		return
+	}
+	loaded := map[string]*models.Application{}
+	for _, application := range s.appStorage.GetAll() {
+		loaded[application.GetConfiguration().Name] = application
+	}
+	inFile := func(application *models.Application) bool {
+		var filename string
+		application.WithRLock(func(a *models.Application) { filename = a.Filename })
+		return filename == file
+	}
+	problems := []string{}
+	named := map[string]bool{}
+	for _, problem := range invalid {
+		var invalidApplication *storage.InvalidApplicationError
+		if errors.As(problem, &invalidApplication) {
+			named[invalidApplication.Name] = true
+			if application, ok := loaded[invalidApplication.Name]; ok && inFile(application) {
+				problems = append(problems, problem.Error()+" (its configuration stays as it was)")
+				continue
+			}
+		}
+		problems = append(problems, problem.Error())
+	}
+	changed := false
+	for _, c := range rootConfig.ApplicationConfigurations {
+		named[c.Name] = true
+		application, ok := loaded[c.Name]
+		if !ok {
+			if other := s.loadedAs(c.Name); other != "" {
+				problems = append(problems, fmt.Sprintf("application %s left out: %s is loaded already (names are compared without case)", c.Name, other))
+				continue
+			}
+			s.addApplication(c, file)
+			changed = true
+			continue
+		}
+		if !inFile(application) {
+			problems = append(problems, fmt.Sprintf("application %s left out: another file has it already", c.Name))
+			continue
+		}
+		conf := application.GetConfiguration()
+		if models.ConfigurationAreEqual(conf, *c) {
+			continue
+		}
+		s.log.Infof("[APP:%s] Configuration changed", c.Name)
+		application.SetConfiguration(*c)
+		for _, session := range s.sesStorage.GetByApplicationName(c.Name) {
+			session.InitializeConfiguration()
+		}
+		changed = true
+	}
+	// Removed (or renamed): it runs until Polo restarts, see TD-010
+	for name, application := range loaded {
+		if !named[name] && inFile(application) {
+			problems = append(problems, fmt.Sprintf("application %s is no longer in the file: Polo keeps it until it restarts", name))
+		}
+	}
+	if changed {
+		for _, warning := range warnings {
+			s.log.Warnf("Configuration file %s: %s", file, warning)
+		}
+	}
+	if report := strings.Join(problems, "\n"); report != logged[file] {
+		for _, problem := range problems {
+			if quiet {
+				break
+			}
+			s.log.Errorf("Configuration file %s: %s", file, problem)
+		}
+		logged[file] = report
+	}
+}
+
+// loadedAs is the name of the application loaded with that name, in another case ("" for none)
+func (s *Startup) loadedAs(name string) string {
+	for _, application := range s.appStorage.GetAll() {
+		if loaded := application.GetConfiguration().Name; strings.EqualFold(loaded, name) {
+			return loaded
+		}
+	}
+	return ""
+}
+
+// addApplication loads an application added to a configuration file
+func (s *Startup) addApplication(conf *models.ApplicationConfiguration, file string) {
+	application, err := s.applicationBuilder.Build(conf, file)
+	if err != nil {
+		s.log.Errorf("Configuration file %s: application %s left out: %s", file, conf.Name, err.Error())
+		return
+	}
+	s.log.Infof("[APP:%s] Added from %s", conf.Name, file)
+	s.appStorage.Add(application)
+	go func() {
+		if err := s.mediator.ApplicationInit.Enqueue(application); err != nil {
+			s.log.Errorf("Error while loading application: %s", err.Error())
+		}
+	}()
 }
 
 func (s *Startup) loadSessions() {
