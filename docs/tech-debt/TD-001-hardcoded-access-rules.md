@@ -17,8 +17,9 @@ Polo knows three kinds of requester, and what each may do is written in the code
 
 | Who | How | May |
 |---|---|---|
-| **everybody** | `global.auth` off | everything (a builder), as Polo always was |
-| **builder** / **viewer** | a token (`role`), or OIDC (`builders` list) | builders create and delete sessions, viewers look; both open the manager and the API |
+| **everybody** | no users, `global.auth` off | everything (a builder), as Polo always was |
+| **admin** | a user (of `polo.db` or `global.auth.users`), a token with `role: admin` | what builders may, and manage the users (`/_polo_/admin`, `CanAdminister`) |
+| **builder** / **viewer** | a user, a token (`role`), or OIDC (`builders` list) | builders create and delete sessions, viewers look; both open the manager and the API |
 | **visitor** | did not sign in | use the public applications, and watch a session of those start (below) |
 
 Which applications are public is configured (2026-10-28): an application's (or a branch's) `access`,
@@ -100,7 +101,8 @@ logs until the session started, and the application once the API says no).
 
 ## What capabilities should look like
 
-- **Subjects**: anonymous visitors, tokens, OIDC users and groups.
+- **Subjects**: anonymous visitors, the users (of `polo.db`, 2026-10-30: the admin page manages them, so
+  their capabilities can be set there too), tokens, OIDC users and groups.
 - **Resources**: Polo itself (manager, status, events), applications, branch patterns, sessions.
 - **Actions**, finer than builder/viewer: use a session, watch a start (build page, start logs, health
   check), read runtime logs, see the manager and the status, create or delete sessions, fetch,

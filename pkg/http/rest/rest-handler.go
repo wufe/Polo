@@ -60,6 +60,9 @@ func NewHandler(
 	// The sign-in page and the setup of the first admin: the auth middleware lets them through
 	router.GET("/_polo_/auth/login", h.getManager(static, proxy))
 	router.GET(auth.SetupPage, h.getManager(static, proxy))
+	// The users (admins) and one's own account
+	router.GET("/_polo_/admin", h.getManager(static, proxy))
+	router.GET("/_polo_/account", h.getManager(static, proxy))
 	router.GET("/_polo_/api/status", h.getStatusData(query))
 	router.POST("/_polo_/api/session/", h.addSession(request))
 	// TODO: Updated these routes to /sessions/failed/... after this PR gets merged
@@ -80,6 +83,7 @@ func NewHandler(
 	router.GET("/_polo_/api/session/:uuid/logs", h.getSessionPTY(query, logger))
 	router.GET("/_polo_/api/session/:uuid/metrics", h.getSessionMetrics(query))
 	h.registerNotes(router, query, notes)
+	h.registerUsers(router, authenticator)
 	// The manager's board: the history of the refs, a fetch on demand, any commit by its ID
 	router.GET("/_polo_/api/application/:name/graph", h.getApplicationGraph(graph))
 	router.GET("/_polo_/api/application/:name/commit/:id", h.getApplicationCommit(graph))

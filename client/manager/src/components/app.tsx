@@ -8,6 +8,8 @@ const Home = React.lazy(() => import('@/components/home/home-page'));
 const Build = React.lazy(() => import('@/components/build/build-page'));
 const Failure = React.lazy(() => import('@/components/build/build-page').then(m => ({ default: m.FailurePage })));
 const SignIn = React.lazy(() => import('@/components/sign-in/sign-in-page'));
+const Admin = React.lazy(() => import('@/components/admin/admin-page'));
+const Account = React.lazy(() => import('@/components/admin/account-page'));
 
 export const App = () => location.pathname.startsWith('/_polo_/auth/')
     // The sign-in page asks Polo for nothing that needs a sign-in (the event stream does)
@@ -22,6 +24,8 @@ const Manager = () => {
         <React.Suspense fallback="">
             <Routes>
                 <Route path="/_polo_/" element={<Home />} />
+                <Route path="/_polo_/admin" element={<Admin />} />
+                <Route path="/_polo_/account" element={<Account />} />
                 <Route path="/_polo_/session/failing/:uuid" element={<Failure />} />
                 <Route path="/_polo_/session/:uuid/*" element={<Build />} />
             </Routes>

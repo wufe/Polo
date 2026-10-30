@@ -62,6 +62,8 @@ type Authenticator struct {
 	// file that has them (see configured.go)
 	configured []configuredUser
 	file       string
+	// adminMutex keeps the last admin (see admin.go)
+	adminMutex sync.Mutex
 	// public is publicKey of polo.db (see setup.go)
 	public atomic.Bool
 
@@ -477,14 +479,19 @@ func (a *Authenticator) setCookie(w http.ResponseWriter, r *http.Request, name s
 
 // signIn gives the browser the cookie of a credential, signed with its stamp
 func (a *Authenticator) signIn(w http.ResponseWriter, r *http.Request, identity *Identity, stamp string) error {
-	now := time.Now()
-	value, err := sign(a.cookieKey(identity.Who, stamp), &ticket{Who: identity.Who, Issued: now.Unix(), Expires: now.Add(a.ttl).Unix()})
+	value, err := a.ticket(identity, stamp)
 	if err != nil {
 		return err
 	}
 	a.setCookie(w, r, CookieName, value, a.ttl)
 	a.log.Infof("Signed in: %s (%s)", identity.Name, identity.Role)
 	return nil
+}
+
+// ticket is the value of the cookie of a credential, signed with its stamp
+func (a *Authenticator) ticket(identity *Identity, stamp string) (string, error) {
+	now := time.Now()
+	return sign(a.cookieKey(identity.Who, stamp), &ticket{Who: identity.Who, Issued: now.Unix(), Expires: now.Add(a.ttl).Unix()})
 }
 
 // flowKey signs the cookie of an OIDC sign-in under way

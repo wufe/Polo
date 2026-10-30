@@ -56,7 +56,10 @@ func (a *Authenticator) serveAuth(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"message": "Sign in required", "reason": "unauthorized"})
 			return
 		}
-		writeJSON(w, http.StatusOK, map[string]interface{}{"message": "Ok", "result": map[string]string{"name": identity.Name, "role": string(identity.Role)}})
+		// kind: user (of polo.db: may change their password here), configured, token or oidc
+		writeJSON(w, http.StatusOK, map[string]interface{}{"message": "Ok", "result": map[string]string{
+			"name": identity.Name, "role": string(identity.Role), "kind": identity.Kind(),
+		}})
 	default:
 		http.NotFound(w, r)
 	}

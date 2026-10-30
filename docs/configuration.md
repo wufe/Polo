@@ -129,6 +129,27 @@ visitors (as `public_sessions` would). The users are kept in `polo.db` (their pa
 hashes), and sign in with their name and password on the sign-in page. `tokens` and `oidc` keep working
 next to them.
 
+**Managing the users.** Admins manage the users of `polo.db` at `/_polo_/admin` (the people icon of the
+manager's top bar): add one, change their role, disable them, set their password, sign them out, delete
+them; Polo never lets the last admin go. There they also promote the users of the configuration (below)
+and sign everybody out (a new key for the cookies: everybody signs in again, the admin who asks excepted;
+tokens keep working). Each user of `polo.db` changes their own password at `/_polo_/account`, which signs
+out their other browsers. Behind the pages, for scripts with an admin's token:
+
+| Request | What it does |
+|---|---|
+| `GET /_polo_/api/users` | The users of `polo.db`, and the ones of the configuration that can be promoted. |
+| `POST /_polo_/api/users` | Adds a user: `{"name", "password", "role"}`. |
+| `PATCH /_polo_/api/users/:id` | Changes `role`, `disabled` or `password`; signs the user out. |
+| `DELETE /_polo_/api/users/:id` | Deletes a user. |
+| `DELETE /_polo_/api/users/:id/sign-ins` | Signs a user out everywhere. |
+| `POST /_polo_/api/configured-users/:name/promote` | Moves a user of the configuration into `polo.db`; `removed` tells whether Polo removed it from the file. |
+| `DELETE /_polo_/api/sign-ins` | Signs everybody out. |
+| `POST /_polo_/api/account/password` | The user's own new password: `{"current", "password"}` (anybody signed in as a user of `polo.db`). |
+
+A refusal says why in `reason`: `invalid_name`, `weak_password`, `invalid_role`, `name_taken`,
+`last_admin`, `wrong_password`, `too_many`, `not_a_user`.
+
 **Users in the configuration.** `users` lists people who sign in with a name and a password too, for a
 Polo configured by files (a ConfigMap): their hashes come from `polo hash-password`. A user of `polo.db`
 with the same name wins (Polo warns). From the admin page an admin **promotes** one into `polo.db`, where

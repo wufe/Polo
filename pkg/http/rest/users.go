@@ -1,0 +1,265 @@
+package rest
+
+import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/julienschmidt/httprouter"
+	response_builder "github.com/wufe/polo/internal/rest/response-builder"
+	"github.com/wufe/polo/pkg/auth"
+	"github.com/wufe/polo/pkg/storage"
+)
+
+// The users of Polo: admins manage them (the admin page), and each user of polo.db changes their
+// own password. The failures answer a reason the page explains: invalid_name, weak_password,
+// invalid_role, name_taken, last_admin, wrong_password, too_many, not_a_user.
+func (h *Handler) registerUsers(router *httprouter.Router, authenticator *auth.Authenticator) {
+	router.GET("/_polo_/api/users", h.admins(h.getUsers(authenticator)))
+	router.POST("/_polo_/api/users", h.admins(h.addUser(authenticator)))
+	router.PATCH("/_polo_/api/users/:id", h.admins(h.updateUser(authenticator)))
+	router.DELETE("/_polo_/api/users/:id", h.admins(h.deleteUser(authenticator)))
+	// Signs the user out everywhere
+	router.DELETE("/_polo_/api/users/:id/sign-ins", h.admins(h.signOutUser(authenticator)))
+	router.POST("/_polo_/api/configured-users/:name/promote", h.admins(h.promoteUser(authenticator)))
+	// Signs everybody out (the admin who asks stays)
+	router.DELETE("/_polo_/api/sign-ins", h.admins(h.signOutEverybody(authenticator)))
+	router.POST("/_polo_/api/account/password", h.changePassword(authenticator))
+}
+
+// UserResponseObject is a user of polo.db
+type UserResponseObject struct {
+	ID        string    `json:"id"`
+	Name      string    `json:"name"`
+	Role      string    `json:"role"`
+	Disabled  bool      `json:"disabled"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
+// ConfiguredUserResponseObject is a user of the configuration (global.auth.users)
+type ConfiguredUserResponseObject struct {
+	Name string `json:"name"`
+	Role string `json:"role"`
+}
+
+// UsersResponseObject are the users, for the admin page
+type UsersResponseObject struct {
+	Users []UserResponseObject `json:"users"`
+	// Configured are the users of the configuration polo.db does not have: they can be promoted
+	Configured []ConfiguredUserResponseObject `json:"configured"`
+	// ConfigurationFile is where they are written ("" when no file has a global section)
+	ConfigurationFile string `json:"configurationFile"`
+	// You is the ID of the admin who asks, when they are a user of polo.db
+	You string `json:"you"`
+}
+
+// PromotedResponseObject is a user promoted into polo.db; removed tells whether Polo removed
+// them from the configuration file (a person does it otherwise)
+type PromotedResponseObject struct {
+	User    UserResponseObject `json:"user"`
+	Removed bool               `json:"removed"`
+}
+
+func userObject(user storage.UserRecord) UserResponseObject {
+	return UserResponseObject{ID: user.ID, Name: user.Name, Role: user.Role, Disabled: user.Disabled, CreatedAt: user.CreatedAt, UpdatedAt: user.UpdatedAt}
+}
+
+// admins lets only admins through
+func (h *Handler) admins(handle httprouter.Handle) httprouter.Handle {
+	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
+		if !auth.CanAdminister(r) {
+			h.r.Write(w)(h.r.Forbidden("only admins manage the users"))
+			return
+		}
+		handle(w, r, p)
+	}
+}
+
+// refuse answers a failure with the reason the page explains
+func (h *Handler) refuse(w http.ResponseWriter, err error) {
+	write := h.r.Write(w)
+	reason := func(status int, reason string) {
+		message := http.StatusText(status)
+		write(h.r.BuildResponse(response_builder.ResponseObjectWithFailingReason{ResponseObject: response_builder.ResponseObject{Message: message}, Reason: reason}, status))
+	}
+	switch {
+	case errors.Is(err, auth.ErrNoUser):
+		write(h.r.NotFound())
+	case errors.Is(err, auth.ErrNameRules):
+		reason(http.StatusBadRequest, "invalid_name")
+	case auth.IsWeakPassword(err):
+		reason(http.StatusBadRequest, "weak_password")
+	case errors.Is(err, errInvalidRole):
+		reason(http.StatusBadRequest, "invalid_role")
+	case errors.Is(err, storage.ErrNameTaken):
+		reason(http.StatusConflict, "name_taken")
+	case errors.Is(err, auth.ErrLastAdmin):
+		reason(http.StatusConflict, "last_admin")
+	case errors.Is(err, auth.ErrWrongPassword):
+		reason(http.StatusForbidden, "wrong_password")
+	case errors.Is(err, auth.ErrNotAUser):
+		reason(http.StatusForbidden, "not_a_user")
+	case auth.IsTooMany(err):
+		reason(http.StatusTooManyRequests, "too_many")
+	default:
+		write(h.r.ServerError(err.Error()))
+	}
+}
+
+var errInvalidRole = errors.New("use admin, builder or viewer")
+
+func role(value string) (auth.Role, error) {
+	if value == "" {
+		return "", errInvalidRole
+	}
+	parsed, ok := auth.ParseRole(value)
+	if !ok {
+		return "", errInvalidRole
+	}
+	return parsed, nil
+}
+
+func (h *Handler) getUsers(authenticator *auth.Authenticator) httprouter.Handle {
+	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
+		result := UsersResponseObject{Users: []UserResponseObject{}, Configured: []ConfiguredUserResponseObject{}, ConfigurationFile: authenticator.ConfigurationFile()}
+		for _, user := range authenticator.Users().List() {
+			result.Users = append(result.Users, userObject(user))
+		}
+		for _, user := range authenticator.ConfiguredUsers() {
+			result.Configured = append(result.Configured, ConfiguredUserResponseObject{Name: user.Name, Role: string(user.Role)})
+		}
+		if identity := auth.FromRequest(r); identity != nil && identity.Kind() == "user" {
+			result.You = identity.Who[len("u:"):]
+		}
+		h.r.Write(w)(h.r.Ok(result))
+	}
+}
+
+func (h *Handler) addUser(authenticator *auth.Authenticator) httprouter.Handle {
+	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
+		var input struct {
+			Name     string `json:"name"`
+			Password string `json:"password"`
+			Role     string `json:"role"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&input); err != nil {
+			h.r.Write(w)(h.r.BadRequest())
+			return
+		}
+		parsed, err := role(input.Role)
+		if err != nil {
+			h.refuse(w, err)
+			return
+		}
+		user, err := authenticator.CreateUser(input.Name, input.Password, parsed)
+		if err != nil {
+			h.refuse(w, err)
+			return
+		}
+		h.r.Write(w)(h.r.Ok(userObject(user)))
+	}
+}
+
+func (h *Handler) updateUser(authenticator *auth.Authenticator) httprouter.Handle {
+	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
+		var input struct {
+			Role     *string `json:"role"`
+			Disabled *bool   `json:"disabled"`
+			Password *string `json:"password"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&input); err != nil {
+			h.r.Write(w)(h.r.BadRequest())
+			return
+		}
+		change := auth.UserChange{Disabled: input.Disabled, Password: input.Password}
+		if input.Role != nil {
+			parsed, err := role(*input.Role)
+			if err != nil {
+				h.refuse(w, err)
+				return
+			}
+			change.Role = &parsed
+		}
+		user, err := authenticator.UpdateUser(p.ByName("id"), change)
+		if err != nil {
+			h.refuse(w, err)
+			return
+		}
+		// Admins who change themselves stay signed in (with their role of now)
+		authenticator.StaySignedIn(w, r)
+		h.r.Write(w)(h.r.Ok(userObject(user)))
+	}
+}
+
+func (h *Handler) deleteUser(authenticator *auth.Authenticator) httprouter.Handle {
+	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
+		if err := authenticator.DeleteUser(p.ByName("id")); err != nil {
+			h.refuse(w, err)
+			return
+		}
+		h.r.Write(w)(h.r.Ok(nil))
+	}
+}
+
+func (h *Handler) signOutUser(authenticator *auth.Authenticator) httprouter.Handle {
+	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
+		if err := authenticator.SignOutUser(p.ByName("id")); err != nil {
+			h.refuse(w, err)
+			return
+		}
+		authenticator.StaySignedIn(w, r)
+		h.r.Write(w)(h.r.Ok(nil))
+	}
+}
+
+func (h *Handler) promoteUser(authenticator *auth.Authenticator) httprouter.Handle {
+	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
+		user, removed, err := authenticator.Promote(p.ByName("name"))
+		if err != nil {
+			h.refuse(w, err)
+			return
+		}
+		// Their cookie named the user of the configuration: the admin who promotes themselves
+		// stays signed in as the one of polo.db
+		if identity := auth.FromRequest(r); identity != nil && identity.Kind() == "configured" && strings.EqualFold(identity.Name, user.Name) {
+			authenticator.StaySignedInAs(w, r, user)
+		}
+		h.r.Write(w)(h.r.Ok(PromotedResponseObject{User: userObject(user), Removed: removed}))
+	}
+}
+
+func (h *Handler) signOutEverybody(authenticator *auth.Authenticator) httprouter.Handle {
+	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
+		if err := authenticator.SignOutEverybody(); err != nil {
+			h.refuse(w, err)
+			return
+		}
+		authenticator.StaySignedIn(w, r)
+		h.r.Write(w)(h.r.Ok(nil))
+	}
+}
+
+func (h *Handler) changePassword(authenticator *auth.Authenticator) httprouter.Handle {
+	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
+		var input struct {
+			Current  string `json:"current"`
+			Password string `json:"password"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&input); err != nil {
+			h.r.Write(w)(h.r.BadRequest())
+			return
+		}
+		if err := auth.CheckPasswordRules(input.Password); err != nil {
+			h.refuse(w, err)
+			return
+		}
+		if err := authenticator.ChangePassword(w, r, input.Current, input.Password); err != nil {
+			h.refuse(w, err)
+			return
+		}
+		h.r.Write(w)(h.r.Ok(nil))
+	}
+}

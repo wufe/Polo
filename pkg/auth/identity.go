@@ -8,6 +8,7 @@ package auth
 import (
 	"context"
 	"net/http"
+	"strings"
 )
 
 type Role string
@@ -32,6 +33,21 @@ type Identity struct {
 	Role Role   `json:"r"`
 	// Expires is a Unix time (signed cookies)
 	Expires int64 `json:"e,omitempty"`
+}
+
+// Kind is what signed them in: user (of polo.db), configured (global.auth.users), token or oidc
+func (i *Identity) Kind() string {
+	switch {
+	case strings.HasPrefix(i.Who, "u:"):
+		return "user"
+	case strings.HasPrefix(i.Who, "y:"):
+		return "configured"
+	case strings.HasPrefix(i.Who, "t:"):
+		return "token"
+	case strings.HasPrefix(i.Who, "o:"):
+		return "oidc"
+	}
+	return ""
 }
 
 type identityKey struct{}

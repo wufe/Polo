@@ -1,0 +1,180 @@
+//go:build !windows
+
+package blackbox
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/wufe/polo/internal/polotest"
+)
+
+// adminEnv is an open Polo whose first admin, simone, was created with the setup code
+func adminEnv(t *testing.T) (*env, string) {
+	t.Helper()
+	e := startEnv(t, envOptions{})
+	r := postForm(e, "/_polo_/auth/setup", url.Values{"code": {setupCode(t, e)}, "name": {"simone"}, "password": {adminPassword}})
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("setup: %d %s", r.StatusCode, r.Body)
+	}
+	return e, sessionCookie(t, r)
+}
+
+func passwordSignIn(t *testing.T, e *env, name string, password string) string {
+	t.Helper()
+	return sessionCookie(t, postForm(e, "/_polo_/auth/password", url.Values{"name": {name}, "password": {password}}))
+}
+
+func signedIn(e *env, cookie string) bool {
+	return e.polo.Get("/_polo_/api/status", "Cookie", cookie).StatusCode == http.StatusOK
+}
+
+// reason is why Polo refused a request
+func reason(r *polotest.Response) string {
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	json.Unmarshal(r.Body, &body)
+	return body.Reason
+}
+
+// Admins manage the users of polo.db: add, role, password, sign-out, deletion; never the last
+// admin; and everybody signed out at once
+func TestAdminsManageTheUsers(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "users are new in v2")
+	e, admin := adminEnv(t)
+	do := func(cookie string, method string, path string, body interface{}) *polotest.Response {
+		return e.polo.Do(nil, method, path, body, "Cookie", cookie)
+	}
+
+	r := do(admin, http.MethodPost, "/_polo_/api/users", map[string]string{"name": "bob", "password": "a password for bob", "role": "builder"})
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("add bob: %d %s", r.StatusCode, r.Body)
+	}
+	bobID := asObject(t, result(t, r))["id"].(string)
+	for body, want := range map[string]string{
+		`{"name":"BOB","password":"a password for bob","role":"viewer"}`: "name_taken",
+		`{"name":"carol","password":"short","role":"viewer"}`:            "weak_password",
+		`{"name":"carol","password":"a long password","role":"root"}`:    "invalid_role",
+	} {
+		if r := e.polo.Do(nil, http.MethodPost, "/_polo_/api/users", body, "Cookie", admin, "Content-Type", "application/json"); reason(r) != want {
+			t.Errorf("%s: %d %s, want %s", body, r.StatusCode, r.Body, want)
+		}
+	}
+	users := asObject(t, result(t, do(admin, http.MethodGet, "/_polo_/api/users", nil)))
+	if list := asArray(t, users["users"]); len(list) != 2 || users["you"] == "" {
+		t.Fatalf("users = %v", users)
+	}
+
+	// Builders do not manage the users
+	bob := passwordSignIn(t, e, "bob", "a password for bob")
+	if r := do(bob, http.MethodGet, "/_polo_/api/users", nil); r.StatusCode != http.StatusForbidden {
+		t.Fatalf("a builder reads the users: %d", r.StatusCode)
+	}
+	// A new role signs bob out; signed in again, he is a viewer
+	if r := do(admin, http.MethodPatch, "/_polo_/api/users/"+bobID, map[string]string{"role": "viewer"}); r.StatusCode != http.StatusOK {
+		t.Fatalf("bob a viewer: %d %s", r.StatusCode, r.Body)
+	}
+	if signedIn(e, bob) {
+		t.Fatal("bob's cookie outlived his new role")
+	}
+	bob = passwordSignIn(t, e, "bob", "a password for bob")
+	if me := asObject(t, result(t, e.polo.Get("/_polo_/auth/me", "Cookie", bob))); me["role"] != "viewer" || me["kind"] != "user" {
+		t.Fatalf("bob = %v", me)
+	}
+
+	// The last admin stays
+	simoneID := users["you"].(string)
+	if r := do(admin, http.MethodPatch, "/_polo_/api/users/"+simoneID, map[string]string{"role": "builder"}); reason(r) != "last_admin" {
+		t.Fatalf("demoting the last admin: %d %s", r.StatusCode, r.Body)
+	}
+	if r := do(admin, http.MethodPatch, "/_polo_/api/users/"+simoneID, map[string]bool{"disabled": true}); reason(r) != "last_admin" {
+		t.Fatalf("disabling the last admin: %d %s", r.StatusCode, r.Body)
+	}
+	if r := do(admin, http.MethodDelete, "/_polo_/api/users/"+simoneID, nil); reason(r) != "last_admin" {
+		t.Fatalf("deleting the last admin: %d %s", r.StatusCode, r.Body)
+	}
+
+	// Bob changes his password: his other browsers are out, this one stays
+	other := passwordSignIn(t, e, "bob", "a password for bob")
+	if r := do(bob, http.MethodPost, "/_polo_/api/account/password", map[string]string{"current": "not it", "password": "bob's new password"}); reason(r) != "wrong_password" {
+		t.Fatalf("a wrong current password: %d %s", r.StatusCode, r.Body)
+	}
+	r = do(bob, http.MethodPost, "/_polo_/api/account/password", map[string]string{"current": "a password for bob", "password": "bob's new password"})
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("bob's new password: %d %s", r.StatusCode, r.Body)
+	}
+	if signedIn(e, other) || !signedIn(e, sessionCookie(t, r)) {
+		t.Fatal("the new password: the other browser stays, or this one is out")
+	}
+
+	// Everybody out, the admin who asks excepted
+	r = do(admin, http.MethodDelete, "/_polo_/api/sign-ins", nil)
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("sign everybody out: %d %s", r.StatusCode, r.Body)
+	}
+	renewed := sessionCookie(t, r)
+	if signedIn(e, admin) || signedIn(e, bob) || !signedIn(e, renewed) {
+		t.Fatal("after signing everybody out")
+	}
+	if r := do(renewed, http.MethodDelete, "/_polo_/api/users/"+bobID, nil); r.StatusCode != http.StatusOK {
+		t.Fatalf("delete bob: %d %s", r.StatusCode, r.Body)
+	}
+	if r := postForm(e, "/_polo_/auth/password", url.Values{"name": {"bob"}, "password": {"bob's new password"}}); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("a deleted user signs in: %d", r.StatusCode)
+	}
+}
+
+// An admin promotes the users of the configuration into polo.db: Polo removes them from the file
+func TestUsersOfTheConfigurationArePromoted(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "users are new in v2")
+	hash := poloCommand(t, adminPassword+"\n", "hash-password")
+	e := startEnv(t, envOptions{auth: []string{"Authorization", "Bearer " + builderToken}, globalExtra: []string{
+		"auth:",
+		"  tokens:",
+		"    - name: ci",
+		"      token: " + builderToken,
+		"  users:",
+		"    - name: simone",
+		"      password_hash: " + hash,
+		"      role: admin",
+		"    - name: carol",
+		"      password_hash: " + hash,
+	}})
+	admin := passwordSignIn(t, e, "simone", adminPassword)
+	users := asObject(t, result(t, e.polo.Get("/_polo_/api/users", "Cookie", admin)))
+	if configured := asArray(t, users["configured"]); len(configured) != 2 || !strings.HasSuffix(users["configurationFile"].(string), "polo.yml") {
+		t.Fatalf("users = %v", users)
+	}
+
+	promoted := asObject(t, result(t, e.polo.Do(nil, http.MethodPost, "/_polo_/api/configured-users/carol/promote", nil, "Cookie", admin)))
+	if promoted["removed"] != true {
+		t.Fatalf("promoted = %v", promoted)
+	}
+	file := filepath.Join(e.polo.Home, "polo.yml")
+	if content, _ := os.ReadFile(file); strings.Contains(string(content), "carol") || !strings.Contains(string(content), "simone") {
+		t.Fatalf("polo.yml after the promotion:\n%s", content)
+	}
+	if me := asObject(t, result(t, e.polo.Get("/_polo_/auth/me", "Cookie", passwordSignIn(t, e, "carol", adminPassword)))); me["kind"] != "user" {
+		t.Fatalf("carol = %v", me)
+	}
+
+	// Promoting oneself: still signed in, as the user of polo.db
+	r := e.polo.Do(nil, http.MethodPost, "/_polo_/api/configured-users/simone/promote", nil, "Cookie", admin)
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("promote simone: %d %s", r.StatusCode, r.Body)
+	}
+	if me := asObject(t, result(t, e.polo.Get("/_polo_/auth/me", "Cookie", sessionCookie(t, r)))); me["kind"] != "user" || me["role"] != "admin" {
+		t.Fatalf("simone = %v", me)
+	}
+	if content, _ := os.ReadFile(file); strings.Contains(string(content), "users") {
+		t.Fatalf("polo.yml after the last promotion:\n%s", content)
+	}
+}

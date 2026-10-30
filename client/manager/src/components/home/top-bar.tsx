@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { IMe } from '@polo/common/state/me';
 import { IApplication, ISession } from '@polo/common/state/types';
-import { IconAlertTriangle, IconLoader2, IconLogout, IconRefresh, IconSelector, PoloMark } from './icons';
-import { colors, initials, rel, relSeconds } from './model';
+import { IconAlertTriangle, IconLoader2, IconRefresh, IconSelector, PoloMark } from './icons';
+import { colors, rel, relSeconds } from './model';
+import { UserLinks } from '../admin/frame';
 
 type TProps = {
     sidebar              : boolean;
@@ -110,8 +111,7 @@ export const TopBar = (p: TProps) => {
             </button>}
             {!p.sidebar && p.me && <>
                 <span className="ph-vsep" />
-                <span className="ph-avatar" title={`${p.me.name} · ${p.me.role}`}>{initials(p.me.name)}</span>
-                <a className="ph-square-btn" href="/_polo_/auth/logout" title="Sign out"><IconLogout size={17} /></a>
+                <UserLinks me={p.me} />
             </>}
         </div>
     </div>;

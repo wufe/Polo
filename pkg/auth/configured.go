@@ -90,6 +90,11 @@ func (a *Authenticator) ConfiguredUsers() []ConfiguredUser {
 	return users
 }
 
+// ConfigurationFile is the file that has global.auth.users ("" when none has a global section)
+func (a *Authenticator) ConfigurationFile() string {
+	return a.file
+}
+
 // WithConfigurationFile tells the authenticator which file has global.auth.users
 func (a *Authenticator) WithConfigurationFile(file string) *Authenticator {
 	a.file = file

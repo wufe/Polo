@@ -4,6 +4,8 @@ import { APIError, APIRequestFailReason, request, unwrap } from '../api/common';
 export interface IMe {
     name: string;
     role: 'admin' | 'builder' | 'viewer';
+    /** What signed them in: a user of polo.db (who changes their password in the account page), of the configuration, a token, OIDC */
+    kind?: 'user' | 'configured' | 'token' | 'oidc';
 }
 
 /** builds tells whether who is signed in may create and delete sessions (everybody when Polo is open) */
