@@ -154,8 +154,13 @@ func unmarshalConfigurations(files []string, applicationBuilder *models.Applicat
 		rootConfiguration.Global.PublicURL = fmt.Sprintf("%s://127.0.0.1:%d", scheme, rootConfiguration.Global.Port)
 	}
 
+	// A relative sessions folder is in Polo's folder (POLO_CWD, else the executable's), with the
+	// default one and polo.db: the working directory is / under launchd. Not in the folder of the
+	// file that sets it, which may be /etc/polo, read-only in the image and in the Helm chart
 	if rootConfiguration.Global.SessionsFolder == "" {
 		rootConfiguration.Global.SessionsFolder = filepath.Join(environment.GetExecutableFolder(), ".sessions")
+	} else if !filepath.IsAbs(rootConfiguration.Global.SessionsFolder) {
+		rootConfiguration.Global.SessionsFolder = filepath.Join(environment.GetExecutableFolder(), rootConfiguration.Global.SessionsFolder)
 	}
 
 	if rootConfiguration.Global.MaxConcurrentSessions == 0 {

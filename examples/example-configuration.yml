@@ -1,6 +1,6 @@
 global:
   port: 59876
-  sessions_folder: ./.sessions
+  sessions_folder: ./.sessions # Relative to the folder of the executable (POLO_CWD when set), not the working directory
   max_concurrent_sessions: 10
   debug: false # true: pprof on 127.0.0.1:7779, and debug lines in the log (the output of the commands of the sessions)
   features_preview:

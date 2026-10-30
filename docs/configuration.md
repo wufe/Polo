@@ -97,7 +97,7 @@ the default `target` (`http://127.0.0.1:{{port}}`) proxies to it.
 
 | Option | Type | Default | What it does |
 |---|---|---|---|
-| `sessions_folder` | path | `<executable folder>/.sessions` | Where the clones of the applications and the folders of the sessions go. A relative path is relative to Polo's working directory, not to the executable. |
+| `sessions_folder` | path | `<executable folder>/.sessions` | Where the clones of the applications and the folders of the sessions go. A relative path is relative to the folder of the executable (`POLO_CWD` when set, the working directory with `GO_ENV=development`), where `polo.db` is too: not to the working directory (`/` under launchd), nor to the folder of the file that sets it (`/etc/polo` is read-only in the Docker image and the Helm chart). An absolute path is used as it is. |
 | `max_concurrent_sessions` | int | `10` | The alive sessions of all applications together. A new session past it fails ("Reached global maximum concurrent sessions"). The sessions a `stop_first` replacement is about to stop don't count. |
 
 ### Proxying

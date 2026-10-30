@@ -232,3 +232,40 @@ func TestSeveralGlobalSectionsAreWarnedAbout(t *testing.T) {
 		t.Errorf("a warning about a single global section:\n%s", log)
 	}
 }
+
+// Regression: a relative sessions_folder was relative to the working directory, / under launchd.
+// It is in Polo's folder (POLO_CWD, else the executable's), as the default one and polo.db,
+// whichever folder the file setting it is in (/etc/polo is read-only in the image)
+func TestARelativeSessionsFolderIsInPolosFolder(t *testing.T) {
+	builder := models.NewApplicationBuilder(func() utils.RWLocker { return &sync.RWMutex{} }, logging.Discard())
+	load := func(t *testing.T, global string, inConfigurationFolder bool) (string, string) {
+		t.Helper()
+		poloFolder, otherFolder := t.TempDir(), t.TempDir()
+		folder := poloFolder
+		if inConfigurationFolder {
+			folder = otherFolder
+		}
+		if err := os.WriteFile(filepath.Join(folder, "polo.yml"), []byte(global), 0644); err != nil {
+			t.Fatal(err)
+		}
+		previous := configurationFolder
+		configurationFolder = otherFolder
+		t.Cleanup(func() { configurationFolder = previous })
+		root, _ := LoadConfigurations(&folderEnvironment{folder: poloFolder}, builder, logging.Discard())
+		return root.Global.SessionsFolder, poloFolder
+	}
+
+	for _, inConfigurationFolder := range []bool{false, true} {
+		got, poloFolder := load(t, "global:\n  sessions_folder: ./data/sessions\n", inConfigurationFolder)
+		if want := filepath.Join(poloFolder, "data", "sessions"); got != want {
+			t.Errorf("in the configuration folder: %v; sessions_folder = %q, want %q", inConfigurationFolder, got, want)
+		}
+	}
+	absolute := filepath.Join(t.TempDir(), "sessions")
+	if got, _ := load(t, "global:\n  sessions_folder: "+absolute+"\n", false); got != absolute {
+		t.Errorf("sessions_folder = %q, want %q (absolute, as it is)", got, absolute)
+	}
+	if got, poloFolder := load(t, "global:\n  port: 7001\n", false); got != filepath.Join(poloFolder, ".sessions") {
+		t.Errorf("default sessions_folder = %q, want %q", got, filepath.Join(poloFolder, ".sessions"))
+	}
+}
