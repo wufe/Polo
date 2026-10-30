@@ -129,11 +129,34 @@ visitors (as `public_sessions` would). The users are kept in `polo.db` (their pa
 hashes), and sign in with their name and password on the sign-in page. `tokens` and `oidc` keep working
 next to them.
 
+**Users in the configuration.** `users` lists people who sign in with a name and a password too, for a
+Polo configured by files (a ConfigMap): their hashes come from `polo hash-password`. A user of `polo.db`
+with the same name wins (Polo warns). From the admin page an admin **promotes** one into `polo.db`, where
+they can be managed: Polo then removes them from the configuration file, or says to when it cannot write
+it.
+
+**Failed sign-ins** slow down whoever sends them: after 5 failures of a name from an address, each one
+more makes it wait twice as long (from a second up to 15 minutes), and 20 failures from an address make it
+wait 15 minutes (`429`, `Retry-After`). The address is the client's as `trusted_proxies` tells it. A sign-in
+that succeeds clears its name's count; no account is ever locked from every address.
+
+**The way back in.** On the machine Polo runs on, the `polo` binary manages the users of `polo.db`, even
+while Polo runs (it sees the changes within 10 seconds):
+
+```sh
+polo users list
+polo users add simone --role admin      # asks for the password; or reads it from the input
+polo users reset-password simone        # signs simone out everywhere
+polo hash-password                      # prints a hash for users[].password_hash
+```
+
+They read `polo.db` in Polo's folder (`POLO_CWD`, else the executable's); `--folder` names another.
+
 **The cookie.** A sign-in lasts `session_ttl`. The cookies are signed with `cookie_secret`, else with a
 key Polo makes once and keeps in `polo.db`, so a restart signs nobody out, and with a stamp of each
 credential: a user's new password signs them out everywhere, and a token's cookies end with the token.
 
-The secrets (`tokens[].token`, `cookie_secret`, `oidc.client_secret`) may be written `${ENV_VAR}`: Polo
+The secrets (`tokens[].token`, `users[].password_hash`, `cookie_secret`, `oidc.client_secret`) may be written `${ENV_VAR}`: Polo
 reads them from its environment, and leaves those variables out of the commands of the sessions (see
 [Secrets](#secrets)).
 
@@ -143,6 +166,10 @@ reads them from its environment, and leaves those variables out of the commands 
 | `tokens[].name` | string | required | Who the token is: the name shown for what it does. |
 | `tokens[].token` | string | required | 16 characters at least. |
 | `tokens[].role` | string | `builder` | `admin`, `builder` or `viewer`. With an admin token, Polo offers no setup code. |
+| `users` | list | | People who sign in with a name and a password, next to the users of `polo.db`. |
+| `users[].name` | string | required | What they sign in with: 1 to 64 characters, unique without regard to case. |
+| `users[].password_hash` | string | required | An argon2id hash in the PHC format, as `polo hash-password` prints it. May be `${ENV_VAR}`. |
+| `users[].role` | string | `builder` | `admin`, `builder` or `viewer`. With an admin, Polo offers no setup code. |
 | `oidc` | object | | Signs people in with an identity provider (Google, Keycloak, GitLab…). |
 | `oidc.issuer` | string | required | The issuer URL; Polo discovers the provider from it. |
 | `oidc.client_id` | string | required | |
@@ -167,6 +194,10 @@ global:
       - name: ci
         token: ${POLO_CI_TOKEN}
         role: builder
+    users:
+      - name: simone
+        password_hash: $argon2id$v=19$m=19456,t=2,p=1$c29tZXNhbHRzb21lc2FsdA$3wB2…   # polo hash-password
+        role: admin
     oidc:
       issuer: https://accounts.google.com
       client_id: polo
@@ -583,7 +614,7 @@ The variables are the session's: they are reset when a failed session is started
 `${ENV_VAR}` reads a value from Polo's environment. It works only where the configuration takes a
 secret, written as the whole value:
 
-- `global.auth.tokens[].token`, `global.auth.cookie_secret`, `global.auth.oidc.client_secret`;
+- `global.auth.tokens[].token`, `global.auth.users[].password_hash`, `global.auth.cookie_secret`, `global.auth.oidc.client_secret`;
 - `global.webhooks.github.secret`, `global.webhooks.gitlab.secret`;
 - `applications[].credentials.password`.
 
@@ -615,6 +646,7 @@ A v1 configuration works in v2 as it is. These answers differ, on purpose:
 | What | v1 | v2 | What to do |
 |---|---|---|---|
 | Sign-in | None: Polo is open to everybody | Polo prints a setup code in its log, and stays open until it is used: once the [first admin](#sign-in-auth) exists, it asks for a sign-in | Nothing, to stay open as before. To protect Polo, create the admin with the code. |
+| `polo help`, `polo users …`, `polo hash-password` | Started the server (arguments were ignored) | Commands that manage the users | Nothing: any other arguments still start the server. |
 | A relative `sessions_folder` | In the working directory (`/` under launchd) | In the executable's folder | Nothing: a folder v1 left in the working directory stays in use, with a warning, until it is moved to the executable's folder (or `sessions_folder` names it with an absolute path). |
 | `${VAR}` in a command's [`environment`](#commands) | Passed as written | Polo's variable (empty when unset) | Write `$${VAR}` to pass the text `${VAR}` as before. |
 | A request that is not a browser's (no `text/html` in `Accept`) to a session still starting, through its cookie or the main branch | `307` to the build page | `503` with `Retry-After` | Try again after `Retry-After`, or ask with `Accept: text/html` for the build page. Smart URLs, permalinks, forward links and subdomains still redirect. |

@@ -91,7 +91,7 @@ type sqliteDatabase struct {
 // NewDB opens (creating it if needed) the database in folder, migrating the
 // sessions of a Badger database left by an earlier version
 func NewDB(folder string, log logging.Logger) Database {
-	database, found, err := openSQLite("file:" + filepath.Join(folder, databaseFile) + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
+	database, found, err := openSQLite(fileDSN(folder))
 	if err != nil {
 		log.Panicf("Error while opening database: %s", err.Error())
 	}
@@ -102,6 +102,25 @@ func NewDB(folder string, log logging.Logger) Database {
 	}
 	migrateBadger(filepath.Join(folder, "db"), database, log)
 	return database
+}
+
+// OpenDB opens the database of the Polo of folder for the commands (polo users): Polo must have
+// made it already, and the sessions of a Badger database are left for Polo to migrate
+func OpenDB(folder string) (Database, error) {
+	if _, err := os.Stat(filepath.Join(folder, databaseFile)); err != nil {
+		return nil, fmt.Errorf("no %s in %s: start Polo there once, or name its folder with --folder", databaseFile, folder)
+	}
+	database, _, err := openSQLite(fileDSN(folder))
+	if err != nil {
+		return nil, err
+	}
+	return database, nil
+}
+
+// fileDSN is the database of folder; Polo and the commands may write it at once (WAL, and up
+// to 5 seconds of waiting)
+func fileDSN(folder string) string {
+	return "file:" + filepath.Join(folder, databaseFile) + "?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)"
 }
 
 // NewMemoryDB returns a database living in memory only (tests use it)

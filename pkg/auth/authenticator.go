@@ -55,6 +55,13 @@ type Authenticator struct {
 	database storage.Database
 	users    *Users
 	setup    setupCode
+	limits   *limiter
+	// clientAddress reads who sends a request (see limits.go)
+	clientAddress func(r *http.Request) string
+	// configured are the users of the configuration (global.auth.users), file the configuration
+	// file that has them (see configured.go)
+	configured []configuredUser
+	file       string
 	// public is publicKey of polo.db (see setup.go)
 	public atomic.Bool
 
@@ -74,7 +81,7 @@ var secretValue = utils.SecretValue
 // New checks the configuration, and reads the users and the keys of the database; an error
 // must stop Polo (it must not start open by mistake)
 func New(conf models.AuthConfiguration, database storage.Database, logger logging.Logger) (*Authenticator, error) {
-	a := &Authenticator{conf: conf, log: logger, database: database, users: NewUsers(database)}
+	a := &Authenticator{conf: conf, log: logger, database: database, users: NewUsers(database), limits: newLimiter()}
 	for i, t := range conf.Tokens {
 		value := secretValue(t.Token)
 		if t.Name == "" || len(value) < 16 {
@@ -85,6 +92,9 @@ func New(conf models.AuthConfiguration, database storage.Database, logger loggin
 			return nil, fmt.Errorf("global.auth.tokens[%d].role %q: use admin, builder or viewer", i, t.Role)
 		}
 		a.tokens = append(a.tokens, token{name: t.Name, hash: sha256.Sum256([]byte(value)), role: role})
+	}
+	if err := a.readConfiguredUsers(conf.Users); err != nil {
+		return nil, err
 	}
 	if o := conf.OIDC; o != nil {
 		if o.Issuer == "" || o.ClientID == "" || o.RedirectURL == "" {
@@ -125,7 +135,7 @@ func New(conf models.AuthConfiguration, database storage.Database, logger loggin
 // Enabled tells whether Polo asks for a sign-in: with tokens, OIDC or a user. It changes while
 // Polo runs: the first admin turns it on
 func (a *Authenticator) Enabled() bool {
-	return len(a.tokens) > 0 || a.conf.OIDC != nil || a.users.Count() > 0
+	return len(a.tokens) > 0 || len(a.configured) > 0 || a.conf.OIDC != nil || a.users.Count() > 0
 }
 
 // PublicByDefault tells whether the applications without an access of their own are open to
@@ -314,6 +324,10 @@ func (a *Authenticator) credential(who string) (*Identity, string) {
 				return &Identity{Who: who, Name: t.name, Role: t.role}, ""
 			}
 		}
+	case "y":
+		if user, ok := a.configuredUser(name); ok {
+			return &Identity{Who: who, Name: user.name, Role: user.role}, user.stamp()
+		}
 	case "o":
 		if role, ok := a.oidcRole(name); ok {
 			return &Identity{Who: who, Name: name, Role: role}, ""
@@ -345,9 +359,17 @@ func (a *Authenticator) byToken(value string) *Identity {
 }
 
 // byPassword is the user with that name and password, with their stamp; nil (after as long as
-// a password checked) when there is none
+// a password checked) when there is none. A user of polo.db wins over one of the configuration
 func (a *Authenticator) byPassword(name string, password string) (*Identity, string) {
 	user, ok := a.users.ByName(name)
+	if !ok {
+		if configured, ok := a.configuredUser(name); ok {
+			if !checkPassword(configured.hash, password) {
+				return nil, ""
+			}
+			return &Identity{Who: configured.ref(), Name: configured.name, Role: configured.role}, configured.stamp()
+		}
+	}
 	if !ok || user.PasswordHash == "" {
 		dummyCheck(password)
 		return nil, ""

@@ -69,11 +69,17 @@ func normalizeCode(code string) string {
 	}, strings.ToUpper(code))
 }
 
-// admins is how many admins may sign in: users, and tokens with the role
+// admins is how many admins may sign in: users (of polo.db and of the configuration), and
+// tokens with the role
 func (a *Authenticator) admins() int {
 	admins := a.users.Admins()
 	for _, t := range a.tokens {
 		if t.role == Admin {
+			admins++
+		}
+	}
+	for _, user := range a.ConfiguredUsers() {
+		if user.Role == Admin {
 			admins++
 		}
 	}
@@ -103,7 +109,7 @@ func (a *Authenticator) OfferSetup(folder string, publicURL string) {
 func (a *Authenticator) setupActive() bool {
 	a.setup.mutex.Lock()
 	defer a.setup.mutex.Unlock()
-	return a.setup.hash != nil
+	return a.setup.hash != nil && a.admins() == 0
 }
 
 // setupAdmin is POST /_polo_/auth/setup (code, name, password; public: "true" to keep the
@@ -118,18 +124,26 @@ func (a *Authenticator) setupAdmin(w http.ResponseWriter, r *http.Request) {
 	fail := func(status int, reason string) {
 		writeJSON(w, status, map[string]string{"message": "Setup failed", "reason": reason})
 	}
+	address := a.address(r)
+	if wait := a.limits.wait(address, "setup"); wait > 0 {
+		a.limited(w, r, wait, "", true)
+		return
+	}
 	a.setup.mutex.Lock()
 	defer a.setup.mutex.Unlock()
-	if a.setup.hash == nil {
+	// An admin made meanwhile (polo users add) ends the setup
+	if a.setup.hash == nil || a.admins() > 0 {
 		fail(http.StatusConflict, "done")
 		return
 	}
 	given := sha256.Sum256([]byte(normalizeCode(r.PostFormValue("code"))))
 	if subtle.ConstantTimeCompare(given[:], a.setup.hash[:]) != 1 {
-		a.log.Warnf("Setup: a wrong code")
+		a.limits.failed(address, "setup")
+		a.log.Warnf("Setup: a wrong code from %s", address)
 		fail(http.StatusUnauthorized, "invalid_code")
 		return
 	}
+	a.limits.succeeded(address, "setup")
 	name, password := strings.TrimSpace(r.PostFormValue("name")), r.PostFormValue("password")
 	if CheckNameRules(name) != nil {
 		fail(http.StatusBadRequest, "invalid_name")

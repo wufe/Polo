@@ -16,6 +16,7 @@ const failures: Record<string, string> = {
     unverified : 'The sign-in could not be verified. Try again.',
     no_email   : 'The identity provider sent no verified e-mail address.',
     not_allowed: 'This account may not use this Polo.',
+    too_many   : 'Too many attempts: wait a moment, then try again.',
 };
 
 // What a failed setup answers (reason)
@@ -27,6 +28,7 @@ const setupFailures: Record<string, string> = {
     done         : 'Polo has its admin already: sign in.',
     failed       : 'The admin could not be created: Polo’s log says why.',
     mismatch     : 'The two passwords differ.',
+    too_many     : 'Too many attempts: wait a moment, then try again.',
 };
 
 type TStatus = 'idle' | 'checking' | 'ok' | 'error';
@@ -122,6 +124,8 @@ const Submit = ({ status, empty, label }: { status: TStatus; empty: boolean; lab
 function useForm() {
     const [status, setStatus] = useState<TStatus>('idle');
     const [shake, setShake] = useState(0);
+    // Why Polo refused the last attempt (too_many: it has to wait)
+    const [refusal, setRefusal] = useState<string | null>(null);
     const send = async (path: string, form: Record<string, string>, refused: (reason: string) => void) => {
         if (status === 'checking' || status === 'ok') return;
         setStatus('checking');
@@ -133,9 +137,10 @@ function useForm() {
         }
         setStatus('error');
         setShake(s => s + 1);
+        setRefusal(reason ?? 'failed');
         refused(reason ?? 'failed');
     };
-    return { status, setStatus, shake, send };
+    return { status, setStatus, shake, send, refusal };
 }
 
 /**
@@ -181,7 +186,7 @@ export const SignInPage = () => {
 const PasswordForm = ({ next, failed }: { next: string; failed: boolean }) => {
     const [name, setName] = useState('');
     const [password, setPassword] = useState('');
-    const { status, setStatus, shake, send } = useForm();
+    const { status, setStatus, shake, send, refusal } = useForm();
     const nameInput = useRef<HTMLInputElement>(null);
     const passwordInput = useRef<HTMLInputElement>(null);
     useEffect(() => { setTimeout(() => nameInput.current?.focus(), 50); }, []);
@@ -204,7 +209,7 @@ const PasswordForm = ({ next, failed }: { next: string; failed: boolean }) => {
             disabled={busy} error={error} ok={status === 'ok'} shake={shake} autoComplete="username" inputRef={nameInput} />
         <Field id="polo-password" label="Password" icon={<IconLock className="icon si-key" />} value={password} onChange={change(setPassword)}
             disabled={busy} error={error} ok={status === 'ok'} shake={shake} secret autoComplete="current-password" inputRef={passwordInput} />
-        {error && <span role="alert" className="si-error"><IconAlertCircle className="icon" />{failures.password}</span>}
+        {error && <span role="alert" className="si-error"><IconAlertCircle className="icon" />{refusal === 'too_many' ? failures.too_many : failures.password}</span>}
         <Submit status={status} empty={empty} label="Sign in" />
     </form>;
 };
@@ -212,7 +217,7 @@ const PasswordForm = ({ next, failed }: { next: string; failed: boolean }) => {
 /** TokenForm signs in with an access token (global.auth.tokens) */
 const TokenForm = ({ next, failed, focus }: { next: string; failed: boolean; focus: boolean }) => {
     const [token, setToken] = useState('');
-    const { status, setStatus, shake, send } = useForm();
+    const { status, setStatus, shake, send, refusal } = useForm();
     const input = useRef<HTMLInputElement>(null);
     useEffect(() => { if (focus) setTimeout(() => input.current?.focus(), 50); }, [focus]);
     useEffect(() => { if (failed) setStatus('error'); }, [failed]);
@@ -231,7 +236,7 @@ const TokenForm = ({ next, failed, focus }: { next: string; failed: boolean; foc
         <Field id="polo-token" label="Access token" icon={<IconKey className="icon si-key" />} value={token}
             onChange={value => { setToken(value); if (error) setStatus('idle'); }} disabled={status === 'checking' || status === 'ok'}
             error={error} ok={status === 'ok'} shake={shake} secret autoComplete="current-password" placeholder="polo_••••••••••••" inputRef={input} />
-        {error && <span role="alert" className="si-error"><IconAlertCircle className="icon" />{failures.token}</span>}
+        {error && <span role="alert" className="si-error"><IconAlertCircle className="icon" />{refusal === 'too_many' ? failures.too_many : failures.token}</span>}
         <Submit status={status} empty={empty} label="Sign in" />
     </form>;
 };

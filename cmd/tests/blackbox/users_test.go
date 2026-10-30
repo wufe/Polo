@@ -6,10 +6,12 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wufe/polo/internal/polotest"
 )
@@ -152,5 +154,70 @@ func TestTheSetupIsOfferedNextToTokens(t *testing.T) {
 	}
 	if r := e.polo.Get("/_polo_/api/status", "Authorization", "Bearer "+builderToken); r.StatusCode != http.StatusOK {
 		t.Fatalf("builder token after the setup: %d", r.StatusCode)
+	}
+}
+
+// poloCommand runs a command of the polo binary (polo users …, polo hash-password), the
+// password on its input
+func poloCommand(t *testing.T, input string, args ...string) string {
+	t.Helper()
+	binary, _ := polotest.Binaries(t)
+	cmd := exec.Command(binary, args...)
+	cmd.Stdin = strings.NewReader(input)
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("polo %s: %v\n%s", strings.Join(args, " "), err, out)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// The users of the configuration sign in with the hash polo hash-password printed; polo users add
+// adds one while Polo runs; failed sign-ins slow down
+func TestUsersOfTheConfigurationAndTheCommands(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "users and the commands are new in v2")
+	hash := poloCommand(t, adminPassword+"\n", "hash-password")
+	// The token lets the helpers in
+	e := startEnv(t, envOptions{auth: []string{"Authorization", "Bearer " + builderToken}, globalExtra: []string{
+		"auth:",
+		"  tokens:",
+		"    - name: ci",
+		"      token: " + builderToken,
+		"  users:",
+		"    - name: simone",
+		"      password_hash: " + hash,
+		"      role: admin",
+	}})
+	if _, err := os.Stat(filepath.Join(e.polo.Home, "setup-code")); !os.IsNotExist(err) {
+		t.Fatal("a setup code, with an admin in the configuration")
+	}
+	signIn := func(name string, password string) *polotest.Response {
+		return postForm(e, "/_polo_/auth/password", url.Values{"name": {name}, "password": {password}})
+	}
+	admin := sessionCookie(t, signIn("simone", adminPassword))
+	if me := asObject(t, result(t, e.polo.Get("/_polo_/auth/me", "Cookie", admin))); me["role"] != "admin" {
+		t.Fatalf("me = %v", me)
+	}
+
+	out := poloCommand(t, "a password for bob\n", "users", "add", "bob", "--role", "viewer", "--folder", e.polo.Home)
+	if !strings.Contains(out, "bob added (viewer)") {
+		t.Fatalf("users add: %s", out)
+	}
+	// Polo reads polo.db again within 10 seconds
+	time.Sleep(11 * time.Second)
+	bob := sessionCookie(t, signIn("bob", "a password for bob"))
+	if me := asObject(t, result(t, e.polo.Get("/_polo_/auth/me", "Cookie", bob))); me["role"] != "viewer" {
+		t.Fatalf("bob = %v", me)
+	}
+	if out := poloCommand(t, "", "users", "list", "--folder", e.polo.Home); !strings.Contains(out, "bob") || strings.Contains(out, "simone") {
+		t.Fatalf("users list (polo.db only): %s", out)
+	}
+
+	for range 5 {
+		signIn("simone", "not the password")
+	}
+	r := signIn("simone", adminPassword)
+	if r.StatusCode != http.StatusTooManyRequests || r.Header.Get("Retry-After") == "" || !strings.Contains(string(r.Body), "too_many") {
+		t.Fatalf("after 5 failures: %d %v %s", r.StatusCode, r.Header, r.Body)
 	}
 }

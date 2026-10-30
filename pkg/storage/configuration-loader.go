@@ -119,6 +119,9 @@ func unmarshalConfigurations(files []string, applicationBuilder *models.Applicat
 		}
 	}
 
+	if len(globalFiles) > 0 {
+		rootConfiguration.GlobalFile = globalFiles[len(globalFiles)-1]
+	}
 	if len(globalFiles) > 1 {
 		logger.Warnf("global: is in %d files (%s): it does not merge, the last one read (%s) replaces the others whole",
 			len(globalFiles), strings.Join(globalFiles, ", "), globalFiles[len(globalFiles)-1])

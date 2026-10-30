@@ -62,6 +62,31 @@ func isTrusted(remoteAddr string, trusted []netip.Prefix) bool {
 	return false
 }
 
+// ClientAddress is the address of who sent the request: from X-Forwarded-For when a trusted
+// proxy sent it (the last address in it that is not a trusted proxy: the ones before it, the
+// client could have written), else the connection's
+func (h *Handler) ClientAddress(r *http.Request) string {
+	address := r.RemoteAddr
+	if host, _, err := net.SplitHostPort(address); err == nil {
+		address = host
+	}
+	if !isTrusted(r.RemoteAddr, h.trusted) {
+		return address
+	}
+	forwarded := strings.Split(strings.Join(r.Header.Values("X-Forwarded-For"), ","), ",")
+	for i := len(forwarded) - 1; i >= 0; i-- {
+		hop := strings.TrimSpace(forwarded[i])
+		if hop == "" {
+			continue
+		}
+		address = hop
+		if !isTrusted(hop, h.trusted) {
+			break
+		}
+	}
+	return address
+}
+
 // setForwardedHeaders tells the session where the request comes from, as reverse proxies do:
 // the X-Forwarded-* headers set by a trusted proxy in front of Polo are kept (and completed),
 // those sent by anybody else are replaced by what Polo sees. The proxy then appends the

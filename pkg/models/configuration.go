@@ -18,6 +18,8 @@ var (
 type RootConfiguration struct {
 	Global                    GlobalConfiguration
 	ApplicationConfigurations []*ApplicationConfiguration `yaml:"applications"`
+	// GlobalFile is the file Global was read from ("" when none has a global section)
+	GlobalFile string `yaml:"-" json:"-"`
 }
 
 type GlobalConfiguration struct {
@@ -73,6 +75,9 @@ type MCPConfiguration struct {
 type AuthConfiguration struct {
 	// Tokens are API keys (CI): "Authorization: Bearer <token>", or pasted in the sign-in page
 	Tokens []AuthToken `yaml:"tokens"`
+	// Users sign in with a name and a password, next to the users of polo.db (which win on the
+	// same name); their hashes are written by a person (polo hash-password)
+	Users []AuthUser `yaml:"users"`
 	// OIDC signs people in with an identity provider (Google, Keycloak, GitLab…)
 	OIDC *OIDCConfiguration `yaml:"oidc"`
 	// CookieSecret signs the sign-in cookie (default: random, so a restart signs everybody out)
@@ -97,6 +102,9 @@ func (g GlobalConfiguration) SecretVariables() []string {
 	for _, token := range g.Auth.Tokens {
 		secrets = append(secrets, token.Token)
 	}
+	for _, user := range g.Auth.Users {
+		secrets = append(secrets, user.PasswordHash)
+	}
 	if g.Auth.OIDC != nil {
 		secrets = append(secrets, g.Auth.OIDC.ClientSecret)
 	}
@@ -120,6 +128,14 @@ type AuthToken struct {
 	Role string `yaml:"role"`
 }
 
+type AuthUser struct {
+	Name string `yaml:"name"`
+	// PasswordHash is argon2id in the PHC format ($argon2id$v=19$m=…,t=…,p=…$salt$hash)
+	PasswordHash string `yaml:"password_hash"`
+	// Role is admin, builder (the default) or viewer
+	Role string `yaml:"role"`
+}
+
 type OIDCConfiguration struct {
 	Issuer       string `yaml:"issuer"`
 	ClientID     string `yaml:"client_id"`
@@ -135,9 +151,9 @@ type OIDCConfiguration struct {
 	ProviderName string `yaml:"provider_name"`
 }
 
-// Enabled tells whether Polo asks for a sign-in
+// Enabled tells whether the configuration asks for a sign-in (the users of polo.db may too)
 func (a *AuthConfiguration) Enabled() bool {
-	return len(a.Tokens) > 0 || a.OIDC != nil
+	return len(a.Tokens) > 0 || len(a.Users) > 0 || a.OIDC != nil
 }
 
 // SubdomainsConfiguration routes requests by their host: with a domain set,

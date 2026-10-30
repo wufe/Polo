@@ -71,8 +71,14 @@ func (a *Authenticator) tokenLogin(w http.ResponseWriter, r *http.Request) {
 	// The sign-in page asks for JSON; a plain form gets redirects
 	page := strings.Contains(r.Header.Get("Accept"), "application/json")
 	next := a.safeNext(r, r.PostFormValue("next"))
+	address := a.address(r)
+	if wait := a.limits.wait(address, "token"); wait > 0 {
+		a.limited(w, r, wait, next, page)
+		return
+	}
 	identity := a.byToken(strings.TrimSpace(r.PostFormValue("token")))
 	if identity == nil {
+		a.limits.failed(address, "token")
 		if page {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"message": "Sign in required", "reason": "invalid_token"})
 		} else {
@@ -80,6 +86,7 @@ func (a *Authenticator) tokenLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	a.limits.succeeded(address, "token")
 	a.finishSignIn(w, r, identity, "", next, page)
 }
 
@@ -92,8 +99,14 @@ func (a *Authenticator) passwordLogin(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, 64<<10)
 	page := strings.Contains(r.Header.Get("Accept"), "application/json")
 	next := a.safeNext(r, r.PostFormValue("next"))
-	identity, stamp := a.byPassword(strings.TrimSpace(r.PostFormValue("name")), r.PostFormValue("password"))
+	address, name := a.address(r), strings.TrimSpace(r.PostFormValue("name"))
+	if wait := a.limits.wait(address, name); wait > 0 {
+		a.limited(w, r, wait, next, page)
+		return
+	}
+	identity, stamp := a.byPassword(name, r.PostFormValue("password"))
 	if identity == nil {
+		a.limits.failed(address, name)
 		if page {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"message": "Sign in required", "reason": "invalid_password"})
 		} else {
@@ -101,6 +114,7 @@ func (a *Authenticator) passwordLogin(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
+	a.limits.succeeded(address, name)
 	a.finishSignIn(w, r, identity, stamp, next, page)
 }
 

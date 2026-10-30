@@ -2,6 +2,7 @@ package routing
 
 import (
 	"crypto/tls"
+	"net/http"
 	"net/http/httptest"
 	"testing"
 
@@ -119,6 +120,30 @@ func TestPreserveHost(t *testing.T) {
 		_, r = forward(nil, r)
 		if r.Host != c.want {
 			t.Errorf("forward %s: Host %q, want %q", c.path, r.Host, c.want)
+		}
+	}
+}
+
+func TestClientAddressTrustsOnlyTheTrustedProxies(t *testing.T) {
+	h := &Handler{trusted: trustedProxies(nil, nil)}
+	for _, c := range []struct{ remote, forwarded, want string }{
+		{"203.0.113.7:1234", "", "203.0.113.7"},
+		// Not a proxy: what it says is not read
+		{"203.0.113.7:1234", "198.51.100.1", "203.0.113.7"},
+		// Caddy on this host
+		{"127.0.0.1:5555", "198.51.100.1", "198.51.100.1"},
+		// The client wrote an address before its own: the last one not trusted counts
+		{"127.0.0.1:5555", "6.6.6.6, 198.51.100.1", "198.51.100.1"},
+		{"127.0.0.1:5555", "198.51.100.1, 10.0.0.2", "198.51.100.1"},
+		{"127.0.0.1:5555", "", "127.0.0.1"},
+	} {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.RemoteAddr = c.remote
+		if c.forwarded != "" {
+			r.Header.Set("X-Forwarded-For", c.forwarded)
+		}
+		if got := h.ClientAddress(r); got != c.want {
+			t.Errorf("%s with %q: %s, want %s", c.remote, c.forwarded, got, c.want)
 		}
 	}
 }

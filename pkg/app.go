@@ -169,6 +169,8 @@ func NewApp(options AppOptions) *App {
 	})
 	// The applications that are not public (access) ask for a sign-in once routed
 	routingHandler.WithAuth(authenticator.Enabled, authenticator.PublicByDefault, authenticator.Challenge)
+	// The limits on sign-in attempts count by client address; promoted users leave this file
+	authenticator.WithClientAddress(routingHandler.ClientAddress).WithConfigurationFile(configuration.GlobalFile)
 	restHandler := rest.NewHandler(environment, staticService, routingHandler, proxyHandler, queryService, requestService, graphService, notesService, hub, health, authenticator, logger)
 	webhooks.NewHandler(configuration.Global.Webhooks, applicationStorage, sessionStorage, mediator, logger).Register(restHandler.Router)
 	if configuration.Global.MCP.Enabled {
