@@ -91,7 +91,7 @@ INFO  No admin yet: create one at http://127.0.0.1:8888/_polo_/auth/setup with t
 
 Whoever has the code creates the first admin there, with a name and a password. From then on Polo asks
 for a sign-in: the users of Polo with their name and password, CI with tokens, people with an identity
-provider (OIDC). Admins manage the applications and the users at `/_polo_/admin`, and everybody changes their own password at
+provider (OIDC). Admins manage the applications, Polo's own options and the users at `/_polo_/admin`, and everybody changes their own password at
 `/_polo_/account`. A lost password is reset on the machine Polo runs on: `polo users reset-password
 <name>` (`polo users add <name> --role admin` adds an admin). See [Sign-in](docs/configuration.md#sign-in-auth).
 

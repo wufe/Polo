@@ -62,7 +62,9 @@ of Polo:
 
 Admins change the configuration from the manager's administration, which writes the files: Polo edits
 them as YAML nodes, so what a change does not touch stays as written, comments included (in Polo's
-layout: two spaces). Its API, for admins only:
+layout: two spaces). Its Applications page edits the applications, its Server page the options of
+[`global:`](#global) (the rest of the section, such as `auth` and `webhooks`, it shows as written, secrets
+hidden). Its API, for admins only:
 
 | Endpoint | What it does |
 |---|---|

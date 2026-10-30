@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { TConfigurationValue } from '@polo/common/api/configuration';
 import { get, same } from './draft';
 
@@ -6,7 +6,8 @@ import { get, same } from './draft';
 export interface IFieldDefinition {
     path     : string;
     label    : string;
-    kind     : 'bool' | 'num' | 'text';
+    /** list: strings, written in one input separated by commas */
+    kind     : 'bool' | 'num' | 'text' | 'list';
     /** What Polo uses when the file leaves it out (the API's defaults when not given) */
     def?     : TConfigurationValue;
     help?    : string;
@@ -31,7 +32,28 @@ export interface IFormState {
 }
 
 const shown = (value: TConfigurationValue, unit?: string) =>
-    value === true ? 'on' : value === false ? 'off' : value === undefined || value === null || value === '' ? '—' : `${value}${unit ? ` ${unit}` : ''}`;
+    value === true ? 'on' : value === false ? 'off' : value === undefined || value === null || value === '' ? '—'
+        : Array.isArray(value) ? value.join(', ') || 'none' : `${value}${unit ? ` ${unit}` : ''}`;
+
+const items = (text: string) => text.split(',').map(item => item.trim()).filter(Boolean);
+
+/** ListInput keeps what is typed (a comma being written) and gives the list it reads; empty is unset */
+const ListInput = ({ value, placeholder, label, onChange }: {
+    value: TConfigurationValue; placeholder: string; label: string; onChange: (value: TConfigurationValue) => void;
+}) => {
+    const list: string[] = Array.isArray(value) ? value.map(String) : [];
+    const [text, setText] = useState(list.join(', '));
+    // A change from elsewhere (Use default, Discard) shows the list again
+    useEffect(() => {
+        if (!same(items(text), list)) setText(list.join(', '));
+    }, [JSON.stringify(list)]);
+    return <input className="ad-input ap-text" value={text} spellCheck={false} aria-label={label} placeholder={placeholder}
+        onChange={e => {
+            setText(e.target.value);
+            const next = items(e.target.value);
+            onChange(next.length ? next : undefined);
+        }} />;
+};
 
 /** defaultOf is what Polo uses for a field the file leaves out */
 export const defaultOf = (field: IFieldDefinition, defaults: TConfigurationValue) => field.def !== undefined ? field.def : get(defaults, field.path);
@@ -57,6 +79,8 @@ export const Field = ({ field, state }: { field: IFieldDefinition; state: IFormS
                 aria-label={field.label} onChange={e => set(e.target.value === '' ? undefined : Number(e.target.value))} />
             {field.unit && <span className="ap-unit">{field.unit}</span>}
         </div>;
+    } else if (field.kind === 'list') {
+        control = <ListInput value={value} label={field.label} placeholder={Array.isArray(def) ? def.join(', ') : ''} onChange={set} />;
     } else {
         control = <input className="ad-input ap-text" value={isSet ? value ?? '' : ''} spellCheck={false} aria-label={field.label}
             placeholder={def === undefined || def === null ? '' : String(def)}

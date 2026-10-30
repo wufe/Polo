@@ -226,3 +226,7 @@ button.ap-variable:hover { color: var(--text); }
 @media (max-width: 900px) {
     .ap-list { max-width: none; border-right: none; border-bottom: 1px solid var(--line); padding-bottom: 22px; }
 }
+
+/* The server (the design's Server view): the global section, the same form without the list of files */
+.sv-tools { display: flex; justify-content: flex-end; margin-top: 18px; }
+.sv-tools .ap-only { margin-bottom: 0; }

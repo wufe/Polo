@@ -2,20 +2,21 @@ import React, { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { IMe } from '@polo/common/state/me';
 import {
-    IconApps, IconGitBranch, IconKey, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLogout, IconUsers, PoloMark, TIcon,
+    IconApps, IconGitBranch, IconKey, IconLayoutSidebarLeftCollapse, IconLayoutSidebarLeftExpand, IconLogout, IconServerCog, IconUsers, PoloMark, TIcon,
 } from './icons';
 import { initials } from './model';
 
 const collapsedKey = 'polo-home-nav';
 
 /** Where the sidebar leads (the administration is for admins) */
-export type TNavPlace = 'sessions' | 'applications' | 'users' | 'access' | 'account';
+export type TNavPlace = 'sessions' | 'applications' | 'server' | 'users' | 'access' | 'account';
 
 type TItem = { place: TNavPlace; icon: TIcon; label: string; to: string };
 
 const main: TItem[] = [{ place: 'sessions', icon: IconGitBranch, label: 'Sessions', to: '/_polo_/' }];
 const administration: TItem[] = [
     { place: 'applications', icon: IconApps, label: 'Applications', to: '/_polo_/admin/applications' },
+    { place: 'server', icon: IconServerCog, label: 'Server', to: '/_polo_/admin/server' },
     { place: 'users', icon: IconUsers, label: 'Users', to: '/_polo_/admin/users' },
     { place: 'access', icon: IconKey, label: 'Access', to: '/_polo_/admin/access' },
 ];

@@ -68,3 +68,23 @@ export const patchApplicationConfigurationAPI = (name: string, patch: IPatchOper
         { 'If-Match': `"${version}"` });
 export const addApplicationConfigurationAPI = (file: string, application: TConfigurationValue) =>
     request<IApplicationConfiguration>('POST', '/_polo_/api/configuration/applications', { file, application });
+
+/** The global section, as an application's: restart says the file differs from what Polo runs with */
+export interface IGlobalConfiguration {
+    /** The file of the global section, or the one a change would write it in ("" without any file) */
+    path     : string;
+    file     : string;
+    version  : string;
+    /** The files with a global section: the last one replaces the others whole */
+    files    : string[];
+    set      : TConfigurationValue;
+    effective: TConfigurationValue | null;
+    defaults : TConfigurationValue;
+    yaml     : string;
+    warnings : string[];
+    restart  : boolean;
+}
+
+export const retrieveGlobalConfigurationAPI = () => request<IGlobalConfiguration>('GET', '/_polo_/api/configuration/global');
+export const patchGlobalConfigurationAPI = (patch: IPatchOperation[], version: string) =>
+    request<IGlobalConfiguration>('PATCH', '/_polo_/api/configuration/global', patch, { 'If-Match': `"${version}"` });
