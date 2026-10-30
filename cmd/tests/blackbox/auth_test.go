@@ -199,6 +199,14 @@ func TestVisitorsWatchASessionStart(t *testing.T) {
 			t.Fatalf("visitor GET session%s while starting: %d %s", path, r.StatusCode, r.Body)
 		}
 	}
+	// Of the session, its build: not where it runs, nor what its commands printed
+	seen := asObject(t, result(t, e.polo.Get("/_polo_/api/session/"+uuid)))
+	if seen["folder"] != "" || seen["target"] != "" || seen["port"] != float64(0) || len(asObject(t, seen["variables"])) != 0 || seen["checkout"] != "main" {
+		t.Fatalf("the session a visitor reads: %v", seen)
+	}
+	if whole := asObject(t, result(t, e.polo.Get("/_polo_/api/session/"+uuid, builder...))); whole["target"] == "" || whole["port"] == float64(0) {
+		t.Fatalf("the session a builder reads: %v", whole)
+	}
 	// Nothing else
 	for _, path := range []string{"/_polo_/api/status", "/_polo_/api/session/" + uuid + "/status", "/_polo_/api/session/" + uuid + "/metrics",
 		"/_polo_/api/events", "/_polo_/api/application/app/graph"} {

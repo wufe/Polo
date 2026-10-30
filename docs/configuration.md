@@ -461,6 +461,8 @@ roles:
 
 A role the application names replaces, there, what `global.auth.roles` (or the default) gives it; the
 roles it does not name keep theirs. A branch rule's roles replace the application's the same way.
+Who may not read the manager (visitors, an API key without `manager`) reads of a session its build
+only: its `target`, `port`, `folder`, `variables` and `integrations` come empty.
 **Defaults**: `builder` may everything, `viewer` `use`, `watch`, `helper`, `logs` and `read_notes`,
 `anonymous` nothing (`use` and `watch` when the setup kept the applications open); `admin` may everything, always (it cannot be configured). Anonymous may not write,
 answer, resolve or delete notes (a note is signed by who wrote it). The manager (its status, events and
