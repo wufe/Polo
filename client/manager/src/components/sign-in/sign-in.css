@@ -201,3 +201,6 @@
 .si-check small { display: block; margin-top: 3px; font-size: 13px; color: #8b828b; }
 .si-link { margin-top: -12px; font-size: 13px; color: #a199a1; text-decoration: underline; text-underline-offset: 3px; }
 .si-link:hover { color: #f2f0f2; }
+
+/* A temporary password: the user chooses one of their own */
+.si-note { font-size: 14px; line-height: 1.5; color: #dcd7dc; }

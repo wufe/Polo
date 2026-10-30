@@ -23,6 +23,7 @@ func (h *Handler) registerUsers(router *httprouter.Router, authenticator *auth.A
 	router.DELETE("/_polo_/api/users/:id", h.admins(h.deleteUser(authenticator)))
 	// Signs the user out everywhere
 	router.DELETE("/_polo_/api/users/:id/sign-ins", h.admins(h.signOutUser(authenticator)))
+	router.DELETE("/_polo_/api/users/:id/sign-ins/:signin", h.admins(h.signOutBrowser(authenticator)))
 	router.POST("/_polo_/api/configured-users/:name/promote", h.admins(h.promoteUser(authenticator)))
 	// Signs everybody out (the admin who asks stays)
 	router.DELETE("/_polo_/api/sign-ins", h.admins(h.signOutEverybody(authenticator)))
@@ -167,6 +168,27 @@ type UserResponseObject struct {
 	Disabled  bool      `json:"disabled"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
+	// LastSeenAt is their last request with a cookie (null: never)
+	LastSeenAt *time.Time `json:"lastSeenAt"`
+	// TemporaryPassword: an admin chose it, they choose another at their next sign-in
+	TemporaryPassword bool       `json:"temporaryPassword"`
+	DisabledAt        *time.Time `json:"disabledAt"`
+	// CreatedBy is the admin who added them ("" when Polo or a command did)
+	CreatedBy         string     `json:"createdBy"`
+	PasswordChangedAt *time.Time `json:"passwordChangedAt"`
+	// Browsers are the browsers they are signed in with
+	Browsers []BrowserResponseObject `json:"browsers"`
+}
+
+// BrowserResponseObject is a browser a user is signed in with
+type BrowserResponseObject struct {
+	ID         string    `json:"id"`
+	UserAgent  string    `json:"userAgent"`
+	Address    string    `json:"address"`
+	SignedInAt time.Time `json:"signedInAt"`
+	LastSeenAt time.Time `json:"lastSeenAt"`
+	// Current is the browser that asks
+	Current bool `json:"current"`
 }
 
 // ConfiguredUserResponseObject is a user of the configuration (global.auth.users)
@@ -194,7 +216,31 @@ type PromotedResponseObject struct {
 }
 
 func userObject(user storage.UserRecord) UserResponseObject {
-	return UserResponseObject{ID: user.ID, Name: user.Name, Role: user.Role, Disabled: user.Disabled, CreatedAt: user.CreatedAt, UpdatedAt: user.UpdatedAt}
+	return UserResponseObject{
+		ID: user.ID, Name: user.Name, Role: user.Role, Disabled: user.Disabled, CreatedAt: user.CreatedAt, UpdatedAt: user.UpdatedAt,
+		LastSeenAt: timeOrNil(user.LastSeenAt), TemporaryPassword: user.TemporaryPassword, DisabledAt: timeOrNil(user.DisabledAt),
+		CreatedBy: user.CreatedBy, PasswordChangedAt: timeOrNil(user.PasswordChangedAt), Browsers: []BrowserResponseObject{},
+	}
+}
+
+// signedInUserObject is a user with the browsers they are signed in with
+func signedInUserObject(authenticator *auth.Authenticator, r *http.Request, user storage.UserRecord) UserResponseObject {
+	object := userObject(user)
+	current := ""
+	if identity := auth.FromRequest(r); identity != nil {
+		current = identity.SignIn
+	}
+	for _, signIn := range authenticator.SignInsOf(user) {
+		object.Browsers = append(object.Browsers, BrowserResponseObject{
+			ID: signIn.ID, UserAgent: signIn.UserAgent, Address: signIn.Address, SignedInAt: signIn.CreatedAt, LastSeenAt: signIn.LastSeenAt,
+			Current: signIn.ID == current,
+		})
+		if object.LastSeenAt == nil || signIn.LastSeenAt.After(*object.LastSeenAt) {
+			seen := signIn.LastSeenAt
+			object.LastSeenAt = &seen
+		}
+	}
+	return object
 }
 
 // admins lets only admins through
@@ -216,7 +262,7 @@ func (h *Handler) refuse(w http.ResponseWriter, err error) {
 		write(h.r.BuildResponse(response_builder.ResponseObjectWithFailingReason{ResponseObject: response_builder.ResponseObject{Message: message}, Reason: reason}, status))
 	}
 	switch {
-	case errors.Is(err, auth.ErrNoUser), auth.IsNoKey(err):
+	case errors.Is(err, auth.ErrNoUser), errors.Is(err, auth.ErrNoSignIn), auth.IsNoKey(err):
 		write(h.r.NotFound())
 	case errors.Is(err, auth.ErrKeyName):
 		reason(http.StatusBadRequest, "invalid_key_name")
@@ -261,8 +307,9 @@ func role(value string) (auth.Role, error) {
 func (h *Handler) getUsers(authenticator *auth.Authenticator) httprouter.Handle {
 	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
 		result := UsersResponseObject{Users: []UserResponseObject{}, Configured: []ConfiguredUserResponseObject{}, ConfigurationFile: authenticator.ConfigurationFile()}
+		authenticator.PruneSignIns()
 		for _, user := range authenticator.Users().List() {
-			result.Users = append(result.Users, userObject(user))
+			result.Users = append(result.Users, signedInUserObject(authenticator, r, user))
 		}
 		for _, user := range authenticator.ConfiguredUsers() {
 			result.Configured = append(result.Configured, ConfiguredUserResponseObject{Name: user.Name, Role: string(user.Role)})
@@ -280,6 +327,8 @@ func (h *Handler) addUser(authenticator *auth.Authenticator) httprouter.Handle {
 			Name     string `json:"name"`
 			Password string `json:"password"`
 			Role     string `json:"role"`
+			// Temporary: they choose a password of their own at their first sign-in
+			Temporary bool `json:"temporary"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&input); err != nil {
 			h.r.Write(w)(h.r.BadRequest())
@@ -290,12 +339,16 @@ func (h *Handler) addUser(authenticator *auth.Authenticator) httprouter.Handle {
 			h.refuse(w, err)
 			return
 		}
-		user, err := authenticator.CreateUser(input.Name, input.Password, parsed)
+		createdBy := ""
+		if identity := auth.FromRequest(r); identity != nil {
+			createdBy = identity.Name
+		}
+		user, err := authenticator.CreateUser(input.Name, input.Password, parsed, input.Temporary, createdBy)
 		if err != nil {
 			h.refuse(w, err)
 			return
 		}
-		h.r.Write(w)(h.r.Ok(userObject(user)))
+		h.r.Write(w)(h.r.Ok(signedInUserObject(authenticator, r, user)))
 	}
 }
 
@@ -305,12 +358,16 @@ func (h *Handler) updateUser(authenticator *auth.Authenticator) httprouter.Handl
 			Role     *string `json:"role"`
 			Disabled *bool   `json:"disabled"`
 			Password *string `json:"password"`
+			// With a password: temporary (they choose another at their next sign-in), and
+			// signOut (their browsers are signed out)
+			Temporary bool `json:"temporary"`
+			SignOut   bool `json:"signOut"`
 		}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 64<<10)).Decode(&input); err != nil {
 			h.r.Write(w)(h.r.BadRequest())
 			return
 		}
-		change := auth.UserChange{Disabled: input.Disabled, Password: input.Password}
+		change := auth.UserChange{Disabled: input.Disabled, Password: input.Password, Temporary: input.Temporary, SignOut: input.SignOut}
 		if input.Role != nil {
 			parsed, err := role(*input.Role)
 			if err != nil {
@@ -324,9 +381,9 @@ func (h *Handler) updateUser(authenticator *auth.Authenticator) httprouter.Handl
 			h.refuse(w, err)
 			return
 		}
-		// Admins who change themselves stay signed in (with their role of now)
+		// Admins who sign themselves out stay signed in here
 		authenticator.StaySignedIn(w, r)
-		h.r.Write(w)(h.r.Ok(userObject(user)))
+		h.r.Write(w)(h.r.Ok(signedInUserObject(authenticator, r, user)))
 	}
 }
 
@@ -347,6 +404,21 @@ func (h *Handler) signOutUser(authenticator *auth.Authenticator) httprouter.Hand
 			return
 		}
 		authenticator.StaySignedIn(w, r)
+		h.r.Write(w)(h.r.Ok(nil))
+	}
+}
+
+func (h *Handler) signOutBrowser(authenticator *auth.Authenticator) httprouter.Handle {
+	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
+		user, ok := authenticator.Users().ByID(p.ByName("id"))
+		if !ok {
+			h.refuse(w, auth.ErrNoUser)
+			return
+		}
+		if err := authenticator.SignOutBrowser(user, p.ByName("signin")); err != nil {
+			h.refuse(w, err)
+			return
+		}
 		h.r.Write(w)(h.r.Ok(nil))
 	}
 }

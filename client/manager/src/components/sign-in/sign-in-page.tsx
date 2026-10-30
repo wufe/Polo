@@ -17,6 +17,7 @@ const failures: Record<string, string> = {
     no_email   : 'The identity provider sent no verified e-mail address.',
     not_allowed: 'This account may not use this Polo.',
     too_many   : 'Too many attempts: wait a moment, then try again.',
+    password_change: 'Your password was set by an admin: sign in with it, then choose one of your own.',
 };
 
 // What a failed setup answers (reason)
@@ -182,28 +183,72 @@ export const SignInPage = () => {
     </Frame>;
 };
 
-/** PasswordForm signs a user of Polo in, with their name and password */
+// What a password of their own answers, when an admin gave them a temporary one
+const choiceFailures: Record<string, string> = {
+    weak_password: 'A password has 10 characters at least.',
+    same_password: 'Choose a password other than the temporary one.',
+    mismatch     : 'The two passwords differ.',
+    too_many     : 'Too many attempts: wait a moment, then try again.',
+};
+
+/** PasswordForm signs a user of Polo in, with their name and password; a temporary password (an
+ * admin's) asks for one of their own first */
 const PasswordForm = ({ next, failed }: { next: string; failed: boolean }) => {
     const [name, setName] = useState('');
     const [password, setPassword] = useState('');
+    const [choosing, setChoosing] = useState(false);
+    const [fresh, setFresh] = useState('');
+    const [again, setAgain] = useState('');
+    const [mismatch, setMismatch] = useState(false);
     const { status, setStatus, shake, send, refusal } = useForm();
     const nameInput = useRef<HTMLInputElement>(null);
     const passwordInput = useRef<HTMLInputElement>(null);
+    const freshInput = useRef<HTMLInputElement>(null);
     useEffect(() => { setTimeout(() => nameInput.current?.focus(), 50); }, []);
     useEffect(() => { if (failed) setStatus('error'); }, [failed]);
 
-    const empty = !name.trim() || !password;
+    const empty = choosing ? !fresh || !again : !name.trim() || !password;
     const error = status === 'error';
-    const change = (set: (value: string) => void) => (value: string) => { set(value); if (error) setStatus('idle'); };
+    const change = (set: (value: string) => void) => (value: string) => { set(value); setMismatch(false); if (error) setStatus('idle'); };
     const submit = (e: React.FormEvent) => {
         e.preventDefault();
         if (empty) return;
-        send('/_polo_/auth/password', { name: name.trim(), password, next }, () => setTimeout(() => {
-            passwordInput.current?.focus();
-            passwordInput.current?.select();
-        }, 30));
+        if (choosing) {
+            if (fresh !== again) {
+                setMismatch(true);
+                setStatus('error');
+                return;
+            }
+            send('/_polo_/auth/password', { name: name.trim(), password, new_password: fresh, next }, () => setTimeout(() => freshInput.current?.focus(), 30));
+            return;
+        }
+        send('/_polo_/auth/password', { name: name.trim(), password, next }, reason => {
+            if (reason === 'password_change') {
+                setChoosing(true);
+                setStatus('idle');
+                setTimeout(() => freshInput.current?.focus(), 30);
+                return;
+            }
+            setTimeout(() => {
+                passwordInput.current?.focus();
+                passwordInput.current?.select();
+            }, 30);
+        });
     };
     const busy = status === 'checking' || status === 'ok';
+    if (choosing) {
+        const reason = mismatch ? 'mismatch' : refusal ?? '';
+        return <form className="si-form" onSubmit={submit}>
+            <span className="si-note">Your password was set by an admin, {name.trim()}: choose one of your own to sign in.</span>
+            <Field id="polo-new-password" label="New password" icon={<IconLock className="icon si-key" />} value={fresh} onChange={change(setFresh)}
+                disabled={busy} error={error} ok={status === 'ok'} shake={shake} secret autoComplete="new-password" inputRef={freshInput}
+                placeholder="10 characters at least" />
+            <Field id="polo-new-password-again" label="Again" icon={<IconLock className="icon si-key" />} value={again} onChange={change(setAgain)}
+                disabled={busy} error={error} ok={status === 'ok'} shake={shake} secret autoComplete="new-password" />
+            {error && <span role="alert" className="si-error"><IconAlertCircle className="icon" />{choiceFailures[reason] ?? failures.password}</span>}
+            <Submit status={status} empty={empty} label="Set it and sign in" />
+        </form>;
+    }
     return <form className="si-form" onSubmit={submit}>
         <Field id="polo-name" label="Name" icon={<IconUser className="icon si-key" />} value={name} onChange={change(setName)}
             disabled={busy} error={error} ok={status === 'ok'} shake={shake} autoComplete="username" inputRef={nameInput} />

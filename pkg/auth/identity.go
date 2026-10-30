@@ -37,6 +37,8 @@ type Identity struct {
 	// applications: nil for every other credential (see allows)
 	Scopes       []Capability `json:"-"`
 	Applications []string     `json:"-"`
+	// SignIn is the sign-in of the browser's cookie ("" for the other credentials)
+	SignIn string `json:"-"`
 }
 
 // Kind is what signed them in: user (of polo.db), configured (global.auth.users), token or oidc

@@ -39,7 +39,7 @@ func (a *testAuth) bearer(key string, method string, path string) (*Identity, in
 
 func TestAPIKeysActAsTheirUserRestricted(t *testing.T) {
 	a := keyAuth(t)
-	viewer, _ := a.CreateUser("vera", testPassword, Viewer)
+	viewer, _ := a.CreateUser("vera", testPassword, Viewer, false, "")
 	// A viewer may not give what their role never has
 	if _, _, err := a.CreateAPIKey(viewer.ID, "agent", []Capability{ResolveNotes}, nil, time.Time{}); !errors.Is(err, ErrKeyCapabilities) {
 		t.Fatalf("a viewer's key that resolves: %v", err)
@@ -78,7 +78,7 @@ func TestAPIKeysActAsTheirUserRestricted(t *testing.T) {
 	}
 
 	// An admin's key restricted to an application, with manager
-	admin, _ := a.CreateUser("simone", testPassword, Admin)
+	admin, _ := a.CreateUser("simone", testPassword, Admin, false, "")
 	_, adminKey, _ := a.CreateAPIKey(admin.ID, "ci", []Capability{Build, Manager}, []string{"app"}, time.Time{})
 	identity, code = a.bearer(adminKey, http.MethodGet, "/_polo_/api/status")
 	if code != http.StatusOK || !a.Can(identity, "app", "", Build) || a.Can(identity, "other", "", Build) {

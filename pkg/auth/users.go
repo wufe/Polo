@@ -35,6 +35,7 @@ func NewUsers(database storage.Database) *Users {
 var (
 	ErrNameRules = errors.New("a name has 1 to 64 characters, none of them a control character, and no spaces around")
 	ErrNoUser    = errors.New("no such user")
+	ErrNoSignIn  = errors.New("no such sign-in")
 )
 
 // CheckNameRules tells whether a name may be a user's
@@ -129,6 +130,11 @@ func (u *Users) Admins() int {
 
 // Create adds a user with a password
 func (u *Users) Create(name string, password string, role Role) (storage.UserRecord, error) {
+	return u.create(name, password, role, func(*storage.UserRecord) {})
+}
+
+// create adds a user with a password, and what details says of them
+func (u *Users) create(name string, password string, role Role, details func(user *storage.UserRecord)) (storage.UserRecord, error) {
 	if err := CheckNameRules(name); err != nil {
 		return storage.UserRecord{}, err
 	}
@@ -137,11 +143,12 @@ func (u *Users) Create(name string, password string, role Role) (storage.UserRec
 		return storage.UserRecord{}, err
 	}
 	now := u.now()
-	user := storage.UserRecord{ID: uuid.NewString(), Name: name, PasswordHash: hash, Role: string(role), Stamp: newStamp(), CreatedAt: now, UpdatedAt: now}
+	user := storage.UserRecord{ID: uuid.NewString(), Name: name, PasswordHash: hash, Role: string(role), Stamp: newStamp(), CreatedAt: now, UpdatedAt: now, PasswordChangedAt: now}
+	details(&user)
 	return user, u.save(user)
 }
 
-// SetPassword gives a user a new password, which signs them out everywhere
+// SetPassword gives a user a password of their own, which signs them out everywhere
 func (u *Users) SetPassword(id string, password string) (storage.UserRecord, error) {
 	hash, err := HashPassword(password)
 	if err != nil {
@@ -149,6 +156,8 @@ func (u *Users) SetPassword(id string, password string) (storage.UserRecord, err
 	}
 	return u.update(id, func(user *storage.UserRecord) {
 		user.PasswordHash = hash
+		user.PasswordChangedAt = u.now()
+		user.TemporaryPassword = false
 		user.Stamp = newStamp()
 	})
 }

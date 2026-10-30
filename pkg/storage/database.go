@@ -45,6 +45,16 @@ type Database interface {
 	// EnsureKey returns the key of that name, storing value as that key first if there is none
 	// (two that ask at once get the same)
 	EnsureKey(name string, value []byte) ([]byte, error)
+	// TouchUser records the last request of a user
+	TouchUser(id string, at time.Time) error
+	// LoadSignIns returns the browsers signed in; SaveSignIn adds one, TouchSignIn records its
+	// last request, DeleteSignIns removes some (all of them without IDs), DeleteExpiredSignIns
+	// those expired before a time
+	LoadSignIns() ([]SignInRecord, error)
+	SaveSignIn(signIn SignInRecord) error
+	TouchSignIn(id string, at time.Time) error
+	DeleteSignIns(ids ...string) error
+	DeleteExpiredSignIns(before time.Time) error
 	// LoadAPIKeys returns the API keys of a user, newest first; LoadAPIKey the one with that
 	// hash, nil when there is none
 	LoadAPIKeys(userID string) ([]APIKeyRecord, error)
@@ -88,6 +98,29 @@ type UserRecord struct {
 	Disabled  bool
 	CreatedAt time.Time
 	UpdatedAt time.Time
+	// LastSeenAt is their last request with a cookie (zero: never), written by TouchUser only
+	LastSeenAt time.Time
+	// TemporaryPassword: an admin chose it, they choose another at their next sign-in
+	TemporaryPassword bool
+	// DisabledAt is when they were disabled (zero while they are not)
+	DisabledAt time.Time
+	// CreatedBy is the name of the admin who added them ("" when Polo or a command did)
+	CreatedBy string
+	// PasswordChangedAt is when their password was set last (zero: before v2 kept it)
+	PasswordChangedAt time.Time
+}
+
+// SignInRecord is a browser signed in: its cookie names it, and is good while the record is
+// there and its stamp is the one of its credential
+type SignInRecord struct {
+	ID         string
+	Who        string
+	Stamp      string
+	UserAgent  string
+	Address    string
+	CreatedAt  time.Time
+	LastSeenAt time.Time
+	ExpiresAt  time.Time
 }
 
 // ErrNameTaken is a user saved with the name of another
@@ -229,6 +262,24 @@ var migrations = []string{
 		expires_at INTEGER NOT NULL DEFAULT 0
 	);
 	CREATE INDEX api_keys_by_user ON api_keys (user_id)`,
+	// 4: the browsers signed in (a cookie each: who as its credential, the stamp it was signed
+	// with), and what the administration shows of the users
+	`CREATE TABLE sign_ins (
+		id TEXT PRIMARY KEY,
+		who TEXT NOT NULL,
+		stamp TEXT NOT NULL,
+		user_agent TEXT NOT NULL DEFAULT '',
+		address TEXT NOT NULL DEFAULT '',
+		created_at INTEGER NOT NULL,
+		last_seen_at INTEGER NOT NULL,
+		expires_at INTEGER NOT NULL
+	);
+	CREATE INDEX sign_ins_by_who ON sign_ins (who);
+	ALTER TABLE users ADD COLUMN last_seen_at INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE users ADD COLUMN temporary_password INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE users ADD COLUMN disabled_at INTEGER NOT NULL DEFAULT 0;
+	ALTER TABLE users ADD COLUMN created_by TEXT NOT NULL DEFAULT '';
+	ALTER TABLE users ADD COLUMN password_changed_at INTEGER NOT NULL DEFAULT 0`,
 }
 
 // migrate runs the migrations the database has not had, each with its version in a transaction
@@ -357,7 +408,8 @@ func (d *sqliteDatabase) DeleteNote(id string) error {
 }
 
 func (d *sqliteDatabase) LoadUsers() ([]UserRecord, error) {
-	rows, err := d.db.Query(`SELECT id, name, password_hash, role, stamp, disabled, created_at, updated_at FROM users ORDER BY name`)
+	rows, err := d.db.Query(`SELECT id, name, password_hash, role, stamp, disabled, created_at, updated_at,
+		last_seen_at, temporary_password, disabled_at, created_by, password_changed_at FROM users ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -365,26 +417,85 @@ func (d *sqliteDatabase) LoadUsers() ([]UserRecord, error) {
 	users := []UserRecord{}
 	for rows.Next() {
 		var user UserRecord
-		var createdAt, updatedAt int64
-		if err := rows.Scan(&user.ID, &user.Name, &user.PasswordHash, &user.Role, &user.Stamp, &user.Disabled, &createdAt, &updatedAt); err != nil {
+		var createdAt, updatedAt, lastSeenAt, disabledAt, passwordChangedAt int64
+		if err := rows.Scan(&user.ID, &user.Name, &user.PasswordHash, &user.Role, &user.Stamp, &user.Disabled, &createdAt, &updatedAt,
+			&lastSeenAt, &user.TemporaryPassword, &disabledAt, &user.CreatedBy, &passwordChangedAt); err != nil {
 			return nil, err
 		}
 		user.CreatedAt, user.UpdatedAt = time.Unix(0, createdAt), time.Unix(0, updatedAt)
+		user.LastSeenAt, user.DisabledAt, user.PasswordChangedAt = unixOrZero(lastSeenAt), unixOrZero(disabledAt), unixOrZero(passwordChangedAt)
 		users = append(users, user)
 	}
 	return users, rows.Err()
 }
 
 func (d *sqliteDatabase) SaveUser(user UserRecord) error {
-	_, err := d.db.Exec(`INSERT INTO users (id, name, password_hash, role, stamp, disabled, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := d.db.Exec(`INSERT INTO users (id, name, password_hash, role, stamp, disabled, created_at, updated_at,
+		temporary_password, disabled_at, created_by, password_changed_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET name = excluded.name, password_hash = excluded.password_hash, role = excluded.role,
-		stamp = excluded.stamp, disabled = excluded.disabled, updated_at = excluded.updated_at`,
-		user.ID, user.Name, user.PasswordHash, user.Role, user.Stamp, user.Disabled, user.CreatedAt.UnixNano(), user.UpdatedAt.UnixNano())
+		stamp = excluded.stamp, disabled = excluded.disabled, updated_at = excluded.updated_at,
+		temporary_password = excluded.temporary_password, disabled_at = excluded.disabled_at,
+		password_changed_at = excluded.password_changed_at`,
+		user.ID, user.Name, user.PasswordHash, user.Role, user.Stamp, user.Disabled, user.CreatedAt.UnixNano(), user.UpdatedAt.UnixNano(),
+		user.TemporaryPassword, zeroOrUnix(user.DisabledAt), user.CreatedBy, zeroOrUnix(user.PasswordChangedAt))
 	var sqliteErr *sqlite.Error
 	if errors.As(err, &sqliteErr) && sqliteErr.Code() == sqlite3.SQLITE_CONSTRAINT_UNIQUE {
 		// The ID updates: only the name is left to be unique
 		return ErrNameTaken
 	}
+	return err
+}
+
+func (d *sqliteDatabase) TouchUser(id string, at time.Time) error {
+	_, err := d.db.Exec(`UPDATE users SET last_seen_at = ? WHERE id = ? AND last_seen_at < ?`, at.UnixNano(), id, at.UnixNano())
+	return err
+}
+
+func (d *sqliteDatabase) LoadSignIns() ([]SignInRecord, error) {
+	rows, err := d.db.Query(`SELECT id, who, stamp, user_agent, address, created_at, last_seen_at, expires_at FROM sign_ins ORDER BY last_seen_at DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	signIns := []SignInRecord{}
+	for rows.Next() {
+		var signIn SignInRecord
+		var createdAt, lastSeenAt, expiresAt int64
+		if err := rows.Scan(&signIn.ID, &signIn.Who, &signIn.Stamp, &signIn.UserAgent, &signIn.Address, &createdAt, &lastSeenAt, &expiresAt); err != nil {
+			return nil, err
+		}
+		signIn.CreatedAt, signIn.LastSeenAt, signIn.ExpiresAt = time.Unix(0, createdAt), time.Unix(0, lastSeenAt), time.Unix(0, expiresAt)
+		signIns = append(signIns, signIn)
+	}
+	return signIns, rows.Err()
+}
+
+func (d *sqliteDatabase) SaveSignIn(signIn SignInRecord) error {
+	_, err := d.db.Exec(`INSERT INTO sign_ins (id, who, stamp, user_agent, address, created_at, last_seen_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		signIn.ID, signIn.Who, signIn.Stamp, signIn.UserAgent, signIn.Address, signIn.CreatedAt.UnixNano(), signIn.LastSeenAt.UnixNano(), signIn.ExpiresAt.UnixNano())
+	return err
+}
+
+func (d *sqliteDatabase) TouchSignIn(id string, at time.Time) error {
+	_, err := d.db.Exec(`UPDATE sign_ins SET last_seen_at = ? WHERE id = ?`, at.UnixNano(), id)
+	return err
+}
+
+func (d *sqliteDatabase) DeleteSignIns(ids ...string) error {
+	if len(ids) == 0 {
+		_, err := d.db.Exec(`DELETE FROM sign_ins`)
+		return err
+	}
+	args := make([]interface{}, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	_, err := d.db.Exec(`DELETE FROM sign_ins WHERE id IN (?`+strings.Repeat(", ?", len(ids)-1)+`)`, args...)
+	return err
+}
+
+func (d *sqliteDatabase) DeleteExpiredSignIns(before time.Time) error {
+	_, err := d.db.Exec(`DELETE FROM sign_ins WHERE expires_at < ?`, before.UnixNano())
 	return err
 }
 

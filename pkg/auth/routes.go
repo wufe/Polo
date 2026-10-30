@@ -2,6 +2,7 @@ package auth
 
 import (
 	"context"
+	"github.com/wufe/polo/pkg/storage"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -120,7 +121,42 @@ func (a *Authenticator) passwordLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.limits.succeeded(address, name)
+	// A temporary password (an admin's) only leads to a password of their own
+	if user, ok := a.users.ByID(strings.TrimPrefix(identity.Who, "u:")); ok && strings.HasPrefix(identity.Who, "u:") && user.TemporaryPassword {
+		if stamp = a.replaceTemporary(w, r, user, next, page); stamp == "" {
+			return
+		}
+	}
 	a.finishSignIn(w, r, identity, stamp, next, page)
+}
+
+// replaceTemporary sets the password a user chose (new_password) instead of their temporary one:
+// the stamp of their cookie, "" when it answered (none chosen yet, or one the rules refuse)
+func (a *Authenticator) replaceTemporary(w http.ResponseWriter, r *http.Request, user storage.UserRecord, next string, page bool) string {
+	refuse := func(status int, reason string) string {
+		if page {
+			writeJSON(w, status, map[string]string{"message": "Sign in required", "reason": reason})
+		} else {
+			http.Redirect(w, r, signInURL(next, reason), http.StatusSeeOther)
+		}
+		return ""
+	}
+	password := r.PostFormValue("new_password")
+	switch {
+	case password == "":
+		return refuse(http.StatusConflict, "password_change")
+	case CheckPasswordRules(password) != nil:
+		return refuse(http.StatusBadRequest, "weak_password")
+	case checkPassword(user.PasswordHash, password):
+		return refuse(http.StatusBadRequest, "same_password")
+	}
+	updated, err := a.users.SetPassword(user.ID, password)
+	if err != nil {
+		http.Error(w, "could not set the password", http.StatusInternalServerError)
+		return ""
+	}
+	a.log.Infof("User %s chose their password", describe(updated))
+	return updated.Stamp
 }
 
 // finishSignIn signs a credential in, and sends the browser on (JSON for the sign-in page)

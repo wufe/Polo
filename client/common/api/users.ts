@@ -2,14 +2,34 @@ import { request } from './common';
 
 export type TRole = 'admin' | 'builder' | 'viewer';
 
+/** A browser a user is signed in with */
+export interface IBrowser {
+    id        : string;
+    userAgent : string;
+    address   : string;
+    signedInAt: string;
+    lastSeenAt: string;
+    /** The browser that asks */
+    current   : boolean;
+}
+
 /** A user of polo.db (GET /_polo_/api/users) */
 export interface IUser {
-    id       : string;
-    name     : string;
-    role     : TRole;
-    disabled : boolean;
-    createdAt: string;
-    updatedAt: string;
+    id               : string;
+    name             : string;
+    role             : TRole;
+    disabled         : boolean;
+    createdAt        : string;
+    updatedAt        : string;
+    /** Their last request with a cookie (null: never) */
+    lastSeenAt       : string | null;
+    /** An admin chose it: they choose another at their next sign-in */
+    temporaryPassword: boolean;
+    disabledAt       : string | null;
+    /** The admin who added them ("" when Polo or a command did) */
+    createdBy        : string;
+    passwordChangedAt: string | null;
+    browsers         : IBrowser[];
 }
 
 /** A user of the configuration (global.auth.users) that polo.db does not have */
@@ -28,9 +48,11 @@ export interface IUsers {
 }
 
 export const retrieveUsersAPI = () => request<IUsers>('GET', '/_polo_/api/users');
-export const addUserAPI = (user: { name: string; password: string; role: TRole }) => request<IUser>('POST', '/_polo_/api/users', user);
-export const updateUserAPI = (id: string, change: { role?: TRole; disabled?: boolean; password?: string }) =>
+export const addUserAPI = (user: { name: string; password: string; role: TRole; temporary: boolean }) => request<IUser>('POST', '/_polo_/api/users', user);
+export const updateUserAPI = (id: string, change: { role?: TRole; disabled?: boolean; password?: string; temporary?: boolean; signOut?: boolean }) =>
     request<IUser>('PATCH', `/_polo_/api/users/${encodeURIComponent(id)}`, change);
+export const signOutBrowserAPI = (id: string, browser: string) =>
+    request<null>('DELETE', `/_polo_/api/users/${encodeURIComponent(id)}/sign-ins/${encodeURIComponent(browser)}`);
 export const deleteUserAPI = (id: string) => request<null>('DELETE', `/_polo_/api/users/${encodeURIComponent(id)}`);
 export const signOutUserAPI = (id: string) => request<null>('DELETE', `/_polo_/api/users/${encodeURIComponent(id)}/sign-ins`);
 export const promoteUserAPI = (name: string) =>
@@ -42,6 +64,7 @@ export const changePasswordAPI = (current: string, password: string) => request<
 export const userFailures: Record<string, string> = {
     invalid_name  : 'A name has 1 to 64 characters, without spaces around it.',
     weak_password : 'A password has 10 characters at least.',
+    same_password : 'Choose a password other than the temporary one.',
     invalid_role  : 'A role is admin, builder or viewer.',
     name_taken    : 'Another user has that name.',
     last_admin    : 'The last admin stays an admin: make another one first.',

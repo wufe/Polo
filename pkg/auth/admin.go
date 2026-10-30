@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/wufe/polo/pkg/storage"
 )
@@ -23,24 +24,32 @@ type UserChange struct {
 	Role     *Role
 	Disabled *bool
 	Password *string
+	// Temporary: the password is the admin's, the user chooses another at their next sign-in
+	Temporary bool
+	// SignOut signs them out everywhere with the new password (a disabled user always is)
+	SignOut bool
 }
 
-// CreateUser adds a user to polo.db; a name of the configuration is taken (promote it instead)
-func (a *Authenticator) CreateUser(name string, password string, role Role) (storage.UserRecord, error) {
+// CreateUser adds a user to polo.db, by an admin (createdBy, their name); a name of the
+// configuration is taken (promote it instead). A temporary password is changed at the first sign-in
+func (a *Authenticator) CreateUser(name string, password string, role Role, temporary bool, createdBy string) (storage.UserRecord, error) {
 	a.adminMutex.Lock()
 	defer a.adminMutex.Unlock()
 	if _, ok := a.configuredUser(name); ok {
 		return storage.UserRecord{}, storage.ErrNameTaken
 	}
-	user, err := a.users.Create(name, password, role)
+	user, err := a.users.create(name, password, role, func(u *storage.UserRecord) {
+		u.TemporaryPassword = temporary
+		u.CreatedBy = createdBy
+	})
 	if err == nil {
 		a.log.Infof("User %s added", describe(user))
 	}
 	return user, err
 }
 
-// UpdateUser changes a user, and signs them out everywhere: their new role or password counts at
-// once, and a disabled user is out
+// UpdateUser changes a user: a new role counts at once (it is read at each request), a disabled
+// user is signed out everywhere, and so is one with a new password when the change says so
 func (a *Authenticator) UpdateUser(id string, change UserChange) (storage.UserRecord, error) {
 	a.adminMutex.Lock()
 	defer a.adminMutex.Unlock()
@@ -59,20 +68,37 @@ func (a *Authenticator) UpdateUser(id string, change UserChange) (storage.UserRe
 			return storage.UserRecord{}, err
 		}
 	}
+	signedOut := false
 	updated, err := a.users.update(id, func(u *storage.UserRecord) {
 		if change.Role != nil {
 			u.Role = string(*change.Role)
 		}
-		if change.Disabled != nil {
+		if change.Disabled != nil && *change.Disabled != u.Disabled {
 			u.Disabled = *change.Disabled
+			u.DisabledAt = time.Time{}
+			if u.Disabled {
+				u.DisabledAt = time.Now()
+				u.Stamp = newStamp()
+				signedOut = true
+			}
 		}
 		if change.Password != nil {
 			u.PasswordHash = hash
+			u.PasswordChangedAt = time.Now()
+			u.TemporaryPassword = change.Temporary
+			if change.SignOut {
+				u.Stamp = newStamp()
+				signedOut = true
+			}
 		}
-		u.Stamp = newStamp()
 	})
 	if err == nil {
-		a.log.Infof("User %s changed, and signed out", describe(updated))
+		if signedOut {
+			a.PruneSignIns()
+			a.log.Infof("User %s changed, and signed out", describe(updated))
+		} else {
+			a.log.Infof("User %s changed", describe(updated))
+		}
 	}
 	return updated, err
 }
@@ -101,6 +127,7 @@ func (a *Authenticator) DeleteUser(id string) error {
 func (a *Authenticator) SignOutUser(id string) error {
 	user, err := a.users.update(id, func(u *storage.UserRecord) { u.Stamp = newStamp() })
 	if err == nil {
+		a.PruneSignIns()
 		a.log.Infof("User %s signed out", describe(user))
 	}
 	return err
@@ -111,6 +138,10 @@ func (a *Authenticator) SignOutUser(id string) error {
 func (a *Authenticator) StaySignedIn(w http.ResponseWriter, r *http.Request) {
 	identity := FromRequest(r)
 	if identity == nil || identity.Who == "" {
+		return
+	}
+	// A cookie still good stays (a browser without one asked with a token)
+	if _, err := r.Cookie(CookieName); err != nil || a.fromRequestCookie(r) != nil {
 		return
 	}
 	if fresh, stamp := a.credential(identity.Who); fresh != nil {
@@ -169,7 +200,7 @@ func IsWeakPassword(err error) bool {
 
 // setSignIn gives the browser a cookie, quietly (signIn logs a sign-in)
 func (a *Authenticator) setSignIn(w http.ResponseWriter, r *http.Request, identity *Identity, stamp string) {
-	if value, err := a.ticket(identity, stamp); err == nil {
+	if value, err := a.newSignIn(r, identity, stamp); err == nil {
 		a.setCookie(w, r, CookieName, value, a.ttl)
 	}
 }

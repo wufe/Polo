@@ -11,7 +11,7 @@ import (
 // the ones of polo.db go
 func TestTheLastAdminStays(t *testing.T) {
 	a := newAuth(t, nil, models.AuthConfiguration{})
-	simone, _ := a.CreateUser("simone", testPassword, Admin)
+	simone, _ := a.CreateUser("simone", testPassword, Admin, false, "")
 	builder := Builder
 	disabled := true
 	if _, err := a.UpdateUser(simone.ID, UserChange{Role: &builder}); !errors.Is(err, ErrLastAdmin) {
@@ -23,7 +23,7 @@ func TestTheLastAdminStays(t *testing.T) {
 	if err := a.DeleteUser(simone.ID); !errors.Is(err, ErrLastAdmin) {
 		t.Fatalf("deleted: %v", err)
 	}
-	other, _ := a.CreateUser("bob", testPassword, Admin)
+	other, _ := a.CreateUser("bob", testPassword, Admin, false, "")
 	if _, err := a.UpdateUser(simone.ID, UserChange{Role: &builder}); err != nil {
 		t.Fatalf("demoted with another admin: %v", err)
 	}
@@ -33,11 +33,11 @@ func TestTheLastAdminStays(t *testing.T) {
 
 	hash, _ := HashPassword(testPassword)
 	b := newAuth(t, nil, models.AuthConfiguration{Users: []models.AuthUser{{Name: "root", PasswordHash: hash, Role: "admin"}}})
-	carol, _ := b.CreateUser("carol", testPassword, Admin)
+	carol, _ := b.CreateUser("carol", testPassword, Admin, false, "")
 	if err := b.DeleteUser(carol.ID); err != nil {
 		t.Fatalf("deleted next to an admin of the configuration: %v", err)
 	}
-	if _, err := b.CreateUser("ROOT", testPassword, Viewer); err == nil {
+	if _, err := b.CreateUser("ROOT", testPassword, Viewer, false, ""); err == nil {
 		t.Fatal("a user of polo.db with the name of one of the configuration")
 	}
 }

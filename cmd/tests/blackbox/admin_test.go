@@ -77,16 +77,51 @@ func TestAdminsManageTheUsers(t *testing.T) {
 	if r := do(bob, http.MethodGet, "/_polo_/api/users", nil); r.StatusCode != http.StatusForbidden {
 		t.Fatalf("a builder reads the users: %d", r.StatusCode)
 	}
-	// A new role signs bob out; signed in again, he is a viewer
+	// A new role counts at once, bob still signed in
 	if r := do(admin, http.MethodPatch, "/_polo_/api/users/"+bobID, map[string]string{"role": "viewer"}); r.StatusCode != http.StatusOK {
 		t.Fatalf("bob a viewer: %d %s", r.StatusCode, r.Body)
 	}
-	if signedIn(e, bob) {
-		t.Fatal("bob's cookie outlived his new role")
-	}
-	bob = passwordSignIn(t, e, "bob", "a password for bob")
 	if me := asObject(t, result(t, e.polo.Get("/_polo_/auth/me", "Cookie", bob))); me["role"] != "viewer" || me["kind"] != "user" {
 		t.Fatalf("bob = %v", me)
+	}
+
+	// Each browser is listed, and signed out alone
+	laptop := passwordSignIn(t, e, "bob", "a password for bob")
+	browsersOf := func(id string) []interface{} {
+		for _, u := range asArray(t, asObject(t, result(t, do(admin, http.MethodGet, "/_polo_/api/users", nil)))["users"]) {
+			if user := asObject(t, u); user["id"] == id {
+				if user["lastSeenAt"] == nil {
+					t.Fatalf("no last seen: %v", user)
+				}
+				return asArray(t, user["browsers"])
+			}
+		}
+		t.Fatalf("no user %s", id)
+		return nil
+	}
+	browsers := browsersOf(bobID)
+	if len(browsers) != 2 {
+		t.Fatalf("bob's browsers = %v", browsers)
+	}
+	if r := do(admin, http.MethodDelete, "/_polo_/api/users/"+bobID+"/sign-ins/"+asObject(t, browsers[0])["id"].(string), nil); r.StatusCode != http.StatusOK {
+		t.Fatalf("sign a browser out: %d %s", r.StatusCode, r.Body)
+	}
+	if signedIn(e, bob) == signedIn(e, laptop) || len(browsersOf(bobID)) != 1 {
+		t.Fatal("one browser signed out: both or neither are")
+	}
+	bob = passwordSignIn(t, e, "bob", "a password for bob")
+
+	// A temporary password asks for one of their own at the sign-in
+	r = do(admin, http.MethodPost, "/_polo_/api/users", map[string]interface{}{"name": "dora", "password": "a temporary password", "role": "viewer", "temporary": true})
+	if dora := asObject(t, result(t, r)); dora["temporaryPassword"] != true || dora["createdBy"] != "simone" {
+		t.Fatalf("dora = %v", dora)
+	}
+	if r := postForm(e, "/_polo_/auth/password", url.Values{"name": {"dora"}, "password": {"a temporary password"}}); r.StatusCode != http.StatusConflict || reason(r) != "password_change" {
+		t.Fatalf("a temporary password: %d %s", r.StatusCode, r.Body)
+	}
+	r = postForm(e, "/_polo_/auth/password", url.Values{"name": {"dora"}, "password": {"a temporary password"}, "new_password": {"dora's own password"}})
+	if !signedIn(e, sessionCookie(t, r)) {
+		t.Fatal("dora is not signed in with her own password")
 	}
 
 	// The last admin stays

@@ -158,26 +158,33 @@ visitors (as `public_sessions` would). The users are kept in `polo.db` (their pa
 hashes), and sign in with their name and password on the sign-in page. `tokens` and `oidc` keep working
 next to them.
 
-**Managing the users.** Admins manage the users of `polo.db` at `/_polo_/admin` (the people icon of the
-manager's top bar): add one, change their role, disable them, set their password, sign them out, delete
-them; Polo never lets the last admin go. There they also promote the users of the configuration (below)
-and sign everybody out (a new key for the cookies: everybody signs in again, the admin who asks excepted;
-tokens keep working). Each user of `polo.db` changes their own password at `/_polo_/account`, which signs
-out their other browsers. Behind the pages, for scripts with an admin's token:
+**Managing the users.** Admins manage the users of `polo.db` at `/_polo_/admin/users` (Administration →
+Users, in the manager's sidebar): add one, change their role (it counts at once: Polo reads it at each
+request), see the browsers each is signed in with and when they were last seen, sign them out of one
+browser or of all, set their password, disable them (which signs them out), delete them; Polo never lets
+the last admin go. A password an admin gives (to a new user, or a new one) is **temporary** unless they
+say otherwise: at their next sign-in the user chooses one of their own before getting in. There admins
+also promote the users of the configuration (below) and sign everybody out (a new key for the cookies:
+everybody signs in again, the admin who asks excepted; tokens keep working). Each user of `polo.db`
+changes their own password at `/_polo_/account`, which signs out their other browsers. Behind the pages,
+for scripts with an admin's token:
 
 | Request | What it does |
 |---|---|
-| `GET /_polo_/api/users` | The users of `polo.db`, and the ones of the configuration that can be promoted. |
-| `POST /_polo_/api/users` | Adds a user: `{"name", "password", "role"}`. |
-| `PATCH /_polo_/api/users/:id` | Changes `role`, `disabled` or `password`; signs the user out. |
+| `GET /_polo_/api/users` | The users of `polo.db` (with their `browsers`, `lastSeenAt`, `temporaryPassword`, `disabledAt`, `createdBy`, `passwordChangedAt`), and the ones of the configuration that can be promoted. |
+| `POST /_polo_/api/users` | Adds a user: `{"name", "password", "role", "temporary"}`. |
+| `PATCH /_polo_/api/users/:id` | Changes `role`, `disabled` or `password` (with `temporary`, and `signOut` to sign them out of their browsers); disabling signs them out. |
 | `DELETE /_polo_/api/users/:id` | Deletes a user. |
 | `DELETE /_polo_/api/users/:id/sign-ins` | Signs a user out everywhere. |
+| `DELETE /_polo_/api/users/:id/sign-ins/:browser` | Signs a user out of one browser (an ID of their `browsers`). |
 | `POST /_polo_/api/configured-users/:name/promote` | Moves a user of the configuration into `polo.db`; `removed` tells whether Polo removed it from the file. |
 | `DELETE /_polo_/api/sign-ins` | Signs everybody out. |
 | `POST /_polo_/api/account/password` | The user's own new password: `{"current", "password"}` (anybody signed in as a user of `polo.db`). |
 
 A refusal says why in `reason`: `invalid_name`, `weak_password`, `invalid_role`, `name_taken`,
-`last_admin`, `wrong_password`, `too_many`, `not_a_user`.
+`last_admin`, `wrong_password`, `too_many`, `not_a_user`. The sign-in with a temporary password
+(`POST /_polo_/auth/password`) answers `409` `password_change` until it also sends `new_password`
+(`weak_password`, `same_password` when it is refused).
 
 **API keys.** Each user of `polo.db` makes keys for machines in their account page (`/_polo_/account`,
 or `POST /_polo_/api/account/keys` with `{"name", "capabilities", "applications", "expiresInDays"}`): a
@@ -214,6 +221,9 @@ They read `polo.db` in Polo's folder (`POLO_CWD`, else the executable's); `--fol
 **The cookie.** A sign-in lasts `session_ttl`. The cookies are signed with `cookie_secret`, else with a
 key Polo makes once and keeps in `polo.db`, so a restart signs nobody out, and with a stamp of each
 credential: a user's new password signs them out everywhere, and a token's cookies end with the token.
+Each cookie also names its **sign-in**, a row of `polo.db` with the browser (its user agent and address)
+and when it was last seen (written at most once a minute): deleting it signs that browser out. A cookie
+made before Polo kept them names none, and works until it expires.
 
 The secrets (`tokens[].token`, `users[].password_hash`, `cookie_secret`, `oidc.client_secret`) may be written `${ENV_VAR}`: Polo
 reads them from its environment, and leaves those variables out of the commands of the sessions (see

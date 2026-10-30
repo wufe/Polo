@@ -56,6 +56,7 @@ type Authenticator struct {
 	users    *Users
 	setup    setupCode
 	limits   *limiter
+	signIns  *signIns
 	// clientAddress reads who sends a request (see limits.go)
 	clientAddress func(r *http.Request) string
 	// configured are the users of the configuration (global.auth.users), file the configuration
@@ -132,7 +133,7 @@ func New(conf models.AuthConfiguration, database storage.Database, logger loggin
 	if err := CheckConfiguration(conf); err != nil {
 		return nil, err
 	}
-	a := &Authenticator{conf: conf, log: logger, database: database, users: NewUsers(database), limits: newLimiter()}
+	a := &Authenticator{conf: conf, log: logger, database: database, users: NewUsers(database), limits: newLimiter(), signIns: newSignIns(database)}
 	for _, t := range conf.Tokens {
 		role, _ := ParseRole(t.Role)
 		a.tokens = append(a.tokens, token{name: t.Name, hash: sha256.Sum256([]byte(secretValue(t.Token))), role: role})
@@ -167,6 +168,8 @@ func New(conf models.AuthConfiguration, database storage.Database, logger loggin
 	if a.ttl <= 0 {
 		a.ttl = 12 * time.Hour
 	}
+	// The sign-ins of credentials changed or gone while Polo did not run
+	a.PruneSignIns()
 	return a, nil
 }
 
@@ -216,6 +219,7 @@ func (a *Authenticator) SignOutEverybody() error {
 	a.keyMutex.Lock()
 	a.master = masterKey(a.base, epoch)
 	a.keyMutex.Unlock()
+	a.signIns.clear()
 	a.log.Infof("Everybody signed out")
 	return nil
 }
@@ -331,6 +335,8 @@ type ticket struct {
 	Who     string `json:"u"`
 	Issued  int64  `json:"i"`
 	Expires int64  `json:"e"`
+	// SignIn is the browser's sign-in (signins.go); a cookie made before Polo kept them has none
+	SignIn string `json:"s,omitempty"`
 }
 
 // fromCookie is who a sign-in cookie names, when it is still theirs: signed with the key of
@@ -348,7 +354,10 @@ func (a *Authenticator) fromCookie(value string) *Identity {
 	if verify(a.cookieKey(claimed.Who, stamp), value, &t) != nil || t.Who != claimed.Who {
 		return nil
 	}
-	identity.Expires = t.Expires
+	if t.SignIn != "" && !a.signIns.seen(t.SignIn, t.Who, stamp, time.Now()) {
+		return nil
+	}
+	identity.Expires, identity.SignIn = t.Expires, t.SignIn
 	return identity
 }
 
@@ -526,7 +535,7 @@ func (a *Authenticator) setCookie(w http.ResponseWriter, r *http.Request, name s
 
 // signIn gives the browser the cookie of a credential, signed with its stamp
 func (a *Authenticator) signIn(w http.ResponseWriter, r *http.Request, identity *Identity, stamp string) error {
-	value, err := a.ticket(identity, stamp)
+	value, err := a.newSignIn(r, identity, stamp)
 	if err != nil {
 		return err
 	}
@@ -535,10 +544,10 @@ func (a *Authenticator) signIn(w http.ResponseWriter, r *http.Request, identity 
 	return nil
 }
 
-// ticket is the value of the cookie of a credential, signed with its stamp
-func (a *Authenticator) ticket(identity *Identity, stamp string) (string, error) {
+// ticket is the value of the cookie of a credential, signed with its stamp, naming its sign-in
+func (a *Authenticator) ticket(identity *Identity, stamp string, signIn string) (string, error) {
 	now := time.Now()
-	return sign(a.cookieKey(identity.Who, stamp), &ticket{Who: identity.Who, Issued: now.Unix(), Expires: now.Add(a.ttl).Unix()})
+	return sign(a.cookieKey(identity.Who, stamp), &ticket{Who: identity.Who, Issued: now.Unix(), Expires: now.Add(a.ttl).Unix(), SignIn: signIn})
 }
 
 // flowKey signs the cookie of an OIDC sign-in under way
