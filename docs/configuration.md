@@ -1,0 +1,687 @@
+# Configuration reference
+
+Polo reads its configuration from YAML files (`polo.yml`, or any name ending in `.yml`). A file has two
+top-level keys: `global:`, the settings of Polo itself, and `applications:`, the list of the
+applications Polo serves, each with its git remote, the commands that build and run it, and the rules of
+its branches.
+
+This document follows the configuration structs (`pkg/models/configuration.go`,
+`application-configuration.go`, `shared-configuration.go`, `application-paths.go`,
+`kubernetes-configuration.go`) and the code that loads them (`pkg/storage/configuration-loader.go`).
+Durations are in seconds unless the option says otherwise.
+
+## Where the files go
+
+Polo reads every file ending in `.yml` (not `.yaml`) of two folders, in this order:
+
+1. The configuration folder built into the binary: `/etc/polo` for the Linux releases and the Docker
+   image, `/usr/local/etc/polo` for the macOS releases, none for the Windows release or a plain `go build`.
+2. The folder of the executable. `POLO_CWD`, when set, takes its place; with `GO_ENV=development` it is
+   the working directory.
+
+Polo logs both (`Looking for configuration in folder: …`) and each file it finds. The files of a folder
+are read in alphabetical order.
+
+- **Applications add up**: each file may list some, and Polo serves all of them. Polo tells them apart by
+  `name`.
+- **`global:` does not merge**: the last file read that has a `global:` section replaces the earlier ones
+  whole. Keep it in one file.
+- **A broken file is skipped whole**, its `global:` too: a YAML syntax error, or an application that fails
+  validation (no `name`, no `remote`, no start command, an invalid `test` regex, an unknown
+  `recycle.replace` or `access`…). The error is in the log.
+- **Unknown keys and values of the wrong type** do not stop the file: each is logged as a warning and
+  ignored. A misspelled key does nothing, so read the warnings after a change.
+
+### Reloading
+
+Every two seconds Polo reads again the file of each application it loaded. When an application's
+section changed (matched by `name`), the new configuration replaces the old one, and its sessions take
+it, with the overrides of their branch worked out again. What the sessions read when they use it applies
+from then on: the proxying (`target`, `host`, `headers`, `forwards`, `helper`) at the next request, the
+commands at the next start or stop, the health check at the next session, `fetch.interval` after the
+current wait.
+
+An edit that makes the file invalid is ignored: the previous configuration stays until the file is
+fixed. These need a restart of Polo:
+
+- anything in `global:` (including `auth`, `mcp`, `webhooks`, `subdomains`);
+- adding an application, or renaming one (the new name is a new application);
+- removing an application (it keeps running until the restart).
+
+Changing an application's `remote` does not reach its existing clone (see TD-003 in
+[the tech debt register](tech-debt/README.md)).
+
+## A minimal configuration
+
+```yaml
+applications:
+  - name: web
+    remote: https://github.com/acme/web
+    commands:
+      start:
+        - command: npm ci
+        - command: npm start -- --port {{port}}
+          fire_and_forget: true      # the server: Polo keeps it running and stops it with the session
+    healthcheck:
+      retry_interval: 2              # the first probe waits this long (default 30)
+    branches:
+      - test: ^main$
+        main: true                   # requests no session claims go to this branch
+        watch: true                  # started by itself, rebuilt at each new commit
+```
+
+With no `global:`, Polo listens on `0.0.0.0:8888`. `{{port}}` is a free port Polo picks for each session;
+the default `target` (`http://127.0.0.1:{{port}}`) proxies to it.
+
+## `global:`
+
+### Server
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `host` | string | `0.0.0.0` | The address Polo listens on. |
+| `port` | int | `8888` | The port Polo listens on. With `443` Polo serves HTTPS, with `tls_cert` and `tls_key`. |
+| `tls_cert`, `tls_key` | path | | The certificate and key of the HTTPS server. Read only when `port` is `443`. |
+| `public_url` | string | `http://127.0.0.1:<port>` (`https` with port 443) | Filled in at load, but nothing in Polo reads it at present. |
+| `debug` | bool | `false` | Serves pprof on `127.0.0.1:7779` and logs the debug lines (the output of the commands). `GO_ENV=development` turns the debug lines on too. |
+| `force_colors` | bool | `false` | Sets `FORCE_COLOR=1` and `CLICOLOR_FORCE=1` for every command, so that tools colour their output when it is not a terminal (the manager draws the colours). Not set when `NO_COLOR` is, in Polo's environment or the command's. |
+
+### Sessions
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `sessions_folder` | path | `<executable folder>/.sessions` | Where the clones of the applications and the folders of the sessions go. A relative path is relative to Polo's working directory, not to the executable. |
+| `max_concurrent_sessions` | int | `10` | The alive sessions of all applications together. A new session past it fails ("Reached global maximum concurrent sessions"). The sessions a `stop_first` replacement is about to stop don't count. |
+
+### Proxying
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `trusted_proxies` | list of strings | `[private_ranges]` | The proxies in front of Polo whose `X-Forwarded-For`, `-Host` and `-Proto` reach the sessions as they are: CIDRs (`203.0.113.0/24`), addresses, or `private_ranges` (loopback, 10/8, 172.16/12, 192.168/16, fc00::/7). The headers of anybody else are replaced by what Polo sees. An empty list (`[]`) trusts nobody. |
+| `subdomains.domain` | string | off | Routes requests by host: `<alias>.<domain>` is a session (`brave-turing.preview.example.com`), `<branch or tag>.<domain>` the session of that checkout (`feature-login.preview.example.com`), built on demand like a smart URL. Two sessions then open side by side in one browser. Needs a wildcard DNS record and a wildcard certificate. |
+
+### Sign-in (`auth`)
+
+Without `tokens` and without `oidc`, Polo asks nobody to sign in. With either, the manager, the API and
+the builds need a sign-in, and so do the sessions unless `public_sessions` (or an application's
+`access`) opens them. A signed-in person is a **builder** (creates and deletes sessions, writes review
+notes) or a **viewer** (looks). A mistake in `auth` stops Polo at startup, so that it never starts open
+by accident.
+
+The secrets (`tokens[].token`, `cookie_secret`, `oidc.client_secret`) may be written `${ENV_VAR}`: Polo
+reads them from its environment, and leaves those variables out of the commands of the sessions (see
+[Secrets](#secrets)).
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `tokens` | list | | API keys (CI, agents, small teams): `Authorization: Bearer <token>`, or pasted in the sign-in page. |
+| `tokens[].name` | string | required | Who the token is: the name shown for what it does. |
+| `tokens[].token` | string | required | 16 characters at least. |
+| `tokens[].role` | string | `builder` | `builder` or `viewer`. |
+| `oidc` | object | | Signs people in with an identity provider (Google, Keycloak, GitLab…). |
+| `oidc.issuer` | string | required | The issuer URL; Polo discovers the provider from it. |
+| `oidc.client_id` | string | required | |
+| `oidc.client_secret` | string | | |
+| `oidc.redirect_url` | string | required | `<URL of Polo>/_polo_/auth/callback`. |
+| `oidc.scopes` | list | `[openid, email, profile]` | |
+| `oidc.allowed` | list | anyone the provider accepts | Who may sign in: e-mail addresses, or domains written `@example.com`. The provider must return a verified e-mail address. |
+| `oidc.builders` | list | all of them | Who of them is a builder, same format; the others are viewers. |
+| `oidc.provider_name` | string | | Shown on the sign-in button. |
+| `cookie_secret` | string | random | Signs the sign-in cookie: 32 characters at least. Random when missing, so a restart signs everybody out (Polo warns). |
+| `cookie_domain` | string | the host | Shares the sign-in between hosts: `example.com` covers `polo.example.com` and the session subdomains. |
+| `session_ttl` | int (hours) | `12` | How long a sign-in lasts. |
+| `public_sessions` | bool | `false` | The sessions (the proxied applications) stay open to visitors who did not sign in; the manager, the API and the builds do not. Visitors watch the start of a session (its build page) and its failure, and get the applications without the helper; of the logs they read the build, not the output of the running application (`fire_and_forget` commands). An application's `access` decides for itself. |
+| `public_helper` | bool | `false` | Visitors of the public sessions get the helper too: its session status and its exit work for them, its other links ask for a sign-in. |
+
+```yaml
+global:
+  auth:
+    cookie_secret: ${POLO_COOKIE_SECRET}
+    cookie_domain: example.com
+    tokens:
+      - name: ci
+        token: ${POLO_CI_TOKEN}
+        role: builder
+    oidc:
+      issuer: https://accounts.google.com
+      client_id: polo
+      client_secret: ${POLO_OIDC_SECRET}
+      redirect_url: https://polo.example.com/_polo_/auth/callback
+      provider_name: Google
+      allowed: ["@example.com"]
+      builders: [lead@example.com]
+```
+
+### Webhooks
+
+Git hosts announce pushes and pull requests at `/_polo_/webhooks/github` and `/_polo_/webhooks/gitlab`:
+the applications whose `remote` is that repository fetch right away (instead of at their next
+`fetch.interval`), and the sessions of a closed pull request stop. An endpoint without a secret is off.
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `webhooks.github.secret` | string | off | The secret that signs GitHub's payloads (`X-Hub-Signature-256`). May be `${ENV_VAR}`. |
+| `webhooks.gitlab.secret` | string | off | GitLab's secret token (`X-Gitlab-Token`). May be `${ENV_VAR}`. |
+
+### MCP server
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `mcp.enabled` | bool | `false` | Serves an MCP server for coding agents at `/_polo_/mcp` (Streamable HTTP): they read the review notes left on the pages of the sessions, reply to them and resolve them. With `auth` it takes the same tokens (a viewer's reads the notes, a builder's also answers and resolves them); without `auth` it answers localhost only. |
+
+```sh
+claude mcp add --transport http polo https://polo.example.com/_polo_/mcp --header "Authorization: Bearer <token>"
+```
+
+### Integrations
+
+A second server, next to the main one. Its only integration is Tilt: when a command of a session prints
+`Tilt started on <url>`, the build page links to that Tilt dashboard through this server.
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `integrations.enabled` | bool | `false` | Starts the integrations server. |
+| `integrations.server.host` | string | `0.0.0.0` | Its address. |
+| `integrations.server.port` | int | `8889` | Its port (plain HTTP). |
+| `integrations.server.public_url` | string | `http://127.0.0.1:<port>` | The URL the manager links to (`<public_url>/tilt/<session>/<dashboard>`). |
+| `integrations.tilt.enabled` | bool | `false` | Proxies the Tilt dashboards of the sessions. |
+
+### Preview features
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `features_preview.advanced_terminal_output` | bool | `false` | Runs the commands of the sessions in a pseudo-terminal, and the build page shows that terminal's output. A preview. |
+
+## Applications
+
+Each item of `applications:` is one application. The options marked *shared* can also be set per
+branch (see [Branches](#branches)); the others belong to the application only.
+
+### Identity and routing
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `name` | string | required | The name of the application. Polo derives its id (folder names, the Helm release) from it. |
+| `is_default` | bool | `false` | The application whose main branch gets the requests no session claims (no cookie, no smart URL) on the hosts no `default_hosts` lists. A smart URL naming no application (`/s/<branch>`) names one of its checkouts, and a session subdomain (`<branch>.<domain>`) looks in it first. |
+| `default_hosts` | list of hosts | | The hosts this application is the default one on: there, what no session claims goes to its main branch, never to the `is_default` application's. Host names only (`app.example.com`; port and case ignored, a URL is skipped with a warning). When two applications list a host, the first one loaded gets it. A proxy in front of Polo must keep the client's `Host`. |
+| `target` | URL | `http://127.0.0.1:{{port}}` | Where Polo proxies the requests of a session. Accepts placeholders. *shared* |
+| `host` | string | the host of the target | The `Host` header the session gets. Wins over `preserve_host`. *shared* |
+| `preserve_host` | bool | `false` | The session gets the `Host` the client asked for (`app.example.com`) instead of the host of its target. *shared* |
+| `headers` | object | | Changes to the headers of the requests sent to the session (below). *shared* |
+| `forwards` | list | | Requests sent elsewhere than the target, and TCP/UDP ports forwarded (below). *shared* |
+| `helper` | object | | The helper Polo injects into the HTML pages of the sessions (below). *shared* |
+
+**`headers`** holds four lists, applied in this order: `replace`, `add`, `set`, `del`. Each entry of the
+first three is `Name=value` (split at the first `=`, so the value may hold more); a malformed one is
+skipped with a warning. The same headers go with the health check and warmup requests.
+
+| Option | Type | What it does |
+|---|---|---|
+| `headers.replace` | list of `Name=value` | Sets the header only when the request has it already. |
+| `headers.add` | list of `Name=value` | Adds a value to the header. |
+| `headers.set` | list of `Name=value` | Sets the header, replacing its values. |
+| `headers.del` | list of names | Removes the header. |
+
+**`forwards`** are checked in order before the target. An HTTP forward (the default `protocol`) matches
+the path and query of the request:
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `protocol` | string | `HTTP` | `HTTP`, `HTTPS`, `TCP` or `UDP`. |
+| `pattern` | regex | required (HTTP) | Matched against the path and query of the request. |
+| `to` | URL or path | required (HTTP) | Where the request goes: an absolute URL, or a path on the target. `$1`, `$2`… are the groups of `pattern`; accepts placeholders. |
+| `host` | string | | The `Host` header of the forwarded request. Without it, the host of `to` (or the client's, with `preserve_host`). |
+| `headers` | object | | Header changes for this forward, as above. |
+
+A TCP or UDP forward makes Polo listen on a port once the session has started and pass the connections
+to the session (a connection counts as using the session, for `recycle.inactivity_timeout`):
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `source_host` | string | `0.0.0.0` | Where Polo listens. Accepts placeholders. |
+| `source_port` | string | required | The port Polo listens on. Accepts placeholders. |
+| `destination_host` | string | required | Where the connections go. Accepts placeholders. |
+| `destination_port` | string | required | Accepts placeholders (`{{port2}}`). |
+
+A `{{port2}}` (or any `{{portN}}`) in a forward has a value only when a start command used it first:
+forwards don't pick ports.
+
+```yaml
+forwards:
+  - pattern: ^/api/(.*)$
+    to: http://127.0.0.1:{{port2}}/$1
+  - protocol: TCP
+    source_port: "5433"
+    destination_host: 127.0.0.1
+    destination_port: "{{port3}}"
+```
+
+**`helper`**:
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `helper.position` | string | `bottom-left` | `bottom-left`, `bottom-right`, `top-left` or `top-right`. |
+| `helper.injection.always` | bool | `false` | Also injects the helper into HTML responses that have no `<body>` tag (fragments), wrapping them in one. Pages with a `<body>` always get it. |
+| `helper.injection.only` | list of regexes | | The same, only for the paths that match one of these. An invalid regex is skipped with a warning. |
+
+### The repository
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `remote` | string | required | The git repository: a URL (`https://`, `git@`) or a folder of this machine. Put no password in it: use `credentials`. *shared* |
+| `credentials` | object | | Signs Polo's own git commands in to an `http(s)` remote (below). |
+| `paths` | list of folders | the whole repository | The folders of the repository the sessions get (below). |
+| `fetch.interval` | int | `60` | How often Polo fetches the remote. |
+| `disable_terminal_prompt` | bool | `true` | Runs Polo's git commands with `GIT_TERMINAL_PROMPT=0`, so that a remote asking for a password fails instead of waiting. *shared* |
+| `recurse_submodules` | bool | `true` | Clones the submodules too. *shared* |
+| `use_folder_copy` | bool | `false` | Builds the folder of a session by copying the application's own clone instead of cloning it. |
+| `clean_on_exit` | bool | `true` | Deletes the folder of a session when the session goes away (not while a failed session is about to be retried). |
+
+**`credentials`** are what Polo's own git commands (clone, fetch, reset) sign in to an `http(s)`
+remote with, so that the remote's URL holds no secret. The commands of the sessions never get them.
+Only the remote's host gets them (git 2.31 or later). A password left in the `remote` URL is masked
+wherever Polo shows it, but git keeps it in `.git/config` of every clone, where builds can read it:
+Polo warns about it at load.
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `credentials.username` | string | `git` | Some servers (ibis) ignore it. |
+| `credentials.password` | string | required | The password or API key, usually `${ENV_VAR}`. Empty, the credentials are ignored with a warning; also ignored for a remote that is not `http(s)`. |
+
+**`paths`** suit monorepos. Only the listed folders, the files at the root of the repository and those
+directly in the folders above them are checked out (git's sparse checkout, cone mode), and only their
+contents are downloaded (a partial clone, when the remote is not a folder of this machine and serves
+one). A watched branch is built again only for the commits that change something under the paths, and
+once when the paths change; any commit can still be built by hand. The commands still run from the root
+of the repository. Each path is a folder relative to the root of the repository: no leading `/`, no
+`..`, no patterns (`*`, `?`, `[ ]`, `\`, `!`); invalid entries, and a folder inside another listed one,
+are dropped with a warning. The application's own git commands that need contents outside the paths
+(`git show`, `git log -p`) fetch them from the remote without the credentials (TD-007).
+
+```yaml
+remote: https://git.example.com/acme/monorepo
+credentials:
+  password: ${GIT_PASSWORD}
+paths:
+  - apps/web
+  - packages/ui
+```
+
+### Who may use it (`access`)
+
+`access` (*shared*) says who may use the sessions of the application while `global.auth` is on:
+
+- `signed_in`: only people signed in to Polo. Visitors are asked to sign in for its pages, its smart
+  URLs, its main branch and its build pages, and no shared cache keeps what it answers.
+- `public`: everybody, signed in or not.
+- unset: `auth.public_sessions` decides.
+
+A branch may set its own (a public `main`, signed-in previews). Without `global.auth`, `access` changes
+nothing.
+
+### The session lifecycle
+
+#### `commands`
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `commands.start` | list of commands | required | Build and run the session, one after the other. *shared* |
+| `commands.stop` | list of commands | required, unless a start command is `fire_and_forget` | Stop the session. Polo then stops what `fire_and_forget` commands started. All of them run, unless one fails without `continue_on_error`. *shared* |
+| `commands.clean` | list of commands | | Run when a session is cleaned up: after it stopped or failed. A branch cannot override them. |
+
+Each command:
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `command` | string | required | Run with `/bin/sh -c` (`cmd /S /C` on Windows). Accepts placeholders. |
+| `environment` | list of `NAME=value` | | Added to Polo's environment for this command (the last of two with the same name counts). Values accept placeholders; `${VAR}` is not expanded here. |
+| `working_dir` | path | the folder of the session | A relative path is relative to the folder of the session; an absolute one is used as it is. |
+| `output_variable` | string | | Stores the last line the command printed in this variable (`{{container_id}}`). See [Output variables](#output-variables). |
+| `continue_on_error` | bool | `false` | A failure is logged, and the next command runs. Without it, a failing start command fails the session. |
+| `timeout` | int | none | Kills the command after this many seconds. Not for `fire_and_forget` commands. |
+| `start_healthchecking` | bool | `false` | Starts the health check once this command is done, while the next commands run. |
+| `fire_and_forget` | bool | `false` | The command is the server: Polo leaves it running, follows its output into the session logs, and stops it (with the processes it started) when the session goes away. |
+
+The first command that is `fire_and_forget` or `start_healthchecking` is the one that starts serving:
+`recycle.replace: stop_first` stops the old session right before it. With neither, that is the first
+start command.
+
+#### `healthcheck` (*shared*)
+
+Polo probes the target until the session answers, then keeps probing while it runs. A session that
+fails `max_retries` probes in a row is destroyed (and restarted as `startup.retries` allows); a running
+one is `degraded` in the meantime.
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `enabled` | bool | `true` | `false`: no health check; the session is started as soon as its start commands succeed. |
+| `method` | string | `GET` | |
+| `url` | path | `/` | Joined to the path of the target. |
+| `status` | int | `200` | The status a healthy session answers. |
+| `timeout` | int | `20` | The time one probe may take. |
+| `max_retries` | int | `5` | Failed probes in a row before the session is destroyed. |
+| `retry_interval` | number | `30` | The wait before the first probe and between probes (decimals allowed: `0.5`). |
+
+A branch overrides the health check field by field: setting only `url` keeps the rest of the
+application's.
+
+#### `startup` (*shared*)
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `startup.timeout` | int | `300` | The time the start commands and the warmup may take together. |
+| `startup.retries` | int | `0` | How many times a session whose build or health check failed is started again. |
+
+#### `warmup`
+
+Requests Polo sends once the start commands are done, before the session is health-checked (to fill a
+cache, compile pages on demand). A warmup that keeps failing is logged; the session goes on.
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `warmup.max_retries` | int | `0` | Attempts per URL (`0` and `1`: one). |
+| `warmup.retry_interval` | int | `5` | The wait between attempts; `-1` for none. |
+| `warmup.urls[].url` | URL | | The whole URL, with placeholders: `http://127.0.0.1:{{port}}/`. |
+| `warmup.urls[].method` | string | `GET` | |
+| `warmup.urls[].status` | int | `200` | |
+| `warmup.urls[].timeout` | int | `20` | |
+
+`warmup` is in the shared struct, so a branch accepts the key, but it does not override the
+application's.
+
+#### `recycle` (*shared*)
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `recycle.inactivity_timeout` | int | `3600` | A session nobody used for this long stops. The sessions of watched branches never do. A negative value turns it off. |
+| `recycle.replace` | string | `overlap` | How a new commit of a watched branch replaces its session: `overlap`, `stop_first` or `confirm`. |
+
+**`recycle.replace`**:
+
+- `overlap` starts the new session next to the old one; the old one stops once the new one is ready.
+- `stop_first` builds the new session, then stops the old one right before the new one starts serving
+  (see `fire_and_forget` and `start_healthchecking` above). For applications that cannot run twice at
+  once (one database, one data folder). The session being stopped does not count against
+  `max_concurrent_sessions`.
+- `confirm` is `stop_first` waiting, once built, for a builder to switch to the new session (from the
+  manager, the build page or the helper). The old session serves until then; a restart of Polo waits
+  again; a newer commit takes its place; it starts by itself if the old session is gone.
+
+#### `port` (*shared*)
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `port.except` | list of ints | | Ports Polo never picks for `{{port}}`, `{{port2}}`…. |
+
+### Limits
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `max_concurrent_sessions` | int | `5` | The alive sessions of this application. A new session past it fails ("Reached maximum concurrent sessions for this application"). |
+
+### Runtime
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `runtime` | string | `shell` | `shell`: the commands run on this host. `kubernetes`: each session is a Helm release in a namespace of its own. |
+| `kubernetes` | object | | Required with `runtime: kubernetes` (below). |
+
+With `runtime: kubernetes` Polo drives `helm` and `kubectl` (on the `PATH`, or `POLO_HELM` and
+`POLO_KUBECTL`). The start commands, now optional, run on this host first (to build an image, say);
+then Polo creates the namespace, installs the release (`helm upgrade --install`) and waits for its
+deployments, then for the health check (unless `healthcheck.enabled: false`). Stopping uninstalls the
+release and deletes the namespace, then runs the stop commands.
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `kubernetes.context` | string | | The kubectl context. Default: in the cluster when Polo runs in a pod, the current context otherwise. |
+| `kubernetes.kubeconfig` | path | | The kubeconfig file. |
+| `kubernetes.namespace` | string | `polo-{{dns_name}}` | The namespace of a session. Accepts placeholders; made a DNS label. |
+| `kubernetes.labels` | map | | Labels added to the namespace, next to Polo's own. Values accept placeholders. |
+| `kubernetes.helm.chart` | string | required | A folder of the checkout (`./deploy/chart`) or a chart reference (`oci://…`, `repo/chart`). |
+| `kubernetes.helm.version` | string | | The chart version (`--version`). |
+| `kubernetes.helm.release` | string | the id of the application | The release name. Accepts placeholders. |
+| `kubernetes.helm.values` | list of paths | | Value files of the checkout (`--values`). |
+| `kubernetes.helm.values_inline` | string | | A values document with placeholders (`{{port2}}` allocates a port, as in commands), passed after the value files. Lists go here: `--set list[0].key` replaces the whole list of the chart. |
+| `kubernetes.helm.set` | map | | `--set key=value`; values accept placeholders. |
+| `kubernetes.ready.deployments` | list | every deployment of the namespace | The deployments that must be available. |
+| `kubernetes.expose.service` | string | required | The service Polo proxies to. |
+| `kubernetes.expose.port` | int | required | Its port. |
+| `kubernetes.expose.mode` | string | `cluster` in a pod, `port-forward` otherwise | `cluster`: Polo reaches the service by its cluster DNS name (the default target is `http://<service>.{{kubernetes_namespace}}.svc.cluster.local:<port>`). `port-forward`: `kubectl port-forward` brings it to `{{port}}`. |
+
+```yaml
+runtime: kubernetes
+kubernetes:
+  helm:
+    chart: ./deploy/chart
+    set:
+      image.tag: "{{commit}}"
+      host: "{{dns_name}}.preview.example.com"
+  expose:
+    service: web
+    port: 80
+```
+
+## Branches
+
+`branches:` is a list of rules. A rule applies to the checkouts (branches, tags, commits) whose name its
+`test` matches; the **first** matching rule wins, for its overrides as for `main` and `watch`.
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `test` | regex | matches everything | A Go regular expression, not anchored: `main` also matches `domain-fix`, so write `^main$`. An invalid one stops the file from loading. |
+| `main` | bool | `false` | The main branch: the requests no session claims go to its session. Polo starts no session for it by itself unless it is also `watch`ed. |
+| `watch` | bool | `false` | Polo starts a session for the branch by itself and builds it again at each new commit (with `paths`, only for commits that change them), replacing the old one as `recycle.replace` says. Its sessions never expire. |
+
+A rule may also set the shared options; each one it sets replaces the application's for the checkouts it
+matches:
+
+| Overridden | How |
+|---|---|
+| `host`, `remote`, `target`, `access`, `preserve_host`, `disable_terminal_prompt`, `recurse_submodules` | when set |
+| `helper.position`, `helper.injection.only` | when set |
+| `helper.injection.always` | only when `true` (a branch cannot turn it off) |
+| `forwards` | the whole list, when not empty (an invalid forward of a branch is skipped with a warning) |
+| `headers.add`, `.set`, `.replace`, `.del` | each list, when not empty |
+| `healthcheck` | field by field |
+| `startup.timeout`, `startup.retries` | each, when not zero |
+| `recycle.inactivity_timeout`, `recycle.replace` | each, when set |
+| `commands.start`, `commands.stop` | each list, when not empty |
+| `port.except` | when not empty |
+
+An empty value (`''`, `[]`, `0`) keeps the application's. A branch cannot override `warmup` or
+`commands.clean` (accepted, not applied), nor the application-only options: `name`, `is_default`,
+`default_hosts`, `paths`, `credentials`, `fetch`, `use_folder_copy`, `clean_on_exit`,
+`max_concurrent_sessions`, `runtime`, `kubernetes`.
+
+A branch's `remote` is the remote its sessions are cloned from; the branches and commits Polo knows still
+come from the application's `remote`.
+
+```yaml
+branches:
+  - test: ^main$
+    main: true
+    watch: true
+  - test: ^feature/
+    access: signed_in
+    recycle:
+      inactivity_timeout: 1200
+```
+
+## Variables and secrets
+
+### Placeholders
+
+`{{name}}` in a command is replaced by the value of the session's variable `name`. A placeholder with
+no value is left as it is.
+
+| Placeholder | Value |
+|---|---|
+| `{{port}}` | A free port picked for the session (never one of `port.except`). |
+| `{{port2}}`, `{{port3}}`… | More free ports, picked when a command (or `values_inline`) first uses them. |
+| `{{uuid}}` | The UUID of the session. |
+| `{{name}}` | The alias of the session (`brave_turing`). |
+| `{{commit}}` | The commit the session runs. |
+| `{{last_output}}` | The last line the last command printed. |
+| `{{dns_name}}` | `runtime: kubernetes`: the alias as a DNS label (`brave-turing`). |
+| `{{kubernetes_namespace}}`, `{{kubernetes_release}}` | `runtime: kubernetes`: the namespace and the release of the session. |
+| `{{<output variable>}}` | What a command declared (below). |
+
+Placeholders work in `command`, the values of `environment`, `target`, the `to` of the HTTP forwards,
+the hosts and ports of the TCP/UDP forwards, `warmup.urls[].url`, and the `kubernetes` options marked
+above. They do not work in `host`, `working_dir` or `healthcheck.url` (which is joined to the target,
+placeholders resolved).
+
+### Output variables
+
+A command declares variables for the commands after it, and for the options above:
+
+- with `output_variable: container_id`, the last line it prints becomes `{{container_id}}`;
+- any line it prints holding `polo[KEY=value]` sets `{{KEY}}` (colours removed first).
+
+```yaml
+commands:
+  start:
+    - command: docker run -d -p {{port}}:80 acme/web:{{commit}}
+      output_variable: container_id                         # docker run -d prints the container id
+    - command: 'echo "polo[db_url=postgres://127.0.0.1:{{port2}}/app]"'
+    - command: docker run -d -p {{port2}}:5432 postgres:16 | xargs -I % echo "polo[db_id=%]"
+  stop:
+    - command: docker rm -f {{container_id}} {{db_id}}
+      continue_on_error: true
+```
+
+The variables are the session's: they are reset when a failed session is started again.
+
+### Secrets
+
+`${ENV_VAR}` reads a value from Polo's environment. It works only where the configuration takes a
+secret, written as the whole value:
+
+- `global.auth.tokens[].token`, `global.auth.cookie_secret`, `global.auth.oidc.client_secret`;
+- `global.webhooks.github.secret`, `global.webhooks.gitlab.secret`;
+- `applications[].credentials.password`.
+
+The commands of the sessions run with Polo's environment **without** the variables those secrets name,
+the ones of every application: a build runs code nobody reads (the install scripts of its
+dependencies), and a token or the key of a remote would let it act as a builder or on the repository.
+Anywhere else, `${VAR}` is plain text; in a `command` the shell expands it from the command's
+environment, which no longer has those variables.
+
+## A complete example
+
+A shop open to everybody on its own host, with sign-in for the rest of Polo, and a private monorepo
+application with previews of its feature branches.
+
+```yaml
+global:
+  host: 0.0.0.0
+  port: 8888                       # HTTPS is done by a proxy in front (Caddy, a load balancer)
+  sessions_folder: /var/lib/polo/sessions
+  max_concurrent_sessions: 12
+  force_colors: true
+  trusted_proxies:
+    - private_ranges               # the proxy runs on this machine or in the same network
+  subdomains:
+    domain: preview.example.com    # feature-login.preview.example.com (wildcard DNS and certificate)
+  auth:
+    cookie_secret: ${POLO_COOKIE_SECRET}
+    cookie_domain: example.com     # one sign-in for polo.example.com and the preview subdomains
+    session_ttl: 24
+    public_sessions: false         # signed in by default; the shop opens itself below
+    tokens:
+      - name: ci
+        token: ${POLO_CI_TOKEN}
+      - name: claude
+        token: ${POLO_AGENT_TOKEN}
+        role: builder
+    oidc:
+      issuer: https://accounts.google.com
+      client_id: polo
+      client_secret: ${POLO_OIDC_SECRET}
+      redirect_url: https://polo.example.com/_polo_/auth/callback
+      provider_name: Google
+      allowed: ["@example.com"]
+      builders: [lead@example.com, dev@example.com]
+  webhooks:
+    github:
+      secret: ${POLO_GITHUB_WEBHOOK_SECRET}
+  mcp:
+    enabled: true
+
+applications:
+  # A public application on its own host
+  - name: shop
+    remote: https://github.com/acme/shop
+    is_default: true
+    default_hosts:
+      - shop.example.com
+    access: public
+    preserve_host: true            # the shop builds its links from the Host it gets
+    headers:
+      set:
+        - X-Robots-Tag=noindex
+    healthcheck:
+      url: /healthz
+      retry_interval: 2
+      max_retries: 30
+    startup:
+      retries: 2
+    recycle:
+      replace: confirm             # a builder switches to the new commit when it suits them
+    commands:
+      start:
+        - command: docker build -t acme/shop:{{commit}} .
+        - command: docker run -d -p {{port}}:3000 acme/shop:{{commit}}
+          output_variable: container_id
+          start_healthchecking: true
+      stop:
+        - command: docker rm -f {{container_id}}
+          continue_on_error: true
+      clean:
+        - command: docker image rm acme/shop:{{commit}}
+          continue_on_error: true
+    branches:
+      - test: ^main$
+        main: true
+        watch: true
+
+  # A private application of a monorepo
+  - name: dashboard
+    remote: https://git.example.com/acme/monorepo
+    credentials:
+      password: ${GIT_PASSWORD}    # only Polo's git commands get it, never the build
+    paths:
+      - apps/dashboard
+      - packages/ui
+    access: signed_in
+    max_concurrent_sessions: 6
+    fetch:
+      interval: 120
+    healthcheck:
+      retry_interval: 2
+    recycle:
+      inactivity_timeout: 1800
+    commands:
+      start:
+        - command: pnpm install --frozen-lockfile --ignore-scripts
+          timeout: 600
+        - command: pnpm --filter dashboard build
+        - command: pnpm start
+          working_dir: apps/dashboard
+          environment:
+            - NODE_ENV=production
+            - PORT={{port}}
+          fire_and_forget: true    # no stop command needed: Polo stops it with the session
+    branches:
+      - test: ^main$
+        main: true
+        watch: true
+        recycle:
+          replace: stop_first      # one database: never two sessions of main at once
+      - test: ^feature/            # previews, built on demand: feature-login.preview.example.com
+        recycle:
+          inactivity_timeout: 900
+        healthcheck:
+          max_retries: 10          # the other fields stay the application's
+```

@@ -55,6 +55,7 @@ More info about the installation process and the configuration file in [the docu
 You must provide at least one yaml configuration file describing your application remote and how to build and run it.  
 The configuration file must be put next to the Polo executable file.  
 You can find an example of a configuration file with all the options in the folder *examples*.  
+Every option, with its type and default, is in [the configuration reference](docs/configuration.md).  
 
 ***
 

@@ -119,6 +119,8 @@ Black-box tests (`cmd/tests/blackbox`, harness in `internal/polotest`) run the c
 
 Applications are configured via YAML files placed next to the Polo executable. See `examples/` folder for configuration examples. Configuration is parsed into `ApplicationConfiguration` models.
 
+`docs/configuration.md` is the reference of every option (type, default, what it does): keep it in step with the configuration structs (`pkg/models/configuration.go`, `application-configuration.go`, `shared-configuration.go`, `application-paths.go`, `kubernetes-configuration.go`) and their defaults whenever you add, change or remove an option.
+
 ### Static Files (client)
 
 The client is one Vite project (`vite.config.ts`, root `client/`, base `/_polo_/public/`) with two pages:
