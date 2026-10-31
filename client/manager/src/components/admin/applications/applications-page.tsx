@@ -49,6 +49,7 @@ const health: ISectionDefinition[] = [
 const routing: ISectionDefinition[] = [
     { title: 'Requests', note: 'Proxying applies at the next request', fields: [
         { path: 'is_default', label: 'Default application', kind: 'bool', def: false, help: 'Its main branch gets the requests no session claims.' },
+        { path: 'default_hosts', label: 'Default on hosts', kind: 'list', def: [], example: 'app.example.com', help: 'There its main branch gets them, whichever application is the default. Host names, separated by commas.' },
         { path: 'target', label: 'Target', kind: 'text', def: 'http://127.0.0.1:{{port}}', help: 'Where Polo proxies the requests of a session.' },
         { path: 'host', label: 'Host', kind: 'text', def: '', help: 'The Host the session gets (default: the target’s).' },
         { path: 'preserve_host', label: 'Keep the client’s Host', kind: 'bool', def: false, help: 'Instead of the host of the target.' },
@@ -89,14 +90,22 @@ const short = (remote: string) => {
 
 type TIssue = { kind: 'error' | 'warning' | 'info'; text: string; tab?: TTab };
 
-/** issuesOf are what the page says of an application: why Polo leaves it out, its warnings, a second default */
-const issuesOf = (application: IConfiguredApplication | undefined, configuration: IConfiguration | undefined, isDefault: boolean, name: string): TIssue[] => {
+/** hostName is a host as Polo compares them: lower case, without its port or a final dot */
+const hostName = (host: string) => host.trim().toLowerCase().replace(/:\d+$/, '').replace(/\.$/, '');
+
+/** issuesOf are what the page says of an application: why Polo leaves it out, its warnings, a second default, a host another lists */
+const issuesOf = (application: IConfiguredApplication | undefined, configuration: IConfiguration | undefined, isDefault: boolean, hosts: string[], name: string): TIssue[] => {
     const issues: TIssue[] = [];
     if (application?.error) issues.push({ kind: 'error', text: application.error });
     for (const warning of application?.warnings ?? []) issues.push({ kind: 'warning', text: warning });
-    const others = (configuration?.files ?? []).flatMap(f => f.applications).filter(a => a.isDefault && a.name !== name).map(a => a.name);
+    const applications = (configuration?.files ?? []).flatMap(f => f.applications).filter(a => a.name !== name);
+    const others = applications.filter(a => a.isDefault).map(a => a.name);
     if (isDefault && others.length) {
         issues.push({ kind: 'warning', text: `Also the default: ${others.join(', ')}. Only one gets the requests no session claims.`, tab: 'routing' });
+    }
+    for (const host of [...new Set(hosts.map(hostName))]) {
+        const owners = applications.filter(a => (a.defaultHosts ?? []).includes(host)).map(a => a.name);
+        if (owners.length) issues.push({ kind: 'warning', text: `${host} is a default host of ${owners.join(', ')} too. Only one of them gets its requests.`, tab: 'routing' });
     }
     if (application && !application.error && !application.loaded) issues.push({ kind: 'info', text: 'Polo loads it within 2 seconds.' });
     if (application?.loaded && !application.applied && !application.error) {
@@ -147,7 +156,8 @@ export const ApplicationsPage = () => {
     };
     const dirtyCount = draft !== undefined && saved !== undefined ? changes(saved, draft) : 0;
     const isDefault = Boolean(get(draft, 'is_default'));
-    const issues = issuesOf(listed, configuration, isDefault, name ?? '');
+    const hosts = get(draft, 'default_hosts');
+    const issues = issuesOf(listed, configuration, isDefault, Array.isArray(hosts) ? hosts.map(String) : [], name ?? '');
     const live = status?.applicationsByName?.[name ?? ''];
     const defaults = (configuration?.files ?? []).flatMap(f => f.applications).filter(a => a.isDefault).length;
     const unsaved = (key: string) => drafts[key] !== undefined;

@@ -11,6 +11,8 @@ export interface IFieldDefinition {
     /** What Polo uses when the file leaves it out (the API's defaults when not given) */
     def?     : TConfigurationValue;
     help?    : string;
+    /** Shown in an empty input whose default is nothing */
+    example? : string;
     unit?    : string;
     required?: boolean;
     /** Dimmed: it does nothing as the rest is set (the health check's options, when it is off) */
@@ -80,7 +82,7 @@ export const Field = ({ field, state }: { field: IFieldDefinition; state: IFormS
             {field.unit && <span className="ap-unit">{field.unit}</span>}
         </div>;
     } else if (field.kind === 'list') {
-        control = <ListInput value={value} label={field.label} placeholder={Array.isArray(def) ? def.join(', ') : ''} onChange={set} />;
+        control = <ListInput value={value} label={field.label} placeholder={Array.isArray(def) && def.length ? def.join(', ') : field.example ?? ''} onChange={set} />;
     } else {
         control = <input className="ad-input ap-text" value={isSet ? value ?? '' : ''} spellCheck={false} aria-label={field.label}
             placeholder={def === undefined || def === null ? '' : String(def)}
