@@ -145,7 +145,8 @@ export const Field = ({ field, state }: { field: IFieldDefinition; state: IFormS
     } else if (field.kind === 'choice') {
         const current = String(isSet ? value : def ?? '');
         const options = field.options!.some(([option]) => option === current) ? field.options! : [...field.options!, [current, current] as [string, string]];
-        control = <select className="ad-select ap-select" value={current} aria-label={field.label} onChange={e => set(e.target.value)}>
+        // An option '' is the default when it depends on where Polo runs (kubernetes.expose.mode): choosing it unsets the key
+        control = <select className="ad-select ap-select" value={current} aria-label={field.label} onChange={e => set(e.target.value === '' ? undefined : e.target.value)}>
             {options.map(([option, label]) => <option key={option} value={option}>{label}</option>)}
         </select>;
     } else if (field.kind === 'secret') {

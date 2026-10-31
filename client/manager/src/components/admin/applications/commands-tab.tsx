@@ -13,6 +13,11 @@ const groups: Record<TGroup, { label: string; icon: TIcon; help: string; empty: 
     stop : { label: 'Stop', icon: IconPlayerStop, help: 'Run when the session goes away: it expired, someone deleted it, or a new commit replaced it.', empty: 'No stop commands. Fine only if a start command runs the server (fire_and_forget).' },
     clean: { label: 'Clean', icon: IconWash, help: 'Run last, after the session stopped or failed, to free what it left behind. Branch rules can’t change these.', empty: 'Nothing to clean up.' },
 };
+/** With runtime: kubernetes the release is the session: the commands, optional, run on this host around it */
+const onKubernetes: Partial<Record<TGroup, { help: string; empty: string }>> = {
+    start: { help: 'Optional: run on this host before Polo installs the release (to build an image, say).', empty: 'None: Polo installs the release.' },
+    stop : { help: 'Optional: run on this host after Polo uninstalls the release and deletes the namespace.', empty: 'None: Polo uninstalls the release.' },
+};
 
 /** The placeholders Polo fills in the commands (docs/configuration.md#placeholders) */
 export const placeholders: [string, string][] = [
@@ -31,7 +36,7 @@ const known = (name: string) => placeholders.some(([p]) => p === name) || /^port
 const used = (command: TCommand) => [...String(command.command ?? '').matchAll(/\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g)].map(m => m[1]);
 
 /** CommandsTab is what the sessions of an application run: start, stop and clean */
-export const CommandsTab = ({ state }: { state: IFormState }) => {
+export const CommandsTab = ({ state, kubernetes }: { state: IFormState; kubernetes: boolean }) => {
     const commands: Record<TGroup, TCommand[]> = {
         start: state.draft?.commands?.start ?? [],
         stop : state.draft?.commands?.stop ?? [],
@@ -82,7 +87,7 @@ export const CommandsTab = ({ state }: { state: IFormState }) => {
             <span><code>polo[KEY=value]</code>A line a command prints sets {'{{KEY}}'} for the commands after it.</span>
         </div>}
         {(Object.keys(groups) as TGroup[]).map(group => {
-            const { label, icon: Icon, help, empty } = groups[group];
+            const { label, icon: Icon, help, empty } = { ...groups[group], ...(kubernetes ? onKubernetes[group] : {}) };
             const list = commands[group];
             return <section key={group} id={`commands-${group}`} className={`ap-group --${group}`}>
                 <div className="ap-group-head">

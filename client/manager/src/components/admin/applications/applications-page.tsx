@@ -90,6 +90,34 @@ const helper: ISectionDefinition = { title: 'Helper', note: 'Injected into the H
     { path: 'helper.injection.always', label: 'Into fragments too', kind: 'bool', def: false, help: 'HTML responses without a <body>, wrapped in one. Pages with a <body> always get it.' },
     { path: 'helper.injection.only', label: 'Fragments of these paths', kind: 'lines', def: [], example: '^/partials/', help: 'The same, only where the path matches one of these regexes, one a line.' },
 ] };
+/** With runtime: kubernetes, above the commands: the release that is the session */
+const kubernetes: ISectionDefinition[] = [
+    { title: 'Helm', note: 'Each session is a release, in a namespace of its own', fields: [
+        { path: 'kubernetes.helm.chart', label: 'Chart', kind: 'text', required: true, example: './deploy/chart', help: 'A folder of the checkout, or a chart reference (oci://…, repo/chart).' },
+        { path: 'kubernetes.helm.version', label: 'Chart version', kind: 'text', help: '--version, for a chart reference.' },
+        { path: 'kubernetes.helm.release', label: 'Release', kind: 'text', defText: 'the id of the application', help: 'Accepts placeholders.' },
+        { path: 'kubernetes.helm.values', label: 'Value files', kind: 'lines', def: [], example: 'deploy/values-preview.yaml', help: 'Of the checkout, one a line (--values).' },
+        { path: 'kubernetes.helm.values_inline', label: 'Values', kind: 'block', example: 'image:\n  tag: "{{commit}}"', help: 'A values document, after the files; placeholders ({{port2}} picks a port, as in commands).' },
+        { path: 'kubernetes.helm.set', label: 'Set', kind: 'pairs', example: 'image.tag={{commit}}', help: '--set key=value, one a line; the values accept placeholders.' },
+    ] },
+    { title: 'Exposed', note: 'Where Polo proxies the requests of a session', fields: [
+        { path: 'kubernetes.expose.service', label: 'Service', kind: 'text', required: true, example: 'web' },
+        { path: 'kubernetes.expose.port', label: 'Port', kind: 'num', required: true, help: 'Of the service.' },
+        { path: 'kubernetes.expose.mode', label: 'Reached', kind: 'choice', help: 'cluster: by its DNS name, from a Polo running in the cluster; port-forward: through kubectl, from anywhere.',
+            options: [['', 'cluster in a pod, else port-forward'], ['cluster', 'cluster'], ['port-forward', 'port-forward']] },
+        { path: 'kubernetes.ready.deployments', label: 'Wait for', kind: 'lines', defText: 'every deployment of the namespace', help: 'The deployments that must be available, one a line.' },
+    ] },
+    { title: 'Cluster', fields: [
+        { path: 'kubernetes.context', label: 'Context', kind: 'text', defText: 'in the cluster in a pod, else the current one', help: 'The kubectl context.' },
+        { path: 'kubernetes.kubeconfig', label: 'Kubeconfig', kind: 'text', help: 'The kubeconfig file.' },
+        { path: 'kubernetes.namespace', label: 'Namespace', kind: 'text', def: 'polo-{{dns_name}}', help: 'Of a session. Accepts placeholders; made a DNS label.' },
+        { path: 'kubernetes.labels', label: 'Labels', kind: 'pairs', example: 'team=web', help: 'Of the namespace, next to Polo’s own: key=value, one a line.' },
+    ] },
+];
+const runtimes: [string, string][] = [
+    ['shell', 'The commands run on this host: they build the application and start it.'],
+    ['kubernetes', 'Each session is a Helm release in a namespace of its own; Polo installs it, waits for it, and proxies to a service.'],
+];
 /** Below the commands */
 const ports: ISectionDefinition = { title: 'Ports', note: 'What {{port}}, {{port2}}… pick from', fields: [
     { path: 'port.except', label: 'Never pick', kind: 'ints', def: [], example: '5432, 6379', help: 'Ports in use on this machine that Polo should leave alone.' },
@@ -194,6 +222,7 @@ export const ApplicationsPage = () => {
     };
     const dirtyCount = draft !== undefined && saved !== undefined ? changes(saved, draft) : 0;
     const isDefault = Boolean(get(draft, 'is_default'));
+    const onKubernetes = get(draft, 'runtime') === 'kubernetes';
     const hosts = get(draft, 'default_hosts');
     const issues = issuesOf(listed, configuration, isDefault, Array.isArray(hosts) ? hosts.map(String) : [], name ?? '');
     const live = status?.applicationsByName?.[name ?? ''];
@@ -309,7 +338,14 @@ export const ApplicationsPage = () => {
                         {!adding && name && <Access name={name} roles={get(draft, 'roles')} go={go} />}
                     </>}
                     {tab === 'run' && <>
-                        <CommandsTab state={state} />
+                        <Section section={{ title: 'Runtime', note: 'Where the sessions run', fields: [] }} state={state} onlySet={false}>
+                            <Runtime state={state} />
+                        </Section>
+                        {onKubernetes && kubernetes.map(section => <Section key={section.title} section={section} state={state} onlySet={onlySet} />)}
+                        <Section section={{ title: 'Commands', note: onKubernetes ? 'Optional, on this host, around the release' : 'What the sessions run', fields: [] }}
+                            state={state} onlySet={false}>
+                            <CommandsTab state={state} kubernetes={onKubernetes} />
+                        </Section>
                         <Section section={ports} state={state} onlySet={onlySet} />
                     </>}
                     {tab === 'branches' && <>
@@ -365,6 +401,26 @@ const Replace = ({ state }: { state: IFormState }) => {
                 onClick={() => state.change('recycle.replace', key === 'overlap' ? undefined : key)}>
                 <span className="ap-radio" />
                 <span className="ap-replace-text"><span className="mono">{key}{key === 'overlap' && <small> default</small>}</span><span>{text}</span></span>
+            </button>)}
+        </div>
+    </div>;
+};
+
+/** Runtime is where the sessions run (runtime): the kubernetes options keep their values while it is shell */
+const Runtime = ({ state }: { state: IFormState }) => {
+    const current = get(state.draft, 'runtime') ?? 'shell';
+    return <div className="ap-replace">
+        <div className="ap-field-text">
+            <span className="ap-field-label">Runtime</span>
+            <span className="ap-field-key">runtime</span>
+            <span className="ap-field-help">The commands below run with either.</span>
+        </div>
+        <div className="ap-replace-options" role="radiogroup">
+            {runtimes.map(([key, text]) => <button key={key} type="button" role="radio" aria-checked={current === key}
+                className={`ap-replace-option ${current === key ? '--on' : ''}`}
+                onClick={() => state.change('runtime', key === 'shell' ? undefined : key)}>
+                <span className="ap-radio" />
+                <span className="ap-replace-text"><span className="mono">{key}{key === 'shell' && <small> default</small>}</span><span>{text}</span></span>
             </button>)}
         </div>
     </div>;
