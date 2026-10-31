@@ -62,8 +62,8 @@ of Polo:
 
 Admins change the configuration from the manager's administration, which writes the files: Polo edits
 them as YAML nodes, so what a change does not touch stays as written, comments included (in Polo's
-layout: two spaces). Its Applications page edits the applications (every option but `roles`, which its Access page sets,
-and the options a branch rule sets for itself, which it shows in the YAML), its Server page the options of
+layout: two spaces). Its Applications page edits the applications (every option, the [branch rules](#branches)' own under
+their Options, but an application's `roles`, which its Access page sets), its Server page the options of
 [`global:`](#global) (the rest of the section, such as `auth` and `webhooks`, it shows as written, secrets
 hidden). Its API, for admins only:
 

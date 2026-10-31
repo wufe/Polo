@@ -35,17 +35,23 @@ const known = (name: string) => placeholders.some(([p]) => p === name) || /^port
 
 const used = (command: TCommand) => [...String(command.command ?? '').matchAll(/\{\{\s*([A-Za-z0-9_]+)\s*\}\}/g)].map(m => m[1]);
 
-/** CommandsTab is what the sessions of an application run: start, stop and clean */
-export const CommandsTab = ({ state, kubernetes }: { state: IFormState; kubernetes: boolean }) => {
+/**
+ * CommandsTab is what the sessions of an application run: start, stop and clean; for a branch rule (rule), the
+ * start and stop commands that replace the application's (inherited), an empty list keeping them
+ */
+export const CommandsTab = ({ state, kubernetes, rule }: {
+    state: IFormState; kubernetes: boolean; rule?: { inherited: Record<TGroup, TCommand[]> };
+}) => {
     const commands: Record<TGroup, TCommand[]> = {
         start: state.draft?.commands?.start ?? [],
         stop : state.draft?.commands?.stop ?? [],
         clean: state.draft?.commands?.clean ?? [],
     };
+    const shown: TGroup[] = rule ? ['start', 'stop'] : ['start', 'stop', 'clean'];
     const [open, setOpen] = useState<string | null>(null);
     const [legend, setLegend] = useState(false);
     const write = (group: TGroup, list: TCommand[]) =>
-        state.change(`commands.${group}`, list.length || group !== 'clean' ? list : undefined);
+        state.change(`commands.${group}`, list.length || (group !== 'clean' && !rule) ? list : undefined);
     const update = (group: TGroup, i: number, change: TCommand) => write(group, commands[group].map((command, j) => {
         if (j !== i) return command;
         const next = { ...command, ...change };
@@ -61,13 +67,14 @@ export const CommandsTab = ({ state, kubernetes }: { state: IFormState; kubernet
         write(group, list);
         setOpen(open === `${group}:${i}` ? `${group}:${i + by}` : open);
     };
-    const all = [...commands.start, ...commands.stop, ...commands.clean];
+    // A rule's commands may read what the application's set
+    const all = [...commands.start, ...commands.stop, ...commands.clean, ...(rule ? [...rule.inherited.start, ...rule.inherited.stop] : [])];
     const outputs = [...new Set(all.map(c => c.output_variable).filter(Boolean) as string[])];
     const unknown = [...new Set(all.flatMap(used).filter(name => !known(name) && !outputs.includes(name)))];
 
     return <div className="ap-commands">
         <div className="ap-flow">
-            {(Object.keys(groups) as TGroup[]).map((group, i) => {
+            {shown.map((group, i) => {
                 const { label, icon: Icon } = groups[group];
                 return <React.Fragment key={group}>
                     {i === 1 && <span className="ap-flow-link --runs">the session runs</span>}
@@ -86,9 +93,13 @@ export const CommandsTab = ({ state, kubernetes }: { state: IFormState; kubernet
             {placeholders.map(([name, text]) => <span key={name}><code>{`{{${name}}}`}</code>{text}</span>)}
             <span><code>polo[KEY=value]</code>A line a command prints sets {'{{KEY}}'} for the commands after it.</span>
         </div>}
-        {(Object.keys(groups) as TGroup[]).map(group => {
-            const { label, icon: Icon, help, empty } = { ...groups[group], ...(kubernetes ? onKubernetes[group] : {}) };
+        {shown.map(group => {
+            const { label, icon: Icon, help, empty: none } = { ...groups[group], ...(kubernetes ? onKubernetes[group] : {}) };
             const list = commands[group];
+            const inherited = rule?.inherited[group].length ?? 0;
+            const empty = !rule ? none : inherited
+                ? `None of its own: the application’s ${inherited} ${group} command${inherited === 1 ? ' runs' : 's run'}.`
+                : `None, as for the application.`;
             return <section key={group} id={`commands-${group}`} className={`ap-group --${group}`}>
                 <div className="ap-group-head">
                     <span className="ap-group-icon"><Icon className="icon" /></span>

@@ -120,6 +120,28 @@
 .ap-suggest { padding: 4px 9px; border: 1px solid var(--line-3); border-radius: 5px; font-size: 12px; font-weight: 600; color: var(--text); }
 .ap-suggest:hover { border-color: var(--accent); }
 .ap-rule-more { font-size: 12px; color: var(--faint); }
+.ap-chip small { font-family: var(--mono); font-size: 11px; color: var(--link); }
+.ap-chip.ap-rule-own.--open { border-color: var(--accent); background: #221a1c; color: var(--text); }
+.ap-chip:disabled { cursor: default; }
+.ap-chip:disabled:hover { border-color: var(--line-2); color: var(--faint); }
+.ap-chip.--on:disabled:hover { border-color: #8fb4c9; color: #cfe3ee; }
+
+/* The options of a branch rule, under the rules: the application's tabs, for what the rule sets itself */
+.ap-rule-options { display: flex; flex-direction: column; gap: 12px; margin-top: 28px; padding: 18px 20px 22px; border: 1px solid var(--line-2); border-left: 3px solid var(--accent); border-radius: 10px; background: var(--bg-sub); scroll-margin-top: 16px; }
+.ap-rule-options-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; }
+.ap-rule-options-head h2 { margin: 0; font-size: 20px; font-weight: 500; }
+.ap-rule-options-head .ap-only { margin: 0 0 0 auto; }
+.ap-rule-options-test { padding: 2px 8px; border-radius: 4px; background: var(--bg-pop); font-size: 13px; color: var(--text-2); }
+.ap-subtabs { display: flex; flex-wrap: wrap; gap: 2px; border-bottom: 1px solid var(--line); }
+.ap-subtab { display: flex; align-items: center; gap: 7px; height: 38px; padding: 0 12px; margin-bottom: -1px; border-bottom: 2px solid transparent; font-size: 14px; font-weight: 500; color: var(--muted-2); }
+.ap-subtab:hover { color: var(--text); }
+.ap-subtab.--active { border-bottom-color: var(--accent); color: var(--text); font-weight: 600; }
+.ap-subtab small { font-family: var(--mono); font-size: 11px; color: var(--link); }
+.ap-rule-options .ap-section-head { padding-top: 22px; }
+.ap-caps { display: flex; flex-wrap: wrap; gap: 6px; }
+.ap-caps.--inherited .ap-chip { border-style: dashed; }
+.ap-caps .ap-chip { height: 28px; padding: 0 10px; font-size: 12px; }
+.ap-caps .ap-chip .icon { width: 12px; height: 12px; }
 .ap-add { align-self: flex-start; display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 14px; border: 1px dashed var(--line-3); border-radius: 6px; font-size: 13px; font-weight: 600; color: var(--text-2); }
 .ap-add:hover { border-color: var(--line-hover); color: var(--text); }
 .ap-add .icon { width: 15px; height: 15px; }
@@ -195,6 +217,7 @@ button.ap-variable:hover { color: var(--text); }
 .ap-replace-options { display: flex; flex-direction: column; gap: 8px; }
 .ap-replace-option { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border: 1px solid #2e2a31; border-radius: 8px; background: var(--bg-input); text-align: left; }
 .ap-replace-option.--on { border-color: var(--accent); background: #221a1c; }
+.ap-replace-option.--on.--inherited { border-style: dashed; border-color: #7e3a3f; background: transparent; }
 .ap-radio { flex: none; width: 16px; height: 16px; margin-top: 2px; border: 2px solid #524a55; border-radius: 50%; }
 .ap-replace-option.--on .ap-radio { border-color: var(--link); background: radial-gradient(var(--link) 0 3px, transparent 4px); }
 .ap-replace-text { display: flex; flex-direction: column; gap: 4px; font-size: 13px; line-height: 1.45; color: var(--muted-2); }

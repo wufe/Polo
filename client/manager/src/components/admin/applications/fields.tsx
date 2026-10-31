@@ -39,6 +39,8 @@ export interface IFormState {
     saved   : TConfigurationValue;
     defaults: TConfigurationValue;
     change  : (path: string, value: TConfigurationValue) => void;
+    /** Where what it leaves out comes from, when not Polo's defaults (a branch rule: the application) */
+    origin? : { label: string; reset: string };
 }
 
 /** How a secret comes from the API: masked (a ${ENV_VAR} comes as written) */
@@ -128,13 +130,14 @@ export const Field = ({ field, state }: { field: IFieldDefinition; state: IFormS
     const changed = !same(value, get(state.saved, field.path));
     const set = (next: TConfigurationValue) => state.change(field.path, next);
     const form = textForms[field.kind];
+    const origin = state.origin ?? { label: 'Default', reset: 'Use default' };
     let control: React.ReactNode;
     if (field.kind === 'bool') {
         const on = Boolean(isSet ? value : def);
         control = <div className="ap-toggle-row">
             <button type="button" role="switch" aria-checked={on} aria-label={field.label}
                 className={`ap-toggle ${on ? '--on' : ''} ${isSet ? '' : '--default'}`} onClick={() => set(!on)}><span /></button>
-            <span className={`ap-state ${isSet ? '' : '--default'}`}>{on ? 'On' : 'Off'}{isSet ? '' : ' · default'}</span>
+            <span className={`ap-state ${isSet ? '' : '--default'}`}>{on ? 'On' : 'Off'}{isSet ? '' : ` · ${origin.label.toLowerCase()}`}</span>
         </div>;
     } else if (field.kind === 'num') {
         control = <div className="ap-num-row">
@@ -172,9 +175,9 @@ export const Field = ({ field, state }: { field: IFieldDefinition; state: IFormS
                 {field.required
                     ? <span>Required</span>
                     : isSet
-                        ? <><span>Default: {field.defText ?? shown(def, field.unit)}</span>
-                            <button type="button" className="ap-reset" onClick={() => set(undefined)}>Use default</button></>
-                        : <span>Default{field.defText ? `: ${field.defText}` : ''}</span>}
+                        ? <><span>{origin.label}: {field.defText ?? shown(def, field.unit)}</span>
+                            <button type="button" className="ap-reset" onClick={() => set(undefined)}>{origin.reset}</button></>
+                        : <span>{origin.label}{field.defText ? `: ${field.defText}` : ''}</span>}
             </div>
         </div>
     </div>;

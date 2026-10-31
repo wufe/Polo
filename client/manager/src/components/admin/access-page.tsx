@@ -313,7 +313,11 @@ export const AccessPage = () => {
                     </div>
 
                     {level.branches.length > 0 && <div className="ac-branches">
-                        <span className="ph-eyebrow">Branch rules say more, in the file</span>
+                        <span className="ac-branches-head">
+                            <span className="ph-eyebrow">Branch rules say more</span>
+                            <button type="button" className="ap-reset" onClick={() => navigate(`/_polo_/admin/applications/${encodeURIComponent(level.name)}/branches`)}>
+                                Their options, in Applications › Branches</button>
+                        </span>
                         {level.branches.map(b => <span key={b.test} className="ac-branch"><span className="mono">{b.test}</span>
                             {b.roles && Object.entries(b.roles).map(([role, capabilities]) => <span key={role}>{role}: [{capabilities.join(', ')}]</span>)}
                         </span>)}
