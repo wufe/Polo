@@ -31,12 +31,16 @@ const tabs: { key: TTab; label: string }[] = [
 /** The tabs' former names, in the links made before */
 const renamed: Record<string, TTab> = { commands: 'run', routing: 'requests', repository: 'checkout' };
 /** The tabs of fields, where Only what’s set applies */
-const forms: TTab[] = ['general', 'requests', 'health', 'checkout'];
+const forms: TTab[] = ['general', 'run', 'requests', 'health', 'checkout'];
 
 const general: ISectionDefinition[] = [
     { title: 'Identity', note: 'Renaming makes it a new application', fields: [
         { path: 'name', label: 'Name', kind: 'text', required: true, help: 'Polo tells applications apart by name.' },
-        { path: 'remote', label: 'Remote', kind: 'text', required: true, help: 'A git URL, or a folder of this machine.' },
+        { path: 'remote', label: 'Remote', kind: 'text', required: true, help: 'A git URL, or a folder of this machine. No password in it: the credentials below hold it.' },
+    ] },
+    { title: 'Signing in to the remote', note: 'An http(s) remote, for Polo’s own git commands: the sessions never get them', fields: [
+        { path: 'credentials.username', label: 'Username', kind: 'text', def: 'git', help: 'Some servers (ibis) ignore it.' },
+        { path: 'credentials.password', label: 'Password or key', kind: 'secret', help: 'Usually ${ENV_VAR}, read from Polo’s environment when used.' },
     ] },
     { title: 'Where it answers', note: 'Proxying applies at the next request', fields: [
         { path: 'is_default', label: 'Default application', kind: 'bool', def: false, help: 'Its main branch gets the requests no session claims.' },
@@ -54,6 +58,10 @@ const health: ISectionDefinition[] = [
         { path: 'healthcheck.timeout', label: 'Probe timeout', kind: 'num', def: 20, unit: 's' },
         { path: 'healthcheck.max_retries', label: 'Misses before giving up', kind: 'num', def: 5, help: 'In a row.' },
     ] },
+    { title: 'Warmup', note: 'Requests sent once the start commands are done, before the health check', fields: [
+        { path: 'warmup.max_retries', label: 'Attempts', kind: 'num', def: 0, help: 'For each URL (0 and 1: one). One that keeps failing is logged; the session goes on.' },
+        { path: 'warmup.retry_interval', label: 'Between attempts', kind: 'num', def: 5, unit: 's', help: '-1 for no wait.' },
+    ] },
     { title: 'Startup', note: 'When a build or a health check fails', fields: [
         { path: 'startup.retries', label: 'Retries', kind: 'num', def: 0, help: 'How many times a failed session is started again.' },
         { path: 'startup.timeout', label: 'Timeout', kind: 'num', def: 300, unit: 's', help: 'For the start commands and the warmup together.' },
@@ -68,8 +76,29 @@ const requests: ISectionDefinition[] = [
         { path: 'host', label: 'Host', kind: 'text', def: '', help: 'The Host the session gets (default: the target’s).' },
         { path: 'preserve_host', label: 'Keep the client’s Host', kind: 'bool', def: false, help: 'Instead of the host of the target.' },
     ] },
+    { title: 'Headers', note: 'Changes to the requests sent to the session, in this order', fields: [
+        { path: 'headers.replace', label: 'Replace', kind: 'lines', def: [], example: 'X-Forwarded-Proto=https', help: 'Name=value, one a line: sets the header only when the request has it.' },
+        { path: 'headers.add', label: 'Add', kind: 'lines', def: [], example: 'X-Preview=1', help: 'Adds a value to the header.' },
+        { path: 'headers.set', label: 'Set', kind: 'lines', def: [], help: 'Sets the header, replacing its values.' },
+        { path: 'headers.del', label: 'Remove', kind: 'lines', def: [], example: 'Authorization', help: 'Header names, one a line.' },
+    ] },
 ];
+/** After the forwards: the helper is what Polo adds to the pages the session answers */
+const helper: ISectionDefinition = { title: 'Helper', note: 'Injected into the HTML pages of the sessions', fields: [
+    { path: 'helper.position', label: 'Position', kind: 'choice', def: 'bottom-left',
+        options: [['bottom-left', 'Bottom left'], ['bottom-right', 'Bottom right'], ['top-left', 'Top left'], ['top-right', 'Top right']] },
+    { path: 'helper.injection.always', label: 'Into fragments too', kind: 'bool', def: false, help: 'HTML responses without a <body>, wrapped in one. Pages with a <body> always get it.' },
+    { path: 'helper.injection.only', label: 'Fragments of these paths', kind: 'lines', def: [], example: '^/partials/', help: 'The same, only where the path matches one of these regexes, one a line.' },
+] };
+/** Below the commands */
+const ports: ISectionDefinition = { title: 'Ports', note: 'What {{port}}, {{port2}}… pick from', fields: [
+    { path: 'port.except', label: 'Never pick', kind: 'ints', def: [], example: '5432, 6379', help: 'Ports in use on this machine that Polo should leave alone.' },
+] };
 const checkout: ISectionDefinition[] = [
+    { title: 'Paths', note: 'For monorepos: only what the sessions need', fields: [
+        { path: 'paths', label: 'Folders', kind: 'lines', defText: 'the whole repository', example: 'apps/web', help:
+            'One a line, from the root of the repository. The sessions get them with the files at the root and in the folders above; a watched branch is built again only for the commits that change something there.' },
+    ] },
     { title: 'Fetching', fields: [
         { path: 'fetch.interval', label: 'Fetch every', kind: 'num', def: 60, unit: 's', help: 'Webhooks fetch right away.' },
         { path: 'disable_terminal_prompt', label: 'No password prompt', kind: 'bool', def: true, help: 'A remote asking for a password fails instead of waiting.' },
@@ -279,7 +308,10 @@ export const ApplicationsPage = () => {
                         {general.map(section => <Section key={section.title} section={section} state={state} onlySet={onlySet} />)}
                         {!adding && name && <Access name={name} roles={get(draft, 'roles')} go={go} />}
                     </>}
-                    {tab === 'run' && <CommandsTab state={state} />}
+                    {tab === 'run' && <>
+                        <CommandsTab state={state} />
+                        <Section section={ports} state={state} onlySet={onlySet} />
+                    </>}
                     {tab === 'branches' && <>
                         <BranchesTab state={state} branches={refs.branches} tags={refs.tags}
                             fetchInterval={get(draft, 'fetch.interval') ?? get(detail?.defaults, 'fetch.interval') ?? 60} />
@@ -290,11 +322,14 @@ export const ApplicationsPage = () => {
                     {tab === 'requests' && <>
                         {requests.map(section => <Section key={section.title} section={section} state={state} onlySet={onlySet} />)}
                         <Forwards state={state} />
+                        <Section section={helper} state={state} onlySet={onlySet} />
                     </>}
                     {tab === 'health' && health.map(section => <Section key={section.title} section={{
                         ...section,
                         fields: section.fields.map(f => ({ ...f, dim: section.title === 'Health check' && f.path !== 'healthcheck.enabled' && get(draft, 'healthcheck.enabled') === false })),
-                    }} state={state} onlySet={onlySet} />)}
+                    }} state={state} onlySet={onlySet}>
+                        {section.title === 'Warmup' && <WarmupURLs state={state} />}
+                    </Section>)}
                     {tab === 'checkout' && checkout.map(section => <Section key={section.title} section={section} state={state} onlySet={onlySet} />)}
                     {tab === 'yaml' && detail && <Yaml detail={detail} />}
                 </div>}
@@ -354,6 +389,35 @@ const Access = ({ name, roles, go }: { name: string; roles: TConfigurationValue;
             </div>
         </div>
     </section>;
+};
+
+/** WarmupURLs are the requests of the warmup, one after the other */
+const WarmupURLs = ({ state }: { state: IFormState }) => {
+    const urls: Record<string, TConfigurationValue>[] = Array.isArray(get(state.draft, 'warmup.urls')) ? get(state.draft, 'warmup.urls') : [];
+    const write = (next: Record<string, TConfigurationValue>[]) => state.change('warmup.urls', next.length ? next : undefined);
+    const update = (i: number, key: string, value: TConfigurationValue) => write(urls.map((url, j) => {
+        if (j !== i) return url;
+        const next = { ...url, [key]: value };
+        if (value === undefined || value === '') delete next[key];
+        return next;
+    }));
+    const number = (text: string) => text === '' ? undefined : Number(text);
+    return <div className="ap-warmups">
+        {urls.map((url, i) => <div key={i} className="ap-forward">
+            <label className="ad-field --grow"><span className="ap-field-key">URL</span>
+                <input className="ad-input" value={url.url ?? ''} spellCheck={false} placeholder="http://127.0.0.1:{{port}}/" onChange={e => update(i, 'url', e.target.value)} /></label>
+            <label className="ad-field ap-short"><span className="ap-field-key">Method</span>
+                <input className="ad-input" value={url.method ?? ''} spellCheck={false} placeholder="GET" onChange={e => update(i, 'method', e.target.value)} /></label>
+            <label className="ad-field ap-short"><span className="ap-field-key">Status</span>
+                <input className="ad-input" type="number" value={url.status ?? ''} placeholder="200" onChange={e => update(i, 'status', number(e.target.value))} /></label>
+            <label className="ad-field ap-short"><span className="ap-field-key">Timeout (s)</span>
+                <input className="ad-input" type="number" value={url.timeout ?? ''} placeholder="20" onChange={e => update(i, 'timeout', number(e.target.value))} /></label>
+            <button type="button" className="ad-square" title="Delete the URL" onClick={() => write(urls.filter((_, j) => j !== i))}><IconTrash className="icon" /></button>
+        </div>)}
+        <div className="ap-forward-adds">
+            <button type="button" className="ap-add" onClick={() => write([...urls, { url: '' }])}><IconPlus className="icon" />Warmup URL</button>
+        </div>
+    </div>;
 };
 
 /** Forwards are the requests that go somewhere else than the session's target, checked in order */

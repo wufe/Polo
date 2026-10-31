@@ -88,6 +88,8 @@
 .ap-num { width: 130px; height: 38px; }
 .ap-unit { font-size: 13px; color: var(--faint); }
 .ap-text { width: 100%; max-width: 560px; height: 38px; }
+.ad-input.ap-area { height: auto; padding: 8px 10px; resize: vertical; line-height: 1.5; }
+.ad-select.ap-select { align-self: flex-start; height: 38px; min-width: 200px; }
 .ad-input::placeholder { color: var(--ghost); }
 
 .ap-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 24px 36px; padding-top: 28px; }
@@ -205,6 +207,8 @@ button.ap-variable:hover { color: var(--text); }
 .ap-forward-arrow { align-self: center; width: 16px; height: 16px; margin-top: 18px; color: var(--faint); }
 .ap-forward-pair { display: flex; gap: 6px; }
 .ap-forward-adds { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.ap-forward .ad-field.ap-short { flex: 0 1 110px; }
+.ap-warmups { padding-bottom: 6px; }
 
 .ap-yaml { margin-top: 24px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-quote); overflow: hidden; }
 .ap-yaml-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; padding: 10px 12px 10px 16px; border-bottom: 1px solid var(--line); background: var(--bg-sub); }
