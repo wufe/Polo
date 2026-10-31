@@ -97,6 +97,11 @@ const TypedInput = ({ form, value, placeholder, label, area, onChange }: {
             onChange={e => change(e.target.value)} />;
 };
 
+/** LinesInput is a list of strings, one a line, for the forms that are not a field (the headers of a forward) */
+export const LinesInput = ({ value, label, placeholder, onChange }: {
+    value: TConfigurationValue; label: string; placeholder?: string; onChange: (value: TConfigurationValue) => void;
+}) => <TypedInput form={textForms.lines!} value={value} label={label} placeholder={placeholder ?? ''} area onChange={onChange} />;
+
 /**
  * SecretInput shows a saved secret as hidden (the API sends it masked, and refuses it back masked): typing
  * replaces it, emptying the input keeps it. A ${ENV_VAR} shows as written: it names the secret

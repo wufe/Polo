@@ -208,6 +208,10 @@ button.ap-variable:hover { color: var(--text); }
 .ap-forward-pair { display: flex; gap: 6px; }
 .ap-forward-adds { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .ap-forward .ad-field.ap-short { flex: 0 1 110px; }
+.ap-forward .ad-select.ap-forward-protocol { width: 96px; height: 34px; }
+.ap-forward-tools { display: flex; align-items: center; gap: 10px; height: 34px; }
+.ap-forward-options { flex: 1 1 100%; }
+.ap-forward-headers { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
 .ap-warmups { padding-bottom: 6px; }
 
 .ap-yaml { margin-top: 24px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-quote); overflow: hidden; }

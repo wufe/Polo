@@ -9,7 +9,7 @@ import {
 import { useMe } from '@polo/common/state/me';
 import { useStatus } from '@polo/common/state/queries';
 import {
-    IconAlertCircle, IconAlertTriangle, IconArrowRight, IconBrandGit, IconCheck, IconCopy, IconDeviceFloppy, IconFileText, IconFilter,
+    IconAdjustmentsHorizontal, IconAlertCircle, IconAlertTriangle, IconArrowRight, IconBrandGit, IconCheck, IconCopy, IconDeviceFloppy, IconFileText, IconFilter,
     IconFolder, IconInfoCircle, IconPlus, IconTrash,
 } from '../../home/icons';
 import { showToast, Toast } from '../../home/toast';
@@ -17,7 +17,7 @@ import { Frame } from '../frame';
 import { BranchesTab } from './branches-tab';
 import { CommandsTab } from './commands-tab';
 import { changes, get, patch, set } from './draft';
-import { IFormState, ISectionDefinition, Section } from './fields';
+import { IFormState, ISectionDefinition, LinesInput, Section } from './fields';
 import '../../home/home.css';
 import '../admin.css';
 import './applications.css';
@@ -420,40 +420,86 @@ const WarmupURLs = ({ state }: { state: IFormState }) => {
     </div>;
 };
 
+const protocols = ['HTTP', 'HTTPS', 'TCP', 'UDP'];
+/** The keys of a forward by the protocols it has: switching from one kind to the other drops the other's */
+const httpKeys = ['pattern', 'to', 'host', 'headers'];
+const portKeys = ['source_host', 'source_port', 'destination_host', 'destination_port'];
+const headerLists: [string, string, string][] = [
+    ['replace', 'Replace', 'Name=value, one a line: only when the request has it'], ['add', 'Add', 'Name=value: adds a value'],
+    ['set', 'Set', 'Name=value: replaces its values'], ['del', 'Remove', 'Header names'],
+];
+
 /** Forwards are the requests that go somewhere else than the session's target, checked in order */
 const Forwards = ({ state }: { state: IFormState }) => {
     const forwards: Record<string, TConfigurationValue>[] = Array.isArray(state.draft?.forwards) ? state.draft.forwards : [];
+    const [open, setOpen] = useState<number | null>(null);
     const write = (next: Record<string, TConfigurationValue>[]) => state.change('forwards', next.length ? next : undefined);
-    const update = (i: number, key: string, value: string) => write(forwards.map((f, j) => j === i ? { ...f, [key]: value } : f));
+    const update = (i: number, change: Record<string, TConfigurationValue>) => write(forwards.map((forward, j) => {
+        if (j !== i) return forward;
+        const next = { ...forward, ...change };
+        for (const key of Object.keys(change)) if (change[key] === undefined || change[key] === '') delete next[key];
+        return next;
+    }));
+    const switchTo = (i: number, protocol: string) => {
+        const tcp = protocol === 'TCP' || protocol === 'UDP';
+        const forward = Object.fromEntries(Object.entries(forwards[i]).filter(([key]) => !(tcp ? httpKeys : portKeys).includes(key)));
+        write(forwards.map((f, j) => j === i ? { ...forward, protocol: protocol === 'HTTP' ? undefined : protocol } : f)
+            .map(f => Object.fromEntries(Object.entries(f).filter(([, value]) => value !== undefined))));
+    };
     return <section className="ap-section">
         <div className="ap-section-head"><h2>Forwards</h2><span>Checked in order, before the target</span></div>
         {forwards.map((forward, i) => {
-            const protocol = String(forward.protocol ?? 'http').toLowerCase();
-            const tcp = protocol === 'tcp' || protocol === 'udp';
+            const protocol = String(forward.protocol ?? 'HTTP').toUpperCase();
+            const tcp = protocol === 'TCP' || protocol === 'UDP';
+            const headers = (forward.headers ?? {}) as Record<string, TConfigurationValue>;
+            const changeHeader = (key: string, value: TConfigurationValue) => {
+                const next = { ...headers, [key]: value };
+                if (value === undefined) delete next[key];
+                update(i, { headers: Object.keys(next).length ? next : undefined });
+            };
+            const options = !tcp && (forward.host || Object.keys(headers).length > 0);
             return <div key={i} className="ap-forward">
-                <span className="ap-protocol">{protocol.toUpperCase()}</span>
+                <label className="ad-field"><span className="ap-field-key">Protocol</span>
+                    <select className="ad-select ap-forward-protocol" value={protocols.includes(protocol) ? protocol : 'HTTP'} onChange={e => switchTo(i, e.target.value)}>
+                        {protocols.map(p => <option key={p} value={p}>{p}</option>)}
+                    </select></label>
                 {tcp ? <>
-                    <label className="ad-field"><span className="ap-field-key">Port of Polo</span>
-                        <input className="ad-input" value={forward.source_port ?? ''} onChange={e => update(i, 'source_port', e.target.value)} /></label>
+                    <label className="ad-field --grow"><span className="ap-field-key">Polo listens on</span>
+                        <span className="ap-forward-pair">
+                            <input className="ad-input" value={forward.source_host ?? ''} placeholder="0.0.0.0" onChange={e => update(i, { source_host: e.target.value })} />
+                            <input className="ad-input" value={forward.source_port ?? ''} placeholder="port" onChange={e => update(i, { source_port: e.target.value })} />
+                        </span></label>
                     <IconArrowRight className="icon ap-forward-arrow" />
                     <label className="ad-field --grow"><span className="ap-field-key">Goes to</span>
                         <span className="ap-forward-pair">
-                            <input className="ad-input" value={forward.destination_host ?? ''} placeholder="127.0.0.1" onChange={e => update(i, 'destination_host', e.target.value)} />
-                            <input className="ad-input" value={forward.destination_port ?? ''} placeholder="{{port}}" onChange={e => update(i, 'destination_port', e.target.value)} />
+                            <input className="ad-input" value={forward.destination_host ?? ''} placeholder="127.0.0.1" onChange={e => update(i, { destination_host: e.target.value })} />
+                            <input className="ad-input" value={forward.destination_port ?? ''} placeholder="{{port2}}" onChange={e => update(i, { destination_port: e.target.value })} />
                         </span></label>
                 </> : <>
                     <label className="ad-field --grow"><span className="ap-field-key">Path pattern</span>
-                        <input className="ad-input" value={forward.pattern ?? ''} spellCheck={false} onChange={e => update(i, 'pattern', e.target.value)} /></label>
+                        <input className="ad-input" value={forward.pattern ?? ''} spellCheck={false} placeholder="^/api/(.*)" onChange={e => update(i, { pattern: e.target.value })} /></label>
                     <IconArrowRight className="icon ap-forward-arrow" />
                     <label className="ad-field --grow"><span className="ap-field-key">Goes to</span>
-                        <input className="ad-input" value={forward.to ?? ''} spellCheck={false} onChange={e => update(i, 'to', e.target.value)} /></label>
+                        <input className="ad-input" value={forward.to ?? ''} spellCheck={false} placeholder="http://127.0.0.1:{{port2}}/$1" onChange={e => update(i, { to: e.target.value })} /></label>
                 </>}
-                <button type="button" className="ad-square" title="Delete the forward" onClick={() => write(forwards.filter((_, j) => j !== i))}><IconTrash className="icon" /></button>
+                <span className="ap-forward-tools">
+                    {!tcp && <button type="button" className="ap-options" onClick={() => setOpen(open === i ? null : i)} aria-expanded={open === i}>
+                        <IconAdjustmentsHorizontal className="icon" />Options{options ? ' · set' : ''}</button>}
+                    <button type="button" className="ad-square" title="Delete the forward" onClick={() => write(forwards.filter((_, j) => j !== i))}><IconTrash className="icon" /></button>
+                </span>
+                {!tcp && open === i && <div className="ap-command-options ap-forward-options">
+                    <label className="ad-field"><span className="ap-field-key">host: the Host header it gets (default: the host of where it goes)</span>
+                        <input className="ad-input" value={forward.host ?? ''} spellCheck={false} onChange={e => update(i, { host: e.target.value })} /></label>
+                    <div className="ap-forward-headers">
+                        {headerLists.map(([key, label, help]) => <label key={key} className="ad-field"><span className="ap-field-key">headers.{key}: {help}</span>
+                            <LinesInput value={headers[key]} label={`${label} headers of forward ${i + 1}`} onChange={value => changeHeader(key, value)} /></label>)}
+                    </div>
+                </div>}
             </div>;
         })}
         <div className="ap-forward-adds">
             <button type="button" className="ap-add" onClick={() => write([...forwards, { pattern: '', to: '' }])}><IconPlus className="icon" />Path forward</button>
-            <button type="button" className="ap-add" onClick={() => write([...forwards, { protocol: 'tcp', source_port: '', destination_host: '127.0.0.1', destination_port: '' }])}>
+            <button type="button" className="ap-add" onClick={() => write([...forwards, { protocol: 'TCP', source_port: '', destination_host: '127.0.0.1', destination_port: '' }])}>
                 <IconPlus className="icon" />TCP port</button>
         </div>
     </section>;
