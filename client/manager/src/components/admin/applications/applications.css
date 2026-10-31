@@ -187,6 +187,8 @@ button.ap-variable:hover { color: var(--text); }
 .ap-command-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 12px; }
 .ap-env { height: auto; min-height: 70px; padding: 8px 10px; resize: vertical; line-height: 1.5; }
 
+.ap-access { align-self: flex-start; }
+
 .ap-replace { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px 40px; padding: 16px 0; border-bottom: 1px solid #232126; }
 .ap-replace-options { display: flex; flex-direction: column; gap: 8px; }
 .ap-replace-option { display: flex; align-items: flex-start; gap: 12px; padding: 12px 14px; border: 1px solid #2e2a31; border-radius: 8px; background: var(--bg-input); text-align: left; }

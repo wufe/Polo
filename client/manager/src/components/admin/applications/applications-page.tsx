@@ -22,12 +22,28 @@ import '../../home/home.css';
 import '../admin.css';
 import './applications.css';
 
-type TTab = 'branches' | 'commands' | 'health' | 'routing' | 'repository' | 'yaml';
+// The tabs follow what an application needs first: what it is and where it answers, how its sessions run, which branches
+type TTab = 'general' | 'run' | 'branches' | 'requests' | 'health' | 'checkout' | 'yaml';
 const tabs: { key: TTab; label: string }[] = [
-    { key: 'branches', label: 'Branches' }, { key: 'commands', label: 'Commands' }, { key: 'health', label: 'Health & lifecycle' },
-    { key: 'routing', label: 'Routing' }, { key: 'repository', label: 'Repository' }, { key: 'yaml', label: 'YAML' },
+    { key: 'general', label: 'General' }, { key: 'run', label: 'Run' }, { key: 'branches', label: 'Branches' }, { key: 'requests', label: 'Requests' },
+    { key: 'health', label: 'Health & lifecycle' }, { key: 'checkout', label: 'Checkout' }, { key: 'yaml', label: 'YAML' },
 ];
+/** The tabs' former names, in the links made before */
+const renamed: Record<string, TTab> = { commands: 'run', routing: 'requests', repository: 'checkout' };
+/** The tabs of fields, where Only what’s set applies */
+const forms: TTab[] = ['general', 'requests', 'health', 'checkout'];
 
+const general: ISectionDefinition[] = [
+    { title: 'Identity', note: 'Renaming makes it a new application', fields: [
+        { path: 'name', label: 'Name', kind: 'text', required: true, help: 'Polo tells applications apart by name.' },
+        { path: 'remote', label: 'Remote', kind: 'text', required: true, help: 'A git URL, or a folder of this machine.' },
+    ] },
+    { title: 'Where it answers', note: 'Proxying applies at the next request', fields: [
+        { path: 'is_default', label: 'Default application', kind: 'bool', def: false, help: 'Its main branch gets the requests no session claims.' },
+        { path: 'default_hosts', label: 'Default on hosts', kind: 'list', def: [], example: 'app.example.com', help: 'There its main branch gets them, whichever application is the default. Host names, separated by commas.' },
+        { path: 'target', label: 'Target', kind: 'text', def: 'http://127.0.0.1:{{port}}', help: 'Where Polo proxies the requests of a session.' },
+    ] },
+];
 const health: ISectionDefinition[] = [
     { title: 'Health check', note: 'Polo probes the session until it answers, then keeps probing while it runs', fields: [
         { path: 'healthcheck.enabled', label: 'Health check', kind: 'bool', def: true },
@@ -42,24 +58,18 @@ const health: ISectionDefinition[] = [
         { path: 'startup.retries', label: 'Retries', kind: 'num', def: 0, help: 'How many times a failed session is started again.' },
         { path: 'startup.timeout', label: 'Timeout', kind: 'num', def: 300, unit: 's', help: 'For the start commands and the warmup together.' },
     ] },
-    { title: 'Recycle', note: 'When sessions stop by themselves', fields: [
+    { title: 'Sessions', note: 'How many, and when they stop by themselves', fields: [
+        { path: 'max_concurrent_sessions', label: 'Alive sessions', kind: 'num', def: 5, help: 'Of this application.' },
         { path: 'recycle.inactivity_timeout', label: 'Stop when unused for', kind: 'num', def: 3600, unit: 's', help: 'Watched branches never stop. A negative value turns it off.' },
     ] },
 ];
-const routing: ISectionDefinition[] = [
-    { title: 'Requests', note: 'Proxying applies at the next request', fields: [
-        { path: 'is_default', label: 'Default application', kind: 'bool', def: false, help: 'Its main branch gets the requests no session claims.' },
-        { path: 'default_hosts', label: 'Default on hosts', kind: 'list', def: [], example: 'app.example.com', help: 'There its main branch gets them, whichever application is the default. Host names, separated by commas.' },
-        { path: 'target', label: 'Target', kind: 'text', def: 'http://127.0.0.1:{{port}}', help: 'Where Polo proxies the requests of a session.' },
+const requests: ISectionDefinition[] = [
+    { title: 'Requests', note: 'What the session gets', fields: [
         { path: 'host', label: 'Host', kind: 'text', def: '', help: 'The Host the session gets (default: the target’s).' },
         { path: 'preserve_host', label: 'Keep the client’s Host', kind: 'bool', def: false, help: 'Instead of the host of the target.' },
     ] },
 ];
-const repository: ISectionDefinition[] = [
-    { title: 'Identity', note: 'Renaming makes it a new application', fields: [
-        { path: 'name', label: 'Name', kind: 'text', required: true, help: 'Polo tells applications apart by name.' },
-        { path: 'remote', label: 'Remote', kind: 'text', required: true, help: 'A git URL, or a folder of this machine.' },
-    ] },
+const checkout: ISectionDefinition[] = [
     { title: 'Fetching', fields: [
         { path: 'fetch.interval', label: 'Fetch every', kind: 'num', def: 60, unit: 's', help: 'Webhooks fetch right away.' },
         { path: 'disable_terminal_prompt', label: 'No password prompt', kind: 'bool', def: true, help: 'A remote asking for a password fails instead of waiting.' },
@@ -68,7 +78,6 @@ const repository: ISectionDefinition[] = [
     { title: 'Session folders', fields: [
         { path: 'use_folder_copy', label: 'Copy instead of cloning', kind: 'bool', def: false, help: 'Each session copies the application’s own clone.' },
         { path: 'clean_on_exit', label: 'Delete when done', kind: 'bool', def: true, help: 'The folder of a session goes away with it.' },
-        { path: 'max_concurrent_sessions', label: 'Alive sessions', kind: 'num', def: 5, help: 'Of this application.' },
     ] },
 ];
 const replaces: [string, string][] = [
@@ -101,11 +110,11 @@ const issuesOf = (application: IConfiguredApplication | undefined, configuration
     const applications = (configuration?.files ?? []).flatMap(f => f.applications).filter(a => a.name !== name);
     const others = applications.filter(a => a.isDefault).map(a => a.name);
     if (isDefault && others.length) {
-        issues.push({ kind: 'warning', text: `Also the default: ${others.join(', ')}. Only one gets the requests no session claims.`, tab: 'routing' });
+        issues.push({ kind: 'warning', text: `Also the default: ${others.join(', ')}. Only one gets the requests no session claims.`, tab: 'general' });
     }
     for (const host of [...new Set(hosts.map(hostName))]) {
         const owners = applications.filter(a => (a.defaultHosts ?? []).includes(host)).map(a => a.name);
-        if (owners.length) issues.push({ kind: 'warning', text: `${host} is a default host of ${owners.join(', ')} too. Only one of them gets its requests.`, tab: 'routing' });
+        if (owners.length) issues.push({ kind: 'warning', text: `${host} is a default host of ${owners.join(', ')} too. Only one of them gets its requests.`, tab: 'general' });
     }
     if (application && !application.error && !application.loaded) issues.push({ kind: 'info', text: 'Polo loads it within 2 seconds.' });
     if (application?.loaded && !application.applied && !application.error) {
@@ -126,7 +135,7 @@ export const ApplicationsPage = () => {
     const navigate = useNavigate();
     const client = useQueryClient();
     const adding = search.get('add');
-    const tab: TTab = tabs.some(t => t.key === routeTab) ? routeTab as TTab : 'branches';
+    const tab: TTab = tabs.some(t => t.key === routeTab) ? routeTab as TTab : renamed[routeTab ?? ''] ?? 'general';
     const { data: configuration, error } = useQuery({ queryKey: ['configuration'], queryFn: () => unwrap(retrieveConfigurationAPI()), retry: false });
     const first = configuration?.files.flatMap(f => f.applications).find(a => a.name)?.name;
     const name = adding ? undefined : routeName;
@@ -190,9 +199,9 @@ export const ApplicationsPage = () => {
     };
 
     const counts: Partial<Record<TTab, number>> = {
+        run     : ['start', 'stop', 'clean'].reduce((n, g) => n + (draft?.commands?.[g]?.length ?? 0), 0),
         branches: Array.isArray(draft?.branches) ? draft.branches.length : 0,
-        commands: ['start', 'stop', 'clean'].reduce((n, g) => n + (draft?.commands?.[g]?.length ?? 0), 0),
-        routing : Array.isArray(draft?.forwards) ? draft.forwards.length : 0,
+        requests: Array.isArray(draft?.forwards) ? draft.forwards.length : 0,
     };
     const refs = useMemo(() => ({
         branches: Object.keys(live?.branchesMap ?? {}).sort(),
@@ -225,7 +234,7 @@ export const ApplicationsPage = () => {
                         </button>;
                     })}
                     <button type="button" className={`ap-item-add ${adding === file.name ? '--active' : ''}`}
-                        onClick={() => go(`/_polo_/admin/applications/new/repository?add=${encodeURIComponent(file.name)}`)}>
+                        onClick={() => go(`/_polo_/admin/applications/new/general?add=${encodeURIComponent(file.name)}`)}>
                         <IconPlus className="icon" />Add to <span className="mono">{file.name}</span></button>
                 </div>)}
                 {(configuration?.removed.length ?? 0) > 0 && <div className="ap-file">
@@ -259,29 +268,34 @@ export const ApplicationsPage = () => {
                                 onClick={() => adding ? go(`/_polo_/admin/applications/new/${t.key}?add=${encodeURIComponent(adding)}`) : go(`/_polo_/admin/applications/${encodeURIComponent(name ?? '')}/${t.key}`)}>
                                 {t.label}
                                 {counts[t.key] !== undefined && <small>{counts[t.key]}</small>}
-                                {t.key === 'routing' && issues.some(i => i.tab === 'routing') && <span className="ap-tab-dot" />}
+                                {issues.some(i => i.tab === t.key) && <span className="ap-tab-dot" />}
                             </button>)}
                         </div>
-                        {(tab === 'health' || tab === 'routing' || tab === 'repository') &&
+                        {forms.includes(tab) &&
                             <button type="button" className={`ap-only ${onlySet ? '--on' : ''}`} onClick={() => setOnlySet(!onlySet)} aria-pressed={onlySet}>
                                 <IconFilter className="icon" />Only what’s set</button>}
                     </div>
-                    {tab === 'branches' && <BranchesTab state={state} branches={refs.branches} tags={refs.tags}
-                        fetchInterval={get(draft, 'fetch.interval') ?? get(detail?.defaults, 'fetch.interval') ?? 60} />}
-                    {tab === 'commands' && <CommandsTab state={state} />}
-                    {tab === 'health' && <>
-                        {health.map(section => <Section key={section.title} section={{
-                            ...section,
-                            fields: section.fields.map(f => ({ ...f, dim: section.title === 'Health check' && f.path !== 'healthcheck.enabled' && get(draft, 'healthcheck.enabled') === false })),
-                        }} state={state} onlySet={onlySet}>
-                            {section.title === 'Recycle' && (!onlySet || get(draft, 'recycle.replace') !== undefined) && <Replace state={state} />}
-                        </Section>)}
+                    {tab === 'general' && <>
+                        {general.map(section => <Section key={section.title} section={section} state={state} onlySet={onlySet} />)}
+                        {!adding && name && <Access name={name} roles={get(draft, 'roles')} go={go} />}
                     </>}
-                    {tab === 'routing' && <>
-                        {routing.map(section => <Section key={section.title} section={section} state={state} onlySet={onlySet} />)}
+                    {tab === 'run' && <CommandsTab state={state} />}
+                    {tab === 'branches' && <>
+                        <BranchesTab state={state} branches={refs.branches} tags={refs.tags}
+                            fetchInterval={get(draft, 'fetch.interval') ?? get(detail?.defaults, 'fetch.interval') ?? 60} />
+                        <Section section={{ title: 'New commits', note: 'Of the branches a rule watches', fields: [] }} state={state} onlySet={false}>
+                            <Replace state={state} />
+                        </Section>
+                    </>}
+                    {tab === 'requests' && <>
+                        {requests.map(section => <Section key={section.title} section={section} state={state} onlySet={onlySet} />)}
                         <Forwards state={state} />
                     </>}
-                    {tab === 'repository' && repository.map(section => <Section key={section.title} section={section} state={state} onlySet={onlySet} />)}
+                    {tab === 'health' && health.map(section => <Section key={section.title} section={{
+                        ...section,
+                        fields: section.fields.map(f => ({ ...f, dim: section.title === 'Health check' && f.path !== 'healthcheck.enabled' && get(draft, 'healthcheck.enabled') === false })),
+                    }} state={state} onlySet={onlySet} />)}
+                    {tab === 'checkout' && checkout.map(section => <Section key={section.title} section={section} state={state} onlySet={onlySet} />)}
                     {tab === 'yaml' && detail && <Yaml detail={detail} />}
                 </div>}
                 {!draft && !error && configuration && !first && !adding && <div className="ph-empty">No application yet: add one to a file.</div>}
@@ -319,6 +333,27 @@ const Replace = ({ state }: { state: IFormState }) => {
             </button>)}
         </div>
     </div>;
+};
+
+/** Access is who may use the application: its roles, which the Access page sets */
+const Access = ({ name, roles, go }: { name: string; roles: TConfigurationValue; go: (to: string) => void }) => {
+    const own = roles && typeof roles === 'object' && !Array.isArray(roles) ? Object.keys(roles) : [];
+    return <section className="ap-section">
+        <div className="ap-section-head"><h2>Who may use it</h2><span>Set on the Access page</span></div>
+        <div className="ap-field">
+            <div className="ap-field-text">
+                <span className="ap-field-label">Roles</span>
+                <span className="ap-field-key">roles</span>
+                <span className="ap-field-help">{own.length
+                    ? `It says itself what ${own.join(', ')} may; the other roles have what every application gives them.`
+                    : 'Each role has what every application gives it.'}</span>
+            </div>
+            <div className="ap-field-control">
+                <button type="button" className="ad-btn ap-access" onClick={() => go(`/_polo_/admin/access/${encodeURIComponent(name)}`)}>
+                    Open its access<IconArrowRight className="icon" /></button>
+            </div>
+        </div>
+    </section>;
 };
 
 /** Forwards are the requests that go somewhere else than the session's target, checked in order */
