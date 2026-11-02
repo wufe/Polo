@@ -7,7 +7,7 @@ import (
 	"unicode/utf8"
 )
 
-var ErrEmptyNote = errors.New("a note needs a text")
+var ErrEmptyNote = errors.New("a note needs a text or an image")
 
 // Note is a review note left on an element of a session's page (the helper's review mode).
 // It belongs to the application and the checkout (branch, tag or commit) the session was
@@ -21,10 +21,13 @@ type Note struct {
 	Checkout    string `json:"checkout"`
 	CommitID    string `json:"commitID"`
 	// Session is the UUID of the session it was written in
-	Session   string    `json:"session"`
-	Text      string    `json:"text"`
-	Author    string    `json:"author"`
-	CreatedAt time.Time `json:"createdAt"`
+	Session string `json:"session"`
+	Text    string `json:"text"`
+	// Images are the images pasted in the note (the notes written before them have none): their
+	// bytes are kept apart, at /_polo_/api/notes/<id>/images/<image id>
+	Images    []NoteImage `json:"images,omitempty"`
+	Author    string      `json:"author"`
+	CreatedAt time.Time   `json:"createdAt"`
 	// UpdatedAt is its last change: an open note untouched for a year expires (see the notes service)
 	UpdatedAt  time.Time   `json:"updatedAt"`
 	Page       NotePage    `json:"page"`
@@ -78,9 +81,10 @@ type NoteRect struct {
 }
 
 type NoteReply struct {
-	Author    string    `json:"author"`
-	Text      string    `json:"text"`
-	CreatedAt time.Time `json:"createdAt"`
+	Author    string      `json:"author"`
+	Text      string      `json:"text"`
+	Images    []NoteImage `json:"images,omitempty"`
+	CreatedAt time.Time   `json:"createdAt"`
 	// Agent is set on the replies written through the MCP server
 	Agent bool `json:"agent,omitempty"`
 }
@@ -97,10 +101,10 @@ const (
 	noteComponentLimit = 12
 )
 
-// Clean trims the note's values to their limits; the text is required
+// Clean trims the note's values to their limits; it needs a text or an image
 func (n *Note) Clean() error {
 	n.Text = cut(strings.TrimSpace(n.Text), noteTextLimit)
-	if n.Text == "" {
+	if n.Text == "" && len(n.Images) == 0 {
 		return ErrEmptyNote
 	}
 	n.Page.URL = cut(n.Page.URL, noteURLLimit)
@@ -134,10 +138,10 @@ func (n *Note) Clean() error {
 	return nil
 }
 
-// CleanReply trims the text of a reply to its limit
-func CleanReply(text string) (string, error) {
+// CleanReply trims the text of a reply to its limit; a reply needs a text or an image
+func CleanReply(text string, images int) (string, error) {
 	text = cut(strings.TrimSpace(text), noteTextLimit)
-	if text == "" {
+	if text == "" && images == 0 {
 		return "", ErrEmptyNote
 	}
 	return text, nil

@@ -4,16 +4,19 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/julienschmidt/httprouter"
+	response_builder "github.com/wufe/polo/internal/rest/response-builder"
 	"github.com/wufe/polo/pkg/auth"
 	"github.com/wufe/polo/pkg/http/routing"
 	"github.com/wufe/polo/pkg/models"
 	"github.com/wufe/polo/pkg/services"
 )
 
-// maxNoteBody is the largest note the helper may send (the element's HTML is cut to 4 KB)
-const maxNoteBody = 256 << 10
+// maxNoteBody is the largest note or reply the helper may send: the note itself (the element's
+// HTML is cut to 4 KB) and its images, in base64
+const maxNoteBody = 256<<10 + models.NoteImagesLimit*(models.NoteImageLimit*4/3+4)
 
 // The review notes of the helper: who reads, writes, answers, resolves and deletes them is what
 // the roles say of their application (read_notes, write_notes, reply_notes, resolve_notes,
@@ -24,6 +27,8 @@ func (h *Handler) registerNotes(router *httprouter.Router, query *services.Query
 	router.POST("/_polo_/api/notes/:id/replies", h.replyToNote(notes))
 	router.PATCH("/_polo_/api/notes/:id", h.updateNote(notes))
 	router.DELETE("/_polo_/api/notes/:id", h.deleteNote(notes))
+	// The images pasted in a note and its replies: who reads the note sees them
+	router.GET("/_polo_/api/notes/:id/images/:image", h.getNoteImage(notes))
 }
 
 // SessionNotesResponseObject are the notes of the checkout of a session, seen from its commit
@@ -87,14 +92,43 @@ func (h *Handler) replyToNote(notes *services.NotesService) httprouter.Handle {
 			return
 		}
 		input := struct {
-			Text string `json:"text"`
+			Text   string                `json:"text"`
+			Images []services.ImageInput `json:"images"`
 		}{}
 		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxNoteBody)).Decode(&input); err != nil {
 			h.r.Write(w)(h.r.BadRequest())
 			return
 		}
-		note, err := notes.Reply(p.ByName("id"), author(r), input.Text, false)
+		note, err := notes.Reply(p.ByName("id"), author(r), input.Text, input.Images, false)
 		h.writeNote(w, note, err)
+	}
+}
+
+func (h *Handler) getNoteImage(notes *services.NotesService) httprouter.Handle {
+	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
+		note, err := notes.Find(p.ByName("id"))
+		if err != nil {
+			h.writeNote(w, nil, err)
+			return
+		}
+		if !auth.Can(r, note.Application, note.Checkout, auth.ReadNotes) {
+			h.notAllowed(w, r, "only who may read the notes here sees their images")
+			return
+		}
+		kind, data, err := notes.Image(note.ID, p.ByName("image"))
+		if err != nil {
+			h.writeNote(w, nil, err)
+			return
+		}
+		// An image never changes: the browser keeps it, for its user only. Nothing in it runs
+		w.Header().Set("Content-Type", kind)
+		w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+		w.Header().Set("Cache-Control", "private, max-age=31536000, immutable")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+		if r.Method != http.MethodHead {
+			w.Write(data)
+		}
 	}
 }
 
@@ -146,6 +180,12 @@ func (h *Handler) writeNote(w http.ResponseWriter, note *models.Note, err error)
 		write(h.r.NotFound())
 	case errors.Is(err, models.ErrEmptyNote), errors.Is(err, services.ErrAmbiguousNote):
 		write(h.r.BadRequest())
+	case errors.Is(err, models.ErrNoteImage):
+		h.refuseImage(w, err, "invalid_image")
+	case errors.Is(err, models.ErrNoteImageSize):
+		h.refuseImage(w, err, "image_too_large")
+	case errors.Is(err, models.ErrNoteImagesCount):
+		h.refuseImage(w, err, "too_many_images")
 	case err != nil:
 		write(h.r.ServerError(err.Error()))
 	case note == nil:
@@ -153,6 +193,12 @@ func (h *Handler) writeNote(w http.ResponseWriter, note *models.Note, err error)
 	default:
 		write(h.r.Ok(note))
 	}
+}
+
+// refuseImage answers an image Polo does not take, with the reason
+func (h *Handler) refuseImage(w http.ResponseWriter, err error, reason string) {
+	failure := response_builder.ResponseObjectWithFailingReason{ResponseObject: response_builder.ResponseObject{Message: err.Error()}, Reason: reason}
+	h.r.Write(w)(h.r.BuildResponse(failure, http.StatusBadRequest))
 }
 
 // author is who signed the request in (empty without global.auth)

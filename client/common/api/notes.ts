@@ -20,9 +20,22 @@ export interface INotePage {
     viewport: { width: number; height: number };
 }
 
+/** An image pasted in a note or a reply: its bytes are at noteImageURL */
+export interface INoteImage {
+    id    : string;
+    /** image/webp, image/jpeg or image/png */
+    type  : string;
+    width : number;
+    height: number;
+    /** Bytes */
+    size  : number;
+}
+
 export interface INoteReply {
     author   : string;
     text     : string;
+    /** The notes and replies of before images have none */
+    images?  : INoteImage[];
     createdAt: string;
     agent?   : boolean;
 }
@@ -35,6 +48,7 @@ export interface INote {
     commitID   : string;
     session    : string;
     text       : string;
+    images?    : INoteImage[];
     author     : string;
     createdAt  : string;
     page       : INotePage;
@@ -54,7 +68,13 @@ export interface ISessionNotes {
     you     : string;
 }
 
-export type TNoteInput = Pick<INote, 'text' | 'page' | 'element'>;
+/** An image as sent: its bytes in base64 (Polo reads their type) */
+export type TImageInput = { data: string };
+
+export type TNoteInput = Pick<INote, 'text' | 'page' | 'element'> & { images?: TImageInput[] };
+
+/** noteImageURL is where an image of a note is: who may read the note sees it */
+export const noteImageURL = (note: string, image: string) => `/_polo_/api/notes/${note}/images/${image}`;
 
 export function retrieveSessionNotesAPI(uuid: string) {
     return request<ISessionNotes>('GET', `/_polo_/api/session/${uuid}/notes`);
@@ -64,8 +84,8 @@ export function addSessionNoteAPI(uuid: string, note: TNoteInput) {
     return request<INote>('POST', `/_polo_/api/session/${uuid}/notes`, note);
 }
 
-export function replyToNoteAPI(id: string, text: string) {
-    return request<INote>('POST', `/_polo_/api/notes/${id}/replies`, { text });
+export function replyToNoteAPI(id: string, text: string, images: TImageInput[] = []) {
+    return request<INote>('POST', `/_polo_/api/notes/${id}/replies`, { text, images });
 }
 
 export function resolveNoteAPI(id: string, resolved: boolean) {

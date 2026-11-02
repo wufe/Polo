@@ -30,7 +30,12 @@ type Database interface {
 	// LoadNote returns a note, nil when there is none
 	LoadNote(id string) ([]byte, error)
 	SaveNote(note NoteRecord) error
+	// DeleteNote removes a note, and its images
 	DeleteNote(id string) error
+	// SaveNoteImages keeps the images of a note; LoadNoteImage returns one of them, nil when
+	// the note has no such image
+	SaveNoteImages(images []NoteImageRecord) error
+	LoadNoteImage(noteID string, id string) (*NoteImageRecord, error)
 	// DeleteExpiredNotes removes the open notes untouched since openBefore, and the notes
 	// resolved before resolvedBefore; it returns how many it removed
 	DeleteExpiredNotes(openBefore time.Time, resolvedBefore time.Time) (int64, error)
@@ -128,6 +133,15 @@ type SignInRecord struct {
 
 // ErrNameTaken is a user saved with the name of another
 var ErrNameTaken = errors.New("another user has that name")
+
+// NoteImageRecord is an image of a note (or of one of its replies): its bytes, as sent
+type NoteImageRecord struct {
+	ID        string
+	NoteID    string
+	Type      string
+	Data      []byte
+	CreatedAt time.Time
+}
 
 // NoteRecord is a note as the database keeps it: the JSON of the note, and what it is found
 // and expired by
@@ -286,6 +300,16 @@ var migrations = []string{
 	// 5: the API key itself, sealed, so that its user may see it again (empty for the keys made
 	// before: their hash only)
 	`ALTER TABLE api_keys ADD COLUMN sealed BLOB NOT NULL DEFAULT X''`,
+	// 6: the images pasted in the notes and their replies, apart from the notes (the JSON of a
+	// note lists them): they go with their note
+	`CREATE TABLE note_images (
+		id TEXT PRIMARY KEY,
+		note_id TEXT NOT NULL,
+		type TEXT NOT NULL,
+		data BLOB NOT NULL,
+		created_at INTEGER NOT NULL
+	);
+	CREATE INDEX note_images_by_note ON note_images (note_id)`,
 }
 
 // migrate runs the migrations the database has not had, each with its version in a transaction
@@ -405,12 +429,47 @@ func (d *sqliteDatabase) DeleteExpiredNotes(openBefore time.Time, resolvedBefore
 	if err != nil {
 		return 0, err
 	}
-	return result.RowsAffected()
+	removed, err := result.RowsAffected()
+	if err != nil || removed == 0 {
+		return removed, err
+	}
+	// Their images
+	_, err = d.db.Exec(`DELETE FROM note_images WHERE note_id NOT IN (SELECT id FROM notes)`)
+	return removed, err
 }
 
 func (d *sqliteDatabase) DeleteNote(id string) error {
-	_, err := d.db.Exec(`DELETE FROM notes WHERE id = ?`, id)
+	if _, err := d.db.Exec(`DELETE FROM notes WHERE id = ?`, id); err != nil {
+		return err
+	}
+	_, err := d.db.Exec(`DELETE FROM note_images WHERE note_id = ?`, id)
 	return err
+}
+
+func (d *sqliteDatabase) SaveNoteImages(images []NoteImageRecord) error {
+	tx, err := d.db.Begin()
+	if err != nil {
+		return err
+	}
+	for _, image := range images {
+		if _, err := tx.Exec(`INSERT INTO note_images (id, note_id, type, data, created_at) VALUES (?, ?, ?, ?, ?)`,
+			image.ID, image.NoteID, image.Type, image.Data, image.CreatedAt.UnixNano()); err != nil {
+			tx.Rollback()
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+func (d *sqliteDatabase) LoadNoteImage(noteID string, id string) (*NoteImageRecord, error) {
+	image := NoteImageRecord{ID: id, NoteID: noteID}
+	var createdAt int64
+	err := d.db.QueryRow(`SELECT type, data, created_at FROM note_images WHERE note_id = ? AND id = ?`, noteID, id).Scan(&image.Type, &image.Data, &createdAt)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	image.CreatedAt = time.Unix(0, createdAt)
+	return &image, err
 }
 
 func (d *sqliteDatabase) LoadUsers() ([]UserRecord, error) {

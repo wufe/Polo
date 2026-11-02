@@ -98,7 +98,7 @@ func (t *tools) register(server *mcp.Server, r *http.Request) {
 		Name:  "get_note",
 		Title: "Show a review note",
 		Description: "Shows one review note in full: what it asks, the whole HTML excerpt and the attributes of its element, " +
-			"where the element was on the page, and the replies.",
+			"where the element was on the page, and the replies, then the images pasted in the note and its replies (screenshots, mockups).",
 		Annotations: &mcp.ToolAnnotations{Title: "Show a review note", ReadOnlyHint: true, OpenWorldHint: &no},
 	}, func(_ context.Context, _ *mcp.CallToolRequest, args noteArgs) (*mcp.CallToolResult, any, error) {
 		return t.getNote(args.ID), nil, nil
@@ -118,7 +118,7 @@ func (t *tools) register(server *mcp.Server, r *http.Request) {
 		if !may(note, auth.ReplyNotes) {
 			return refused("answer", note, auth.ReplyNotes), nil, nil
 		}
-		note, err = t.notes.Reply(note.ID, signer, args.Text, true)
+		note, err = t.notes.Reply(note.ID, signer, args.Text, nil, true)
 		if err != nil {
 			return noteFailure(args.ID, err), nil, nil
 		}
@@ -140,7 +140,7 @@ func (t *tools) register(server *mcp.Server, r *http.Request) {
 			return failure(fmt.Sprintf("This server's credential may resolve the notes of %s, not answer them: resolve without a reply (it lacks %s).", note.Application, auth.ReplyNotes)), nil, nil
 		}
 		if err == nil && strings.TrimSpace(args.Reply) != "" {
-			note, err = t.notes.Reply(note.ID, signer, args.Reply, true)
+			note, err = t.notes.Reply(note.ID, signer, args.Reply, nil, true)
 		}
 		if err == nil {
 			note, err = t.notes.SetResolved(note.ID, true, signer)
@@ -233,7 +233,21 @@ func (t *tools) getNote(id string) *mcp.CallToolResult {
 	head := t.head(note.Application, note.Checkout)
 	writeGroup(&b, note, head)
 	t.writeNote(&b, note, head, true)
-	return text(b.String())
+	result := text(b.String())
+	// The images pasted in the note, then in its replies
+	images := append([]models.NoteImage{}, note.Images...)
+	for _, reply := range note.Replies {
+		images = append(images, reply.Images...)
+	}
+	for _, image := range images {
+		kind, data, err := t.notes.Image(note.ID, image.ID)
+		if err != nil {
+			result.Content = append(result.Content, &mcp.TextContent{Text: fmt.Sprintf("(Image %s is missing: %s)", image.ID, err)})
+			continue
+		}
+		result.Content = append(result.Content, &mcp.ImageContent{Data: data, MIMEType: kind})
+	}
+	return result
 }
 
 // checkoutHead is where the checkout of a note is now

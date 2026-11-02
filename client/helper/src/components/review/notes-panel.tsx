@@ -125,8 +125,8 @@ export const NotesPanel = ({ notes, located, session, current, open }: TProps) =
                     <button key={note.id} className={`item ${current === note.id ? '--current' : ''}`} onClick={() => go(note)}>
                         <span className={`pin-badge ${note.resolved ? '--resolved' : note.behind !== 0 ? '--old' : ''}`}>{note.number}</span>
                         <span className="item-body">
-                            <span className="text">{note.text}</span>
-                            <span className="meta">{authorName(note.author)} · {ago(note.createdAt)} · {note.element.label}</span>
+                            <span className={`text ${note.text ? '' : '--image'}`}>{note.text || 'An image'}</span>
+                            <span className="meta">{note.images?.length ? <><Icon name="photo" />{note.images.length} · </> : null}{authorName(note.author)} · {ago(note.createdAt)} · {note.element.label}</span>
                             {status && <span className={`status --${status.tone}`}><Icon name={status.icon} />{status.text}</span>}
                         </span>
                     </button>)}

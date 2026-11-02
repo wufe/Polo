@@ -1,5 +1,5 @@
 import { APIPayload, APIRequestFailReason, APIRequestResult } from '@polo/common/api/common';
-import { addSessionNoteAPI, deleteNoteAPI, INote, replyToNoteAPI, resolveNoteAPI, retrieveSessionNotesAPI, TNoteInput } from '@polo/common/api/notes';
+import { addSessionNoteAPI, deleteNoteAPI, INote, replyToNoteAPI, resolveNoteAPI, retrieveSessionNotesAPI, TImageInput, TNoteInput } from '@polo/common/api/notes';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 export type TNotes = {
@@ -10,7 +10,7 @@ export type TNotes = {
     notes    : INote[];
     refresh  : () => void;
     add      : (note: TNoteInput) => Promise<INote | null>;
-    reply    : (id: string, text: string) => Promise<boolean>;
+    reply    : (id: string, text: string, images?: TImageInput[]) => Promise<boolean>;
     resolve  : (id: string, resolved: boolean) => Promise<boolean>;
     remove   : (id: string) => Promise<boolean>;
 };
@@ -69,7 +69,7 @@ export function useNotes(uuid: string, reviewing: boolean): TNotes {
             setState(s => ({ ...s, notes: [...s.notes, added] }));
             return added;
         },
-        reply: async (id, text) => changed(await replyToNoteAPI(id, text)),
+        reply: async (id, text, images) => changed(await replyToNoteAPI(id, text, images)),
         resolve: async (id, resolved) => changed(await resolveNoteAPI(id, resolved)),
         remove: async id => {
             const response = await deleteNoteAPI(id);

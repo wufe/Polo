@@ -2,6 +2,7 @@ package services
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -59,8 +60,32 @@ type NoteView struct {
 // NoteInput is what the helper sends for a new note
 type NoteInput struct {
 	Text    string             `json:"text"`
+	Images  []ImageInput       `json:"images"`
 	Page    models.NotePage    `json:"page"`
 	Element models.NoteElement `json:"element"`
+}
+
+// ImageInput is an image pasted in a note or a reply: its bytes (base64 in JSON), compressed
+// by the helper; Polo reads its type from them
+type ImageInput struct {
+	Data []byte `json:"data"`
+}
+
+// readImages checks the images sent with a note or a reply, and gives them their IDs
+func readImages(inputs []ImageInput) ([]models.NoteImage, [][]byte, error) {
+	if len(inputs) > models.NoteImagesLimit {
+		return nil, nil, models.ErrNoteImagesCount
+	}
+	images, data := []models.NoteImage{}, [][]byte{}
+	for _, input := range inputs {
+		image, err := models.ReadNoteImage(input.Data)
+		if err != nil {
+			return nil, nil, err
+		}
+		image.ID = uuid.NewString()
+		images, data = append(images, image), append(data, input.Data)
+	}
+	return images, data, nil
 }
 
 // List returns the notes of a checkout of an application (every checkout when empty, every
@@ -113,6 +138,10 @@ func (s *NotesService) Create(session *models.Session, author string, input Note
 	session.RLock()
 	application, checkout, commit, sessionUUID := session.ApplicationName, session.Checkout, session.CommitID, session.UUID
 	session.RUnlock()
+	images, data, err := readImages(input.Images)
+	if err != nil {
+		return nil, err
+	}
 	now := s.clock.Now()
 	note := &models.Note{
 		ID:          uuid.NewString(),
@@ -121,6 +150,7 @@ func (s *NotesService) Create(session *models.Session, author string, input Note
 		CommitID:    commit,
 		Session:     sessionUUID,
 		Text:        input.Text,
+		Images:      images,
 		Author:      author,
 		CreatedAt:   now,
 		UpdatedAt:   now,
@@ -143,44 +173,87 @@ func (s *NotesService) Create(session *models.Session, author string, input Note
 		}
 	}
 	note.Number++
+	// The images first: a note never lists an image Polo does not have
+	if len(images) > 0 {
+		if err := s.notes.SaveImages(note.ID, images, data, now); err != nil {
+			return nil, err
+		}
+	}
 	if err := s.notes.Save(note); err != nil {
+		s.notes.Delete(note.ID)
 		return nil, err
 	}
-	s.log.Infof("[%s %s] Note %d on %s by %s", application, checkout, note.Number, note.Element.Label, displayAuthor(author))
+	s.log.Infof("[%s %s] Note %d on %s by %s%s", application, checkout, note.Number, note.Element.Label, displayAuthor(author), withImages(len(images)))
 	return note, nil
 }
 
-// Reply adds a reply to a note
-func (s *NotesService) Reply(id string, author string, text string, agent bool) (*models.Note, error) {
-	text, err := models.CleanReply(text)
+// Reply adds a reply to a note, with its images
+func (s *NotesService) Reply(id string, author string, text string, inputs []ImageInput, agent bool) (*models.Note, error) {
+	images, data, err := readImages(inputs)
 	if err != nil {
 		return nil, err
 	}
-	return s.change(id, func(note *models.Note) {
-		note.Replies = append(note.Replies, models.NoteReply{Author: author, Text: text, CreatedAt: s.clock.Now(), Agent: agent})
+	text, err = models.CleanReply(text, len(images))
+	if err != nil {
+		return nil, err
+	}
+	return s.change(id, func(note *models.Note) error {
+		if len(images) > 0 {
+			if err := s.notes.SaveImages(note.ID, images, data, s.clock.Now()); err != nil {
+				return err
+			}
+		}
+		note.Replies = append(note.Replies, models.NoteReply{Author: author, Text: text, Images: images, CreatedAt: s.clock.Now(), Agent: agent})
+		return nil
 	})
+}
+
+// Image returns an image of a note: its type and its bytes (ErrNoteNotFound when the note has
+// no such image)
+func (s *NotesService) Image(noteID string, id string) (string, []byte, error) {
+	image, err := s.notes.Image(noteID, strings.ToLower(id))
+	if err != nil {
+		return "", nil, err
+	}
+	if image == nil {
+		return "", nil, ErrNoteNotFound
+	}
+	return image.Type, image.Data, nil
+}
+
+func withImages(count int) string {
+	switch count {
+	case 0:
+		return ""
+	case 1:
+		return ", with an image"
+	}
+	return fmt.Sprintf(", with %d images", count)
 }
 
 // SetResolved resolves a note, or opens it again
 func (s *NotesService) SetResolved(id string, resolved bool, by string) (*models.Note, error) {
-	return s.change(id, func(note *models.Note) {
+	return s.change(id, func(note *models.Note) error {
 		note.Resolved = resolved
 		note.ResolvedAt, note.ResolvedBy = nil, ""
 		if resolved {
 			now := s.clock.Now()
 			note.ResolvedAt, note.ResolvedBy = &now, by
 		}
+		return nil
 	})
 }
 
-func (s *NotesService) change(id string, change func(note *models.Note)) (*models.Note, error) {
+func (s *NotesService) change(id string, change func(note *models.Note) error) (*models.Note, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	note, err := s.find(id)
 	if err != nil {
 		return nil, err
 	}
-	change(note)
+	if err := change(note); err != nil {
+		return nil, err
+	}
 	note.UpdatedAt = s.clock.Now()
 	if err := s.notes.Save(note); err != nil {
 		return nil, err

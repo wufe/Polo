@@ -67,3 +67,17 @@ func (n *Notes) Expire(openBefore time.Time, resolvedBefore time.Time) (int64, e
 func (n *Notes) Delete(id string) error {
 	return n.database.DeleteNote(id)
 }
+
+// SaveImages keeps the bytes of images of a note
+func (n *Notes) SaveImages(noteID string, images []models.NoteImage, data [][]byte, at time.Time) error {
+	records := make([]NoteImageRecord, 0, len(images))
+	for i, image := range images {
+		records = append(records, NoteImageRecord{ID: image.ID, NoteID: noteID, Type: image.Type, Data: data[i], CreatedAt: at})
+	}
+	return n.database.SaveNoteImages(records)
+}
+
+// Image returns the type and the bytes of an image of a note; nil when there is none
+func (n *Notes) Image(noteID string, id string) (*NoteImageRecord, error) {
+	return n.database.LoadNoteImage(noteID, id)
+}

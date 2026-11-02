@@ -125,9 +125,12 @@ See [Who may do what](docs/configuration.md#who-may-do-what-roles).
 On the page of a session, the helper's **Review** (or Alt+Shift+R, ⌥⇧R on a Mac) lets builders click any element and leave a note on it.
 A note keeps the element (a CSS selector, its DOM path, text and HTML, and the React, Vue or Svelte
 components when the page exposes them), the page, and the application, branch and commit it was written on.
+Paste images in a note or a reply (a screenshot, a mockup; six at most, the text is optional then): the helper
+compresses them (WebP, 2560 pixels on the long side, about a megabyte), Polo keeps them with the note in
+`polo.db` and shows them to whoever may read its notes (`GET /_polo_/api/notes/:id/images/:image`).
 
 With `global.mcp.enabled: true`, Polo serves an MCP server at `/_polo_/mcp` for coding agents
-(`list_notes`, `get_note`, `reply_to_note`, `resolve_note`). Make it an **API key** in your account page
+(`list_notes`, `get_note`, `reply_to_note`, `resolve_note`; `get_note` hands over the images too). Make it an **API key** in your account page
 (`/_polo_/account`): it acts as you, restricted to the capabilities you give it (`read_notes`,
 `reply_notes`, `resolve_notes` for Claude Code). The page shows your keys again when you ask, what any MCP
 client needs (endpoint, transport, header, tools), the JSON of `.mcp.json` and the command:

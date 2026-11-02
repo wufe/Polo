@@ -28,6 +28,7 @@ const paths: Record<string, string[]> = {
     page: ['M12 6h-6a2 2 0 0 0 -2 2v10a2 2 0 0 0 2 2h10a2 2 0 0 0 2 -2v-6', 'M11 13l9 -9', 'M15 4h5v5'],
     // A new commit waits for a switch (recycle.replace: confirm)
     switch: ['M7 10h14l-4 -4', 'M17 14h-14l4 4'],
+    photo: ['M15 8h.01', 'M3 6a3 3 0 0 1 3 -3h12a3 3 0 0 1 3 3v12a3 3 0 0 1 -3 3h-12a3 3 0 0 1 -3 -3v-12z', 'M3 16l5 -5c.928 -.893 2.072 -.893 3 0l5 5', 'M14 14l1 -1c.928 -.893 2.072 -.893 3 0l3 3'],
 };
 
 export type TIconName = keyof typeof paths;

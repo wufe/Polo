@@ -1,6 +1,10 @@
 package services
 
 import (
+	"bytes"
+	"errors"
+	"image"
+	"image/png"
 	"sync"
 	"testing"
 	"time"
@@ -51,7 +55,7 @@ func TestNotesExpire(t *testing.T) {
 	day := 24 * time.Hour
 
 	clock.Advance(179 * day)
-	s.Reply(answered.ID, "marta", "Agree", false)
+	s.Reply(answered.ID, "marta", "Agree", nil, false)
 	s.SetResolved(reopened.ID, false, "marta")
 	s.Expire()
 	if got := kept(t, s); len(got) != 4 {
@@ -100,5 +104,67 @@ func TestNotesExpireEverySixHours(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the expiry loop did not stop")
+	}
+}
+
+// A note may be an image alone; its images, and those of its replies, go with it
+func TestNotesKeepTheirImages(t *testing.T) {
+	clock := utils.NewFakeClock(time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC))
+	s := newNotesService(clock)
+	session := &models.Session{RWLocker: &sync.RWMutex{}, UUID: "u", ApplicationName: "app", Checkout: "main", CommitID: "c0ffee"}
+	var b bytes.Buffer
+	png.Encode(&b, image.NewRGBA(image.Rect(0, 0, 40, 20)))
+	screenshot := b.Bytes()
+	create := func(images ...[]byte) (*models.Note, error) {
+		inputs := []ImageInput{}
+		for _, data := range images {
+			inputs = append(inputs, ImageInput{Data: data})
+		}
+		return s.Create(session, "simone", NoteInput{Images: inputs, Element: models.NoteElement{Label: "button", Selector: "button"}})
+	}
+	if _, err := create(); !errors.Is(err, models.ErrEmptyNote) {
+		t.Fatalf("neither text nor image: %v", err)
+	}
+	if _, err := create([]byte("<svg></svg>")); !errors.Is(err, models.ErrNoteImage) {
+		t.Fatalf("an SVG: %v", err)
+	}
+	if _, err := create(screenshot, screenshot, screenshot, screenshot, screenshot, screenshot, screenshot); !errors.Is(err, models.ErrNoteImagesCount) {
+		t.Fatalf("seven images: %v", err)
+	}
+	if notes, _ := s.List("app", "main"); len(notes) != 0 {
+		t.Fatalf("refused notes kept: %d", len(notes))
+	}
+
+	note, err := create(screenshot)
+	if err != nil || note.Text != "" || len(note.Images) != 1 || note.Images[0].Width != 40 || note.Images[0].Type != "image/png" {
+		t.Fatalf("an image alone: %+v, %v", note, err)
+	}
+	kind, data, err := s.Image(note.ID, note.Images[0].ID)
+	if err != nil || kind != "image/png" || !bytes.Equal(data, screenshot) {
+		t.Fatalf("its image: %s %d bytes, %v", kind, len(data), err)
+	}
+	answered, err := s.Reply(note.ID, "marta", "", []ImageInput{{Data: screenshot}}, false)
+	if err != nil || len(answered.Replies) != 1 || len(answered.Replies[0].Images) != 1 {
+		t.Fatalf("a reply with an image: %+v, %v", answered, err)
+	}
+	replyImage := answered.Replies[0].Images[0].ID
+	if _, _, err := s.Image(note.ID, replyImage); err != nil {
+		t.Fatalf("the reply's image: %v", err)
+	}
+	// Through another note: none
+	other := noteOn(t, s, "other")
+	if _, _, err := s.Image(other.ID, replyImage); !errors.Is(err, ErrNoteNotFound) {
+		t.Fatalf("an image through another note: %v", err)
+	}
+
+	s.Delete(note.ID)
+	if _, _, err := s.Image(note.ID, replyImage); !errors.Is(err, ErrNoteNotFound) {
+		t.Fatalf("the image of a deleted note: %v", err)
+	}
+	expiring, _ := create(screenshot)
+	clock.Advance(366 * 24 * time.Hour)
+	s.Expire()
+	if _, _, err := s.Image(expiring.ID, expiring.Images[0].ID); !errors.Is(err, ErrNoteNotFound) {
+		t.Fatalf("the image of an expired note: %v", err)
 	}
 }

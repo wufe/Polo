@@ -1,9 +1,10 @@
-import { INote, INoteElement } from '@polo/common/api/notes';
+import { INote, INoteElement, INoteImage, noteImageURL } from '@polo/common/api/notes';
 import { IAPISession } from '@polo/common/api/session';
 import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Icon } from '../icons';
 import { describeElement, labelOf, pickTarget } from './describe';
 import { ago, authorName, avatarColor, commitText, initial } from './format';
+import { usePasted } from './images';
 import { NoteRail } from './note-rail';
 import { TNotes } from './use-notes';
 
@@ -173,19 +174,43 @@ export const ReviewLayer = ({ notes, located, session, selection, select, quiet,
 const Avatar = ({ name, agent = false, small = false }: { name: string; agent?: boolean; small?: boolean }) =>
     <span className={`avatar ${small ? '--small' : ''}`} style={{ background: avatarColor(name, agent) }} aria-hidden="true">{initial(authorName(name))}</span>;
 
-/** Composer writes a new note on an element */
+/** Pasted shows the images pasted so far (compressing, compressed, refused), each with a way out */
+const Pasted = ({ pasted }: { pasted: ReturnType<typeof usePasted> }) => {
+    if (!pasted.images.length && !pasted.error) return null;
+    return <div className="pasted">
+        {pasted.images.map(image => <span key={image.key} className={`thumb ${image.error ? '--failed' : image.preview ? '' : '--busy'}`}
+            title={image.error ?? (image.width ? `${image.width}×${image.height} · ${Math.ceil(image.blob!.size / 1024)} KB` : 'Compressing…')}>
+            {image.preview ? <img src={image.preview} alt="Pasted image" /> : <Icon name="photo" />}
+            <button className="remove" onClick={() => pasted.remove(image.key)} title="Remove the image" aria-label="Remove the image"><Icon name="close" /></button>
+        </span>)}
+        {pasted.error && <span className="error">{pasted.error}</span>}
+        {pasted.images.find(i => i.error) && <span className="error">{pasted.images.find(i => i.error)!.error}: not sent</span>}
+    </div>;
+};
+
+/** Images shows the images of a message, each opening whole in a new tab */
+const Images = ({ note, images }: { note: string; images?: INoteImage[] }) => images?.length
+    ? <div className="images">{images.map(image => <a key={image.id} href={noteImageURL(note, image.id)} target="_blank" rel="noopener"
+        title={`${image.width}×${image.height} · open it whole`}>
+        <img src={noteImageURL(note, image.id)} alt="Pasted image" loading="lazy" style={{ aspectRatio: `${image.width} / ${image.height}` }} />
+    </a>)}</div>
+    : null;
+
+/** Composer writes a new note on an element: a text, pasted images, or both */
 const Composer = ({ notes, session, target, description, close }: { notes: TNotes; session: IAPISession; target: Element; description: INoteElement; close: () => void }) => {
     const [draft, setDraft] = useState('');
     const [state, setState] = useState<'idle' | 'saving' | 'failed'>('idle');
+    const pasted = usePasted();
     const textarea = useRef<HTMLTextAreaElement>(null);
     useLayoutEffect(() => textarea.current?.focus({ preventScroll: true }), []);
-    const ready = draft.trim() !== '' && state !== 'saving';
+    const ready = (draft.trim() !== '' || pasted.count > 0) && !pasted.busy && state !== 'saving';
 
     const add = async () => {
         if (!ready) return;
         setState('saving');
         const note = await notes.add({
             text: draft.trim(),
+            images: await pasted.inputs(),
             page: { url: location.pathname + location.search + location.hash, title: document.title, viewport: { width: innerWidth, height: innerHeight } },
             element: description,
         });
@@ -203,9 +228,11 @@ const Composer = ({ notes, session, target, description, close }: { notes: TNote
             <button className="icon-button" onClick={close} title="Discard · Esc" aria-label="Discard the note"><Icon name="close" /></button>
         </div>
         <div className="body">
-            <textarea ref={textarea} value={draft} rows={3} placeholder="What should change here?"
+            <textarea ref={textarea} value={draft} rows={3} placeholder="What should change here? Paste a screenshot too."
                 onChange={e => { setDraft(e.target.value); if (state === 'failed') setState('idle'); }}
+                onPaste={e => { pasted.paste(e); if (state === 'failed') setState('idle'); }}
                 onKeyDown={e => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) { e.preventDefault(); add(); } }} />
+            <Pasted pasted={pasted} />
         </div>
         <div className="foot">
             <span className="commit" title="The note is pinned to this commit"><Icon name="commit" />{session.commitID.slice(0, 7)}</span>
@@ -219,17 +246,22 @@ const Composer = ({ notes, session, target, description, close }: { notes: TNote
 const Thread = ({ note, notes, box, close }: { note: INote; notes: TNotes; box: TBox | null; close: () => void }) => {
     const [reply, setReply] = useState('');
     const [sending, setSending] = useState(false);
+    const pasted = usePasted();
     // Deleting asks first (Esc changes its mind before closing the note)
     const [confirming, setConfirming] = useState(false);
-    const messages = [{ author: note.author, createdAt: note.createdAt, text: note.text, agent: false }, ...note.replies];
+    const messages = [{ author: note.author, createdAt: note.createdAt, text: note.text, images: note.images, agent: false }, ...note.replies];
+    const sendable = (reply.trim() !== '' || pasted.count > 0) && !pasted.busy;
     const send = async () => {
-        if (!reply.trim() || sending) return;
+        if (!sendable || sending) return;
         setSending(true);
-        if (await notes.reply(note.id, reply.trim())) setReply('');
+        if (await notes.reply(note.id, reply.trim(), await pasted.inputs())) {
+            setReply('');
+            pasted.clear();
+        }
         setSending(false);
     };
     const width = Math.min(340, innerWidth - 24);
-    const position = placeNear(box, width, Math.min(200 + messages.length * 64, 420));
+    const position = placeNear(box, width, Math.min(200 + messages.reduce((h, m) => h + (m.images?.length ? 150 : 64), 0), 480));
     return <div className="popover --thread" style={{ ...position, width }} role="dialog" aria-label={`Note ${note.number}`} {...keepKeys(confirming ? () => setConfirming(false) : close)}>
         <div className="head --bordered">
             <span className={`pin-badge ${note.resolved ? '--resolved' : note.behind !== 0 ? '--old' : ''}`}>{note.number}</span>
@@ -248,7 +280,8 @@ const Thread = ({ note, notes, box, close }: { note: INote; notes: TNotes; box: 
                 <Avatar name={m.author} agent={m.agent} />
                 <div className="content">
                     <div className="meta"><span className="author">{authorName(m.author)}</span>{m.agent && <span className="agent">agent</span>}<span className="when">{ago(m.createdAt)}</span></div>
-                    <span className="text">{m.text}</span>
+                    {m.text && <span className="text">{m.text}</span>}
+                    <Images note={note.id} images={m.images} />
                 </div>
             </div>)}
         </div>
@@ -259,9 +292,12 @@ const Thread = ({ note, notes, box, close }: { note: INote; notes: TNotes; box: 
             <button className="danger-button" onClick={async () => { if (await notes.remove(note.id)) close(); }}>Delete</button>
         </div>}
         {notes.canWrite && !confirming && <div className="reply">
-            <input value={reply} onChange={e => setReply(e.target.value)} placeholder="Reply"
-                onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); send(); } }} />
-            <button className={`send ${reply.trim() ? '--ready' : ''}`} onClick={send} title="Send the reply" aria-label="Send the reply"><Icon name="send" /></button>
+            <Pasted pasted={pasted} />
+            <div className="reply-row">
+                <input value={reply} onChange={e => setReply(e.target.value)} onPaste={pasted.paste} placeholder="Reply, or paste an image"
+                    onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); send(); } }} />
+                <button className={`send ${sendable ? '--ready' : ''}`} onClick={send} title="Send the reply" aria-label="Send the reply"><Icon name="send" /></button>
+            </div>
         </div>}
     </div>;
 };

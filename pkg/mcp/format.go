@@ -93,8 +93,13 @@ func (t *tools) writeNote(b *strings.Builder, note *models.Note, head checkoutHe
 	}
 
 	b.WriteString("\n")
-	for _, line := range strings.Split(note.Text, "\n") {
-		b.WriteString("> " + line + "\n")
+	if note.Text != "" {
+		for _, line := range strings.Split(note.Text, "\n") {
+			b.WriteString("> " + line + "\n")
+		}
+	}
+	if len(note.Images) > 0 {
+		fmt.Fprintf(b, "> %s\n", imagesText(note.Images, full))
 	}
 	if len(note.Replies) > 0 {
 		b.WriteString("\nReplies:\n")
@@ -103,12 +108,30 @@ func (t *tools) writeNote(b *strings.Builder, note *models.Note, head checkoutHe
 			if reply.Agent {
 				by += " (agent)"
 			}
-			fmt.Fprintf(b, "- %s, %s: %s\n", by, when(reply.CreatedAt), strings.ReplaceAll(reply.Text, "\n", "\n  "))
+			text := strings.ReplaceAll(reply.Text, "\n", "\n  ")
+			if len(reply.Images) > 0 {
+				text = strings.TrimSpace(text + " " + imagesText(reply.Images, full))
+			}
+			fmt.Fprintf(b, "- %s, %s: %s\n", by, when(reply.CreatedAt), text)
 		}
 	}
 	if note.Resolved && note.ResolvedAt != nil {
 		fmt.Fprintf(b, "\nResolved by %s on %s.\n", author(note.ResolvedBy), when(*note.ResolvedAt))
 	}
+}
+
+// imagesText tells the images pasted in a note or a reply: get_note sends them after the text,
+// in the order they are told
+func imagesText(images []models.NoteImage, full bool) string {
+	sizes := make([]string, 0, len(images))
+	for _, image := range images {
+		sizes = append(sizes, fmt.Sprintf("%d×%d", image.Width, image.Height))
+	}
+	what := fmt.Sprintf("[%d %s pasted: %s", len(images), plural(len(images), "image", "images"), strings.Join(sizes, ", "))
+	if full {
+		return what + ", attached below]"
+	}
+	return what + "; get_note shows " + plural(len(images), "it", "them") + "]"
 }
 
 // commitRelation tells where the commit of a note is, compared with its checkout now

@@ -3,8 +3,12 @@
 package blackbox
 
 import (
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"image"
+	"image/png"
 	"net/http"
 	"os"
 	"strings"
@@ -175,6 +179,80 @@ func TestReviewNotesNeedASignIn(t *testing.T) {
 		if r.StatusCode != http.StatusForbidden {
 			t.Fatalf("viewer %s %s: %d", r.Request.Method, r.Request.URL.Path, r.StatusCode)
 		}
+	}
+
+	// Its images: who may read the notes sees them, nobody else
+	pictured := noteInput("", "x")
+	pictured["images"] = []object{{"data": pngOf(t, 8, 8)}}
+	image := asObject(t, result(t, e.polo.Do(nil, http.MethodPost, path, pictured, e.auth...)))
+	url := "/_polo_/api/notes/" + image["id"].(string) + "/images/" + asObject(t, asArray(t, image["images"])[0])["id"].(string)
+	if r := e.polo.Get(url); r.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("visitor seeing an image: %d", r.StatusCode)
+	}
+	if r := e.polo.Get(url, viewer...); r.StatusCode != http.StatusOK || r.Header.Get("Content-Type") != "image/png" {
+		t.Fatalf("viewer seeing an image: %d %s", r.StatusCode, r.Header.Get("Content-Type"))
+	}
+}
+
+func pngOf(t *testing.T, width int, height int) []byte {
+	t.Helper()
+	var b bytes.Buffer
+	if err := png.Encode(&b, image.NewRGBA(image.Rect(0, 0, width, height))); err != nil {
+		t.Fatal(err)
+	}
+	return b.Bytes()
+}
+
+// A note or a reply may hold pasted images (the text is optional then): Polo checks what they
+// are, keeps them with the note, and shows them to who may read its notes, visitors and coding
+// agents included
+func TestReviewNotesKeepPastedImages(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "images in review notes are new in v2")
+	e := authEnv(t, "  roles:", "    anonymous: [use, read_notes]", "mcp:", "  enabled: true")
+	uuid := e.createSession("main", "app")["uuid"].(string)
+	e.waitForStatus(uuid, "started")
+	path := "/_polo_/api/session/" + uuid + "/notes"
+	screenshot := pngOf(t, 64, 32)
+
+	input := noteInput("", "x")
+	input["images"] = []object{{"data": []byte(`<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"/>`)}}
+	if r := e.polo.Do(nil, http.MethodPost, path, input, e.auth...); r.StatusCode != http.StatusBadRequest || !strings.Contains(string(r.Body), "invalid_image") {
+		t.Fatalf("an SVG: %d %s", r.StatusCode, r.Body)
+	}
+	input["images"] = []object{{"data": screenshot}}
+	note := asObject(t, result(t, e.polo.Do(nil, http.MethodPost, path, input, e.auth...)))
+	images := asArray(t, note["images"])
+	if note["text"] != "" || len(images) != 1 {
+		t.Fatalf("a note of an image: %v", note)
+	}
+	pasted := asObject(t, images[0])
+	if pasted["type"] != "image/png" || pasted["width"] != 64.0 || pasted["height"] != 32.0 || pasted["size"] != float64(len(screenshot)) {
+		t.Fatalf("the image = %v", pasted)
+	}
+	id := note["id"].(string)
+	r := e.polo.Get("/_polo_/api/notes/" + id + "/images/" + pasted["id"].(string))
+	if r.StatusCode != http.StatusOK || r.Header.Get("Content-Type") != "image/png" || r.Header.Get("X-Content-Type-Options") != "nosniff" || !bytes.Equal(r.Body, screenshot) {
+		t.Fatalf("a visitor who reads the notes, seeing the image: %d %v", r.StatusCode, r.Header)
+	}
+	if r := e.polo.Get("/_polo_/api/notes/" + id + "/images/0d6c6d4e-0000-4000-8000-000000000000"); r.StatusCode != http.StatusNotFound {
+		t.Fatalf("an image the note does not have: %d", r.StatusCode)
+	}
+
+	answered := asObject(t, result(t, e.polo.Do(nil, http.MethodPost, "/_polo_/api/notes/"+id+"/replies",
+		object{"text": "Like this", "images": []object{{"data": pngOf(t, 16, 16)}}}, e.auth...)))
+	if replies := asArray(t, answered["replies"]); len(replies) != 1 || len(asArray(t, asObject(t, replies[0])["images"])) != 1 {
+		t.Fatalf("a reply with an image: %v", answered["replies"])
+	}
+
+	// A coding agent gets the images after the text
+	answer := e.mcpCall("tools/call", object{"name": "get_note", "arguments": object{"id": id}}, e.auth...)
+	content := asArray(t, asObject(t, answer["result"])["content"])
+	if len(content) != 3 || !strings.Contains(asObject(t, content[0])["text"].(string), "[1 image pasted: 64×32, attached below]") {
+		t.Fatalf("get_note: %v", content)
+	}
+	if first := asObject(t, content[1]); first["type"] != "image" || first["mimeType"] != "image/png" || first["data"] != base64.StdEncoding.EncodeToString(screenshot) {
+		t.Fatalf("the image of get_note: %v", first["type"])
 	}
 }
 

@@ -168,6 +168,13 @@ func NewApp(options AppOptions) *App {
 		application, checkout := routing.SessionPlace(session)
 		return session.GetStatus(), application, checkout, true
 	})
+	authenticator.WithNotes(func(id string) (string, string, bool) {
+		note, err := notesService.Find(id)
+		if err != nil {
+			return "", "", false
+		}
+		return note.Application, note.Checkout, true
+	})
 	// What each role may with an application: its configuration of now (the files are read again)
 	authenticator.WithApplications(func(name string, checkout string) (models.ApplicationConfiguration, bool) {
 		application := applicationStorage.Get(name)

@@ -172,7 +172,11 @@ browser checks it every time and gets the application's 304 while its copy has t
 element (selector, DOM path, text, HTML, framework components and source file) and how it is found again on
 the next commits. The notes belong to the application and the checkout of the session, with the commit they
 were written on (`pkg/models/note.go`, the `notes` table of `polo.db`, `pkg/services/notes-service.go`, which
-counts how many commits behind they are); coding agents read and resolve them through `pkg/mcp`. They expire:
+counts how many commits behind they are); coding agents read and resolve them through `pkg/mcp`. Images pasted
+in a note or a reply (`review/images.ts` compresses them: WebP, else JPEG, 2560 px, ~1 MB) are listed in its JSON
+and kept apart, in the `note_images` table (`models.ReadNoteImage` reads their type and size from the bytes:
+WebP, JPEG, PNG only), deleted and expired with their note, served at `/_polo_/api/notes/:id/images/:image` to
+who may read the note (visitors too: `visitorNoteImage`), and sent by `get_note` as MCP image content. They expire:
 an open note a year after its last change, a resolved one 180 days after its resolution (checked every six
 hours, `NotesService.ExpireNotes`, started by `Startup`).
 

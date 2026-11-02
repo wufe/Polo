@@ -336,3 +336,46 @@ func TestSQLiteDatabaseKeepsAPIKeys(t *testing.T) {
 		t.Fatalf("after deleting all: %v", keys)
 	}
 }
+
+// The notes written before Polo kept images stay, as they were, when the database gets the
+// images' table
+func TestNotesOfBeforeTheImagesStay(t *testing.T) {
+	folder := t.TempDir()
+	old, err := sql.Open("sqlite", fileDSN(folder))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for version, migration := range migrations[:5] {
+		if _, err := old.Exec(migration); err != nil {
+			t.Fatalf("migration %d: %v", version+1, err)
+		}
+	}
+	note := `{"id":"n1","number":1,"application":"app","checkout":"main","commitID":"c0ffee","session":"u","text":"Bigger title",` +
+		`"author":"simone","createdAt":"2026-10-28T16:28:00Z","updatedAt":"2026-10-28T16:28:00Z","page":{"url":"/","viewport":{"width":1,"height":1}},` +
+		`"element":{"label":"h1","selector":"h1","path":"h1","tag":"h1","rect":{"x":0,"y":0,"width":1,"height":1}},` +
+		`"replies":[{"author":"agent","text":"Done","createdAt":"2026-10-29T10:00:00Z","agent":true}],"resolved":false}`
+	if _, err := old.Exec(`PRAGMA user_version = 5`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := old.Exec(`INSERT INTO notes (id, application, checkout, data, created_at, updated_at) VALUES ('n1', 'app', 'main', ?, 1, ?)`,
+		note, time.Now().UnixNano()); err != nil {
+		t.Fatal(err)
+	}
+	old.Close()
+
+	db, err := OpenDB(folder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	notes, err := NewNotes(db).List("app", "main")
+	if err != nil || len(notes) != 1 || notes[0].Text != "Bigger title" || len(notes[0].Replies) != 1 || notes[0].Images != nil {
+		t.Fatalf("the note of before: %+v, %v", notes, err)
+	}
+	if removed, err := db.DeleteExpiredNotes(time.Now().Add(-time.Hour), time.Now().Add(-time.Hour)); err != nil || removed != 0 {
+		t.Fatalf("expiring: %d, %v", removed, err)
+	}
+	if data, _ := db.LoadNote("n1"); string(data) != note {
+		t.Fatalf("its JSON changed: %s", data)
+	}
+}

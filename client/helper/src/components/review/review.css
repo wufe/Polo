@@ -122,6 +122,8 @@
 .item-body { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
 .item .text { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; font-size: 13px; line-height: 1.4; color: var(--text-2); }
 .item .meta { font-family: var(--mono); font-size: 10px; color: var(--fainter); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.item .meta .icon { margin-right: 3px; font-size: 11px; vertical-align: -2px; }
+.item .text.--image { font-style: italic; color: var(--faint); }
 .status { display: flex; align-items: center; gap: 5px; font-size: 11px; font-weight: 600; }
 .status .icon { font-size: 13px; }
 .status.--old { color: var(--old); }
@@ -322,6 +324,8 @@
 .primary-button:hover:not(:disabled) { filter: brightness(1.15); }
 .primary-button:disabled { background: var(--line); color: var(--faint); cursor: default; }
 .messages { display: flex; flex-direction: column; gap: 14px; max-height: 260px; padding: 12px; overflow: auto; }
+/* With images, room for one whole and the beginning of the next message */
+.messages:has(.images) { max-height: min(400px, 55vh); }
 .message { display: grid; grid-template-columns: 22px minmax(0, 1fr); gap: 9px; }
 .message .content { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
 .message .meta { display: flex; align-items: baseline; gap: 8px; }
@@ -340,7 +344,28 @@
 .message .text { font-size: 14px; line-height: 1.45; color: var(--text-2); white-space: pre-wrap; overflow-wrap: anywhere; }
 .commit-line { padding: 0 12px 10px; color: var(--fainter); }
 .commit-line.--old { color: var(--old); }
-.reply { display: flex; align-items: center; gap: 6px; padding: 8px; border-top: 1px solid var(--glass-line-soft); }
+.reply { display: flex; flex-direction: column; gap: 6px; padding: 8px; border-top: 1px solid var(--glass-line-soft); }
+.reply-row { display: flex; align-items: center; gap: 6px; }
+/* The images pasted while writing, then those of the messages (a click opens one whole) */
+.pasted { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.reply .pasted { margin-top: 0; }
+.thumb { position: relative; width: 56px; height: 56px; display: flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 6px; background: var(--field); color: var(--faint); overflow: hidden; }
+.thumb img { width: 100%; height: 100%; object-fit: cover; }
+.thumb .icon { font-size: 18px; }
+.thumb.--busy { animation: helper-thumb 1s ease-in-out infinite alternate; }
+.thumb.--failed { border-color: #6b3a38; color: #f2a3a0; }
+.thumb .remove { position: absolute; top: 3px; right: 3px; width: 18px; height: 18px; display: flex; align-items: center; justify-content: center; border-radius: 9px; background: rgba(0, 0, 0, 0.7); color: #fff; }
+.thumb .remove .icon { font-size: 12px; }
+.thumb .remove:hover, .thumb .remove:focus-visible { background: #000; outline: none; }
+.pasted .error { flex-basis: 100%; font-size: 11px; font-weight: 600; color: #f2a3a0; }
+@keyframes helper-thumb { from { opacity: 1; } to { opacity: 0.45; } }
+@media (prefers-reduced-motion: reduce) { .thumb.--busy { animation: none; } }
+.images { display: grid; grid-template-columns: repeat(auto-fill, minmax(110px, 1fr)); gap: 6px; margin-top: 4px; }
+.images:has(> a:only-child) { grid-template-columns: minmax(0, 1fr); }
+.images a { display: block; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; background: var(--field); }
+.images a:hover, .images a:focus-visible { border-color: var(--accent); outline: none; }
+.images img { display: block; width: 100%; height: auto; max-height: 120px; object-fit: cover; }
+.images > a:only-child img { max-height: 220px; object-fit: contain; }
 .popover .reply input { flex: 1; min-width: 0; height: 30px; padding: 0 10px; border-color: var(--line); font-size: 13px; }
 .send {
     flex: none;

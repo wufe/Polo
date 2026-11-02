@@ -1,4 +1,4 @@
-import { INote } from '@polo/common/api/notes';
+import { INote, INoteImage, noteImageURL } from '@polo/common/api/notes';
 
 /** The path of a page (the note's URL keeps the query and the fragment too) */
 export const pathOf = (url: string) => {
@@ -46,14 +46,20 @@ export const commitText = (note: INote) => {
     return `${left} · not in the history of this commit`;
 };
 
+/** The text of a note or a reply, on one line, with links to its images (they open for who may read the notes) */
+const oneLine = (note: string, text: string, images: INoteImage[] = []) => [
+    text.replace(/\n+/g, ' '),
+    ...images.map((image, i) => `[image${images.length > 1 ? ` ${i + 1}` : ''}](${location.origin}${noteImageURL(note, image.id)})`),
+].filter(Boolean).join(' ');
+
 /** notesMarkdown is what Copy gives: the open notes, ready for an issue or a pull request */
 export const notesMarkdown = (notes: INote[], checkout: string, commitID: string) => {
     const lines = [`## Review · ${checkout} @ ${shortCommit(commitID)}`, ''];
     for (const note of notes) {
         const on = note.behind === 0 ? '' : `, on ${shortCommit(note.commitID)}`;
-        lines.push(`${note.number}. **${note.element.label}** on \`${note.page.url}\` — ${note.text.replace(/\n+/g, ' ')} _(${authorName(note.author)}${on})_`);
+        lines.push(`${note.number}. **${note.element.label}** on \`${note.page.url}\` — ${oneLine(note.id, note.text, note.images)} _(${authorName(note.author)}${on})_`);
         lines.push(`   \`${note.element.selector}\``);
-        for (const reply of note.replies) lines.push(`   - ${authorName(reply.author)}: ${reply.text.replace(/\n+/g, ' ')}`);
+        for (const reply of note.replies) lines.push(`   - ${authorName(reply.author)}: ${oneLine(note.id, reply.text, reply.images)}`);
     }
     return lines.join('\n');
 };

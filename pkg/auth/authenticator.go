@@ -49,8 +49,9 @@ type Authenticator struct {
 	ttl    time.Duration
 	tokens []token
 	log    logging.Logger
-	// sessions looks sessions up for the visitors (see visitors.go)
+	// sessions and notes look sessions and notes up for the visitors (see visitors.go)
 	sessions SessionLookup
+	notes    NoteLookup
 
 	database storage.Database
 	users    *Users
