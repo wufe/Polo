@@ -1,13 +1,17 @@
 package auth
 
 import (
+	"bytes"
+	"crypto/sha256"
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/wufe/polo/pkg/models"
+	"github.com/wufe/polo/pkg/storage"
 )
 
 // keyAuth is an authenticator with two applications (app, and other where viewers may nothing)
@@ -104,5 +108,49 @@ func TestAPIKeysActAsTheirUserRestricted(t *testing.T) {
 	a.DeleteUser(viewer.ID)
 	if keys, _ := a.APIKeys(viewer.ID); len(keys) != 0 {
 		t.Fatalf("the keys of a deleted user: %v", keys)
+	}
+}
+
+func TestAPIKeysAreShownAgainToTheirUser(t *testing.T) {
+	a := keyAuth(t)
+	user, _ := a.CreateUser("simone", testPassword, Admin, false, "")
+	other, _ := a.CreateUser("vera", testPassword, Viewer, false, "")
+	record, key, _ := a.CreateAPIKey(user.ID, "agent", []Capability{ReadNotes}, nil, time.Time{})
+	if bytes.Contains(record.Sealed, []byte(key)) || !a.KeyKept(record) {
+		t.Fatalf("the sealed key: %x", record.Sealed)
+	}
+	if shown, err := a.RevealAPIKey(user.ID, record.ID); err != nil || shown != key {
+		t.Fatalf("shown %q, %v; want %q", shown, err, key)
+	}
+	if _, err := a.RevealAPIKey(other.ID, record.ID); !IsNoKey(err) {
+		t.Fatalf("another user's key: %v", err)
+	}
+	// Signing everybody out keeps them
+	a.SignOutEverybody()
+	if shown, err := a.RevealAPIKey(user.ID, record.ID); err != nil || shown != key {
+		t.Fatalf("after signing everybody out: %q, %v", shown, err)
+	}
+
+	// A key made before Polo kept them: its hash only
+	hash := sha256.Sum256([]byte("polo_before"))
+	before := storage.APIKeyRecord{ID: "before", UserID: user.ID, Name: "old", Hash: hash[:], Prefix: "polo_befo", Capabilities: []string{"read_notes"}, CreatedAt: time.Now()}
+	a.db.SaveAPIKey(before)
+	keys, _ := a.APIKeys(user.ID)
+	for _, k := range keys {
+		if k.ID == before.ID && a.KeyKept(k) {
+			t.Fatal("a key without its seal is kept")
+		}
+	}
+	if _, err := a.RevealAPIKey(user.ID, before.ID); !errors.Is(err, ErrKeyNotKept) {
+		t.Fatalf("a key made before: %v", err)
+	}
+
+	// Another cookie_secret cannot open them; the key still works
+	secret := newAuth(t, a.db, models.AuthConfiguration{CookieSecret: strings.Repeat("s", 32)})
+	if _, err := secret.RevealAPIKey(user.ID, record.ID); !errors.Is(err, ErrKeyNotKept) {
+		t.Fatalf("with another cookie_secret: %v", err)
+	}
+	if identity, _ := secret.bearer(key, http.MethodGet, "/_polo_/mcp"); identity == nil {
+		t.Fatal("the key no longer works with another cookie_secret")
 	}
 }

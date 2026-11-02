@@ -32,13 +32,17 @@ func (h *Handler) registerUsers(router *httprouter.Router, authenticator *auth.A
 	router.GET("/_polo_/api/account/keys", h.getKeys(authenticator))
 	router.POST("/_polo_/api/account/keys", h.addKey(authenticator))
 	router.DELETE("/_polo_/api/account/keys/:id", h.deleteKey(authenticator))
+	// The key itself, again (key_not_kept for those Polo has the hash of only)
+	router.GET("/_polo_/api/account/keys/:id/key", h.revealKey(authenticator))
 }
 
-// KeyResponseObject is an API key, without the key (shown once, when made)
+// KeyResponseObject is an API key, without the key (GET …/keys/:id/key shows it)
 type KeyResponseObject struct {
-	ID           string     `json:"id"`
-	Name         string     `json:"name"`
-	Prefix       string     `json:"prefix"`
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Prefix string `json:"prefix"`
+	// Kept tells whether Polo can show the key again (not the keys made before it kept them)
+	Kept         bool       `json:"kept"`
 	Capabilities []string   `json:"capabilities"`
 	Applications []string   `json:"applications"`
 	CreatedAt    time.Time  `json:"createdAt"`
@@ -51,6 +55,8 @@ type KeysResponseObject struct {
 	Keys         []KeyResponseObject `json:"keys"`
 	Capabilities []string            `json:"capabilities"`
 	Applications []string            `json:"applications"`
+	// MCP tells whether Polo serves its MCP server (global.mcp.enabled), where the keys go
+	MCP bool `json:"mcp"`
 }
 
 // NewKeyResponseObject is a key just made: the key itself, this once
@@ -66,7 +72,7 @@ func timeOrNil(at time.Time) *time.Time {
 	return &at
 }
 
-func keyObject(key storage.APIKeyRecord) KeyResponseObject {
+func keyObject(key storage.APIKeyRecord, kept bool) KeyResponseObject {
 	capabilities, applications := key.Capabilities, key.Applications
 	if capabilities == nil {
 		capabilities = []string{}
@@ -74,7 +80,7 @@ func keyObject(key storage.APIKeyRecord) KeyResponseObject {
 	if applications == nil {
 		applications = []string{}
 	}
-	return KeyResponseObject{ID: key.ID, Name: key.Name, Prefix: key.Prefix, Capabilities: capabilities, Applications: applications,
+	return KeyResponseObject{ID: key.ID, Name: key.Name, Prefix: key.Prefix, Kept: kept, Capabilities: capabilities, Applications: applications,
 		CreatedAt: key.CreatedAt, LastUsedAt: timeOrNil(key.LastUsedAt), ExpiresAt: timeOrNil(key.ExpiresAt)}
 }
 
@@ -99,9 +105,9 @@ func (h *Handler) getKeys(authenticator *auth.Authenticator) httprouter.Handle {
 			h.refuse(w, err)
 			return
 		}
-		result := KeysResponseObject{Keys: []KeyResponseObject{}, Capabilities: []string{}, Applications: authenticator.ApplicationNames()}
+		result := KeysResponseObject{Keys: []KeyResponseObject{}, Capabilities: []string{}, Applications: authenticator.ApplicationNames(), MCP: h.mcp}
 		for _, key := range keys {
-			result.Keys = append(result.Keys, keyObject(key))
+			result.Keys = append(result.Keys, keyObject(key, authenticator.KeyKept(key)))
 		}
 		for _, capability := range authenticator.GivableCapabilities(role) {
 			result.Capabilities = append(result.Capabilities, string(capability))
@@ -141,7 +147,29 @@ func (h *Handler) addKey(authenticator *auth.Authenticator) httprouter.Handle {
 			h.refuse(w, err)
 			return
 		}
-		h.r.Write(w)(h.r.Ok(NewKeyResponseObject{KeyResponseObject: keyObject(record), Key: key}))
+		h.r.Write(w)(h.r.Ok(NewKeyResponseObject{KeyResponseObject: keyObject(record, true), Key: key}))
+	}
+}
+
+// KeyValueResponseObject is a key itself
+type KeyValueResponseObject struct {
+	Key string `json:"key"`
+}
+
+func (h *Handler) revealKey(authenticator *auth.Authenticator) httprouter.Handle {
+	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
+		userID, _, ok := accountUser(r)
+		if !ok {
+			h.refuse(w, auth.ErrNotAUser)
+			return
+		}
+		key, err := authenticator.RevealAPIKey(userID, p.ByName("id"))
+		if err != nil {
+			h.refuse(w, err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		h.r.Write(w)(h.r.Ok(KeyValueResponseObject{Key: key}))
 	}
 }
 
@@ -270,6 +298,8 @@ func (h *Handler) refuse(w http.ResponseWriter, err error) {
 		reason(http.StatusBadRequest, "invalid_capabilities")
 	case errors.Is(err, auth.ErrKeyApplication):
 		reason(http.StatusBadRequest, "invalid_application")
+	case errors.Is(err, auth.ErrKeyNotKept):
+		reason(http.StatusNotFound, "key_not_kept")
 	case errors.Is(err, auth.ErrNameRules):
 		reason(http.StatusBadRequest, "invalid_name")
 	case auth.IsWeakPassword(err):

@@ -195,9 +195,12 @@ or `POST /_polo_/api/account/keys` with `{"name", "capabilities", "applications"
 coding agent, a script. A key goes as `Authorization: Bearer polo_…` on Polo's own paths and acts as
 its user, restricted to the capabilities it was given (among the ones the user's role has somewhere,
 and `manager` for the manager, its status, events and graphs) and maybe to some applications: it may
-what the role may there and what the key says, both. Polo keeps its hash only (the key shows once); it
-ends when its user revokes it, when it expires, and with its user (disabled, deleted). Keys do not
-manage users or keys.
+what the role may there and what the key says, both. Polo knows a key by its hash and keeps it sealed
+(AES-GCM, with a key made from `cookie_secret`, else from the cookies' key of `polo.db`), so that its user
+sees it again in the account page (`GET /_polo_/api/account/keys/:id/key`; never to a key). A key made
+before Polo sealed them, or under another `cookie_secret`, has its hash only (`kept: false`, `key_not_kept`):
+it still works, and a new one shows. A key ends when its user revokes it, when it expires, and with its
+user (disabled, deleted). Keys do not manage users or keys.
 
 **Users in the configuration.** `users` lists people who sign in with a name and a password too, for a
 Polo configured by files (a ConfigMap): their hashes come from `polo hash-password`. A user of `polo.db`
@@ -252,7 +255,7 @@ reads them from its environment, and leaves those variables out of the commands 
 | `oidc.allowed` | list | anyone the provider accepts | Who may sign in: e-mail addresses, or domains written `@example.com`. The provider must return a verified e-mail address. |
 | `oidc.builders` | list | all of them | Who of them is a builder, same format; the others are viewers. |
 | `oidc.provider_name` | string | | Shown on the sign-in button. |
-| `cookie_secret` | string | kept in `polo.db` | Signs the sign-in cookies: 32 characters at least. When missing, a key made once and kept in `polo.db`. |
+| `cookie_secret` | string | kept in `polo.db` | Signs the sign-in cookies, and seals the API keys Polo shows again: 32 characters at least. When missing, a key made once and kept in `polo.db`. Changing it signs everybody out, and the keys made before work but are no longer shown. |
 | `cookie_domain` | string | the host | Shares the sign-in between hosts: `example.com` covers `polo.example.com` and the session subdomains. |
 | `session_ttl` | int (hours) | `12` | How long a sign-in lasts. |
 | `roles` | map | | What each role (`anonymous`, `viewer`, `builder`) may do with every application, unless an application or a branch rule names that role: see [Who may do what](#who-may-do-what-roles). |

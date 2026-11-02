@@ -267,6 +267,17 @@ func TestAPIKeysActAsTheirUser(t *testing.T) {
 		t.Fatalf("the keys = %v", keys)
 	}
 	readerID := asObject(t, list[1])["id"].(string)
+	// Shown again to their user, never to a key
+	if keys["mcp"] != true || asObject(t, list[1])["kept"] != true {
+		t.Fatalf("mcp and kept: %v", keys)
+	}
+	shown := asObject(t, result(t, e.polo.Get("/_polo_/api/account/keys/"+readerID+"/key", "Cookie", admin)))
+	if key, _ := shown["key"].(string); "Bearer "+key != reader {
+		t.Fatalf("the key shown again: %v", shown)
+	}
+	if r := e.polo.Get("/_polo_/api/account/keys/"+readerID+"/key", "Authorization", resolver); r.StatusCode != http.StatusForbidden {
+		t.Fatalf("a key showing a key: %d", r.StatusCode)
+	}
 	if r := e.polo.Do(nil, http.MethodDelete, "/_polo_/api/account/keys/"+readerID, nil, "Cookie", admin); r.StatusCode != http.StatusOK {
 		t.Fatalf("revoking: %d %s", r.StatusCode, r.Body)
 	}

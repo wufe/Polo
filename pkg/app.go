@@ -194,6 +194,7 @@ func NewApp(options AppOptions) *App {
 	webhooks.NewHandler(configuration.Global.Webhooks, applicationStorage, sessionStorage, mediator, logger).Register(restHandler.Router)
 	if configuration.Global.MCP.Enabled {
 		mcp.NewHandler(notesService, applicationStorage, authenticator.Enabled).Register(restHandler.Router)
+		restHandler.WithMCP()
 		logger.Infof("MCP server at %s", mcp.Path)
 	}
 	integrationsHandler := integrations.NewHandler(configuration, queryService, environment, logger)

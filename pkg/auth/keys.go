@@ -1,8 +1,12 @@
 package auth
 
 import (
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"net/http"
@@ -17,7 +21,10 @@ import (
 // go as "Authorization: Bearer polo_…" on Polo's own paths, and act as their user restricted to
 // their capabilities (and maybe to some applications): a key may what its user's role may there
 // and what it was given, both. A key ends with its user (deleted, disabled) and when it expires.
-// Polo keeps its hash only: the key is shown once, when it is made.
+// Polo knows a key by its hash, and keeps it sealed for its user to see again (RevealAPIKey):
+// AES-GCM, with a key made from the base of the cookies' key (cookie_secret, else the one of
+// polo.db). Who reads polo.db could already sign in as anybody with that key; with cookie_secret,
+// polo.db alone gives neither. The keys made before Polo sealed them have their hash only.
 
 const keyPrefix = "polo_"
 
@@ -25,6 +32,7 @@ var (
 	ErrKeyName            = errors.New("a key has a name of 1 to 64 characters")
 	ErrKeyCapabilities    = errors.New("a key has at least one capability, among the ones its user's role has")
 	ErrKeyApplication     = errors.New("no application of that name")
+	ErrKeyNotKept         = errors.New("polo keeps the hash of this key only: it was made before polo kept the keys, or with another cookie_secret")
 	errNoKey              = errors.New("no such key")
 	keyCapabilitiesAndApp = append(append([]Capability{}, applicationCapabilities...), Manager)
 )
@@ -106,8 +114,9 @@ func (a *Authenticator) CreateAPIKey(userID string, name string, capabilities []
 	rand.Read(random)
 	key := keyPrefix + base64.RawURLEncoding.EncodeToString(random)
 	hash := sha256.Sum256([]byte(key))
+	id := uuid.NewString()
 	record := storage.APIKeyRecord{
-		ID: uuid.NewString(), UserID: user.ID, Name: name, Hash: hash[:], Prefix: key[:len(keyPrefix)+4],
+		ID: id, UserID: user.ID, Name: name, Hash: hash[:], Sealed: a.seal(id, key), Prefix: key[:len(keyPrefix)+4],
 		Capabilities: names, Applications: applications, CreatedAt: time.Now(), ExpiresAt: expires,
 	}
 	if err := a.database.SaveAPIKey(record); err != nil {
@@ -120,6 +129,73 @@ func (a *Authenticator) CreateAPIKey(userID string, name string, capabilities []
 // APIKeys are the keys of a user, newest first
 func (a *Authenticator) APIKeys(userID string) ([]storage.APIKeyRecord, error) {
 	return a.database.LoadAPIKeys(userID)
+}
+
+// sealer seals the keys: a key of its own, from the base of the cookies' key and not from its
+// epoch (signing everybody out keeps the keys shown)
+func (a *Authenticator) sealer() cipher.AEAD {
+	mac := hmac.New(sha256.New, a.base)
+	mac.Write([]byte("polo api keys"))
+	block, _ := aes.NewCipher(mac.Sum(nil))
+	aead, _ := cipher.NewGCM(block)
+	return aead
+}
+
+// seal is a key encrypted for the record of that ID: the nonce, then the sealed key
+func (a *Authenticator) seal(id string, key string) []byte {
+	aead := a.sealer()
+	nonce := make([]byte, aead.NonceSize())
+	rand.Read(nonce)
+	return aead.Seal(nonce, nonce, []byte(key), []byte(id))
+}
+
+// unseal is the key of a record, if Polo can show it: sealed, with this cookies' key, and the one
+// whose hash it has
+func (a *Authenticator) unseal(record storage.APIKeyRecord) (string, bool) {
+	aead := a.sealer()
+	if len(record.Sealed) < aead.NonceSize() {
+		return "", false
+	}
+	size := aead.NonceSize()
+	key, err := aead.Open(nil, record.Sealed[:size], record.Sealed[size:], []byte(record.ID))
+	if err != nil {
+		return "", false
+	}
+	hash := sha256.Sum256(key)
+	if subtle.ConstantTimeCompare(hash[:], record.Hash) != 1 {
+		return "", false
+	}
+	return string(key), true
+}
+
+// KeyKept tells whether Polo can show a key again
+func (a *Authenticator) KeyKept(record storage.APIKeyRecord) bool {
+	_, ok := a.unseal(record)
+	return ok
+}
+
+// RevealAPIKey is a key of a user, shown again; ErrKeyNotKept when Polo has its hash only
+func (a *Authenticator) RevealAPIKey(userID string, id string) (string, error) {
+	user, ok := a.users.ByID(userID)
+	if !ok || user.Disabled {
+		return "", ErrNotAUser
+	}
+	keys, err := a.database.LoadAPIKeys(userID)
+	if err != nil {
+		return "", err
+	}
+	for _, record := range keys {
+		if record.ID != id {
+			continue
+		}
+		key, ok := a.unseal(record)
+		if !ok {
+			return "", ErrKeyNotKept
+		}
+		a.log.Infof("API key %q shown to %s", record.Name, describe(user))
+		return key, nil
+	}
+	return "", errNoKey
 }
 
 // DeleteAPIKey revokes a key of a user

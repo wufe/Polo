@@ -129,7 +129,8 @@ components when the page exposes them), the page, and the application, branch an
 With `global.mcp.enabled: true`, Polo serves an MCP server at `/_polo_/mcp` for coding agents
 (`list_notes`, `get_note`, `reply_to_note`, `resolve_note`). Make it an **API key** in your account page
 (`/_polo_/account`): it acts as you, restricted to the capabilities you give it (`read_notes`,
-`reply_notes`, `resolve_notes` for Claude Code), and the page prints the command:
+`reply_notes`, `resolve_notes` for Claude Code). The page shows your keys again when you ask, what any MCP
+client needs (endpoint, transport, header, tools), the JSON of `.mcp.json` and the command:
 
 ```sh
 claude mcp add --transport http polo https://polo.example.com/_polo_/mcp --header "Authorization: Bearer polo_…"

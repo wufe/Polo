@@ -67,12 +67,15 @@ type Database interface {
 	Close() error
 }
 
-// APIKeyRecord is an API key as the database keeps it: its hash, never the key
+// APIKeyRecord is an API key as the database keeps it: its hash, and the key sealed (never in
+// the clear)
 type APIKeyRecord struct {
 	ID     string
 	UserID string
 	Name   string
 	Hash   []byte
+	// Sealed is the key, encrypted with a key of Polo's: empty for the keys made before Polo kept it
+	Sealed []byte
 	// Prefix is the beginning of the key, to tell keys apart in a list (polo_AbCd…)
 	Prefix       string
 	Capabilities []string
@@ -280,6 +283,9 @@ var migrations = []string{
 	ALTER TABLE users ADD COLUMN disabled_at INTEGER NOT NULL DEFAULT 0;
 	ALTER TABLE users ADD COLUMN created_by TEXT NOT NULL DEFAULT '';
 	ALTER TABLE users ADD COLUMN password_changed_at INTEGER NOT NULL DEFAULT 0`,
+	// 5: the API key itself, sealed, so that its user may see it again (empty for the keys made
+	// before: their hash only)
+	`ALTER TABLE api_keys ADD COLUMN sealed BLOB NOT NULL DEFAULT X''`,
 }
 
 // migrate runs the migrations the database has not had, each with its version in a transaction
@@ -533,7 +539,7 @@ func (d *sqliteDatabase) LoadAPIKey(hash []byte) (*APIKeyRecord, error) {
 }
 
 func (d *sqliteDatabase) queryAPIKeys(where string, args ...interface{}) ([]APIKeyRecord, error) {
-	rows, err := d.db.Query(`SELECT id, user_id, name, hash, prefix, capabilities, applications, created_at, last_used_at, expires_at FROM api_keys `+where, args...)
+	rows, err := d.db.Query(`SELECT id, user_id, name, hash, sealed, prefix, capabilities, applications, created_at, last_used_at, expires_at FROM api_keys `+where, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -543,7 +549,7 @@ func (d *sqliteDatabase) queryAPIKeys(where string, args ...interface{}) ([]APIK
 		var key APIKeyRecord
 		var capabilities, applications string
 		var createdAt, lastUsedAt, expiresAt int64
-		if err := rows.Scan(&key.ID, &key.UserID, &key.Name, &key.Hash, &key.Prefix, &capabilities, &applications, &createdAt, &lastUsedAt, &expiresAt); err != nil {
+		if err := rows.Scan(&key.ID, &key.UserID, &key.Name, &key.Hash, &key.Sealed, &key.Prefix, &capabilities, &applications, &createdAt, &lastUsedAt, &expiresAt); err != nil {
 			return nil, err
 		}
 		json.Unmarshal([]byte(capabilities), &key.Capabilities)
@@ -572,9 +578,9 @@ func zeroOrUnix(at time.Time) int64 {
 func (d *sqliteDatabase) SaveAPIKey(key APIKeyRecord) error {
 	capabilities, _ := json.Marshal(nonNil(key.Capabilities))
 	applications, _ := json.Marshal(nonNil(key.Applications))
-	_, err := d.db.Exec(`INSERT INTO api_keys (id, user_id, name, hash, prefix, capabilities, applications, created_at, last_used_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+	_, err := d.db.Exec(`INSERT INTO api_keys (id, user_id, name, hash, sealed, prefix, capabilities, applications, created_at, last_used_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(id) DO UPDATE SET name = excluded.name, capabilities = excluded.capabilities, applications = excluded.applications, expires_at = excluded.expires_at`,
-		key.ID, key.UserID, key.Name, key.Hash, key.Prefix, string(capabilities), string(applications), key.CreatedAt.UnixNano(), zeroOrUnix(key.LastUsedAt), zeroOrUnix(key.ExpiresAt))
+		key.ID, key.UserID, key.Name, key.Hash, nonNilBytes(key.Sealed), key.Prefix, string(capabilities), string(applications), key.CreatedAt.UnixNano(), zeroOrUnix(key.LastUsedAt), zeroOrUnix(key.ExpiresAt))
 	return err
 }
 
@@ -583,6 +589,14 @@ func nonNil(list []string) []string {
 		return []string{}
 	}
 	return list
+}
+
+// nonNilBytes is a blob for a NOT NULL column: nil is written NULL
+func nonNilBytes(value []byte) []byte {
+	if value == nil {
+		return []byte{}
+	}
+	return value
 }
 
 func (d *sqliteDatabase) TouchAPIKey(id string, at time.Time) error {

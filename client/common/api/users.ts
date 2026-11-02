@@ -75,11 +75,13 @@ export const userFailures: Record<string, string> = {
 
 export const failure = (reason: string | undefined) => (reason && userFailures[reason]) || 'That did not work: Polo’s log says why.';
 
-/** An API key of the user (the key itself only when made) */
+/** An API key of the user (the key itself only when made: revealKeyAPI shows it again) */
 export interface IAPIKey {
     id          : string;
     name        : string;
     prefix      : string;
+    /** Polo can show the key again (not the keys made before it kept them) */
+    kept        : boolean;
     capabilities: string[];
     /** Empty: every application */
     applications: string[];
@@ -94,12 +96,15 @@ export interface IAPIKeys {
     /** What the user may give a key: what their role has somewhere, and manager */
     capabilities: string[];
     applications: string[];
+    /** Polo serves its MCP server (global.mcp.enabled) */
+    mcp         : boolean;
 }
 
 export const retrieveKeysAPI = () => request<IAPIKeys>('GET', '/_polo_/api/account/keys');
 export const addKeyAPI = (key: { name: string; capabilities: string[]; applications: string[]; expiresInDays: number }) =>
     request<IAPIKey>('POST', '/_polo_/api/account/keys', key);
 export const deleteKeyAPI = (id: string) => request<null>('DELETE', `/_polo_/api/account/keys/${encodeURIComponent(id)}`);
+export const revealKeyAPI = (id: string) => request<{ key: string }>('GET', `/_polo_/api/account/keys/${encodeURIComponent(id)}/key`);
 
 /** What each capability lets do, for the pages */
 export const capabilityText: Record<string, string> = {
@@ -127,6 +132,7 @@ Object.assign(userFailures, {
     invalid_key_name    : 'A key has a name of 1 to 64 characters.',
     invalid_capabilities: 'A key has at least one capability, among the ones your role has.',
     invalid_application : 'There is no application of that name.',
+    key_not_kept        : 'Polo keeps only the hash of this key: it was made before Polo kept the keys, or with another cookie_secret.',
 });
 
 /** What a role may at a level (the applications', or every application's), and where it comes from */

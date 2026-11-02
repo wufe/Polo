@@ -32,6 +32,13 @@ type Handler struct {
 	Handler http.Handler
 	r       *response_builder.ResponseBuilder
 	query   *services.QueryService
+	// mcp: Polo serves its MCP server (the account page says how to reach it)
+	mcp bool
+}
+
+// WithMCP tells that Polo serves its MCP server
+func (h *Handler) WithMCP() {
+	h.mcp = true
 }
 
 func NewHandler(
