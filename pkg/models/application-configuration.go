@@ -47,6 +47,13 @@ type ApplicationConfiguration struct {
 	Credentials *Credentials `yaml:"credentials" json:"-"`
 	// Warnings are the problems found in the configuration that don't prevent it from loading
 	Warnings []string `yaml:"-" json:"-"`
+	// SubApplications make it a template: Polo never serves it, and makes an application of each
+	// folder their pattern matches (see SubApplications)
+	SubApplications *SubApplications `yaml:"sub_applications" json:"-"`
+	// Template is the template a sub-application comes from, and Folder its folder ("" for the
+	// applications of the files)
+	Template string `yaml:"-" json:"template,omitempty"`
+	Folder   string `yaml:"-" json:"folder,omitempty"`
 }
 
 func NewApplicationConfiguration(configuration *ApplicationConfiguration, mutexBuilder utils.MutexBuilder) (*ApplicationConfiguration, error) {

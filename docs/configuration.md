@@ -677,6 +677,66 @@ kubernetes:
     port: 80
 ```
 
+## Sub-applications
+
+An application with `sub_applications` is a **template**: Polo never serves it, and makes an
+application of each folder of its repository that `sub_applications.pattern` matches. Each
+sub-application is the template's options, with the pattern's groups written where the template
+says `${…}`, the folder as its [`paths`](#the-repository) (unless the template sets them), and the
+folder's own options over them. A monorepo of guides, each on its own host:
+
+```yaml
+- name: reverse - viz                     # the template: listed by the manager, never served
+  remote: https://git.example.com/ue
+  credentials:
+    password: ${GIT_KEY}
+  default_hosts:
+    - ${guide}.viz.example.com
+  commands: …                             # or each folder's polo.yaml
+  branches:
+    - test: ^main$
+      main: true
+      watch: true
+  roles:
+    anonymous: [use, watch, helper]       # what every sub-application gives visitors…
+  sub_applications:
+    pattern: ^Docs/(?P<guide>[^/]+)$
+    exclude:
+      - ^Docs/tools$
+    name: reverse - viz - ${guide}
+    applications:
+      Docs/reversenet:                    # …but this one
+        roles:
+          anonymous: []
+```
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `sub_applications.pattern` | regex | required | Matched against the path of every folder of the branch, from the root (`Docs/reversenet`). Its groups are `${1}`, `${2}`… and `${name}` for `(?P<name>…)`; `${folder}` is the whole folder (no group may be named `folder`). |
+| `sub_applications.exclude` | list of regexes | | Folders left out, though the pattern matches them (Go's regexes have no lookahead). |
+| `sub_applications.branch` | string | the main rule's branch, else the remote's HEAD | Where Polo looks for the folders. |
+| `sub_applications.name` | string | required | The name of each sub-application: write a placeholder in it, names must differ. |
+| `sub_applications.applications` | mapping | | By folder (`Docs/reversenet`), its own options over the template's: mappings key by key (`roles` role by role), anything else replaced. The Access page writes a sub-application's roles here. |
+
+- **Placeholders** are written in every value of the template (not in the keys): `${guide}`,
+  `${1}`, `${folder}`. Any other `${…}` stays as it is (`${GIT_KEY}` is still read from Polo's
+  environment), and `$${…}` too. The `remote` cannot hold them: Polo lists the folders there.
+- Polo lists the folders when it starts, then every `fetch.interval` of the template (and keeps the
+  last listing in `<sessions_folder>/.inspect/templates`, so that a restart loads the
+  sub-applications, and resumes their sessions, before the remote answers). A folder that appears
+  makes its application within that interval; **a folder gone takes its application away**: its
+  sessions stop, its review notes stay (they come back with the folder). A listing that fails
+  changes nothing.
+- A sub-application is an application of its own for the rest: its clone, its branches, its
+  sessions, its roles, its review notes, under its name.
+- **A name already taken** (an application of the files, another folder) leaves the sub-application
+  out, with an error in Polo's log and on the manager's Applications page; nothing is renamed. An
+  application the files write with the name of a running sub-application takes it over, sessions and
+  all.
+- `is_default` is left out of the sub-applications (only one application is the default).
+- An edit that makes a template invalid leaves its sub-applications as they were (the error is
+  logged); a template removed from its file takes its sub-applications away.
+
 ## Branches
 
 `branches:` is a list of rules. A rule applies to the checkouts (branches, tags, commits) whose name its

@@ -51,6 +51,8 @@ func mapApplicationConfiguration(model ApplicationConfiguration) output.Applicat
 		CleanOnExit:           *model.CleanOnExit,
 		Warmup:                mapWarmups(model.Warmup),
 		Paths:                 model.Paths,
+		Template:              model.Template,
+		Folder:                model.Folder,
 	}
 }
 

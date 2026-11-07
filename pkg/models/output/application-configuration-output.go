@@ -26,6 +26,9 @@ type ApplicationConfiguration struct {
 	DefaultHosts []string `json:"defaultHosts,omitempty"`
 	// Paths are the folders its sessions get (absent when the whole repository)
 	Paths []string `json:"paths,omitempty"`
+	// Template is the template a sub-application comes from, and Folder its folder
+	Template string `json:"template,omitempty"`
+	Folder   string `json:"folder,omitempty"`
 }
 
 type Fetch struct {

@@ -19,6 +19,7 @@ import (
 	response_builder "github.com/wufe/polo/internal/rest/response-builder"
 	"github.com/wufe/polo/pkg/auth"
 	"github.com/wufe/polo/pkg/models"
+	"github.com/wufe/polo/pkg/services"
 	"github.com/wufe/polo/pkg/storage"
 	"github.com/wufe/polo/pkg/utils"
 	"github.com/wufe/polo/pkg/versioning"
@@ -45,12 +46,15 @@ type configurationAPI struct {
 	auth    *auth.Authenticator
 	// inspector reads remotes for Detect (nil: none)
 	inspector *versioning.Inspector
+	// subApplications are the templates and what they make (nil: none)
+	subApplications *services.SubApplications
 }
 
 // RegisterConfiguration serves the configuration of the files Polo read at start; folder is
 // Polo's (the default sessions folder is there)
-func (h *Handler) RegisterConfiguration(configuration *models.RootConfiguration, folder string, builder *models.ApplicationBuilder, authenticator *auth.Authenticator, inspector *versioning.Inspector) {
-	api := &configurationAPI{h: h, files: configuration.Files, folder: folder, running: configuration.Global, builder: builder, auth: authenticator, inspector: inspector}
+func (h *Handler) RegisterConfiguration(configuration *models.RootConfiguration, folder string, builder *models.ApplicationBuilder, authenticator *auth.Authenticator, inspector *versioning.Inspector, subApplications *services.SubApplications) {
+	api := &configurationAPI{h: h, files: configuration.Files, folder: folder, running: configuration.Global, builder: builder, auth: authenticator, inspector: inspector, subApplications: subApplications}
+	h.subApplications = subApplications
 	h.Router.GET("/_polo_/api/configuration", h.admins(api.getOverview))
 	h.Router.GET("/_polo_/api/configuration/global", h.admins(api.getGlobal))
 	h.Router.PATCH("/_polo_/api/configuration/global", h.admins(api.patchGlobal))
@@ -351,8 +355,9 @@ func (api *configurationAPI) getOverview(w http.ResponseWriter, r *http.Request,
 		}
 		result.Files = append(result.Files, object)
 	}
-	for name := range loaded {
-		if !named[name] {
+	for name, application := range loaded {
+		// The sub-applications are their templates'
+		if !named[name] && application.GetConfiguration().Template == "" {
 			result.Removed = append(result.Removed, name)
 		}
 	}

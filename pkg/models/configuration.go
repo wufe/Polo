@@ -23,6 +23,9 @@ type RootConfiguration struct {
 	// Files are the configuration files Polo read at start, in order (those it could not read
 	// too): it reads them again every 2 seconds
 	Files []string `yaml:"-" json:"-"`
+	// Templates are the applications with sub_applications: never served, they make one
+	// application of each folder their pattern matches
+	Templates []*ApplicationTemplate `yaml:"-" json:"-"`
 }
 
 type GlobalConfiguration struct {

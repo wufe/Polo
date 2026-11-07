@@ -34,6 +34,8 @@ type Handler struct {
 	query   *services.QueryService
 	// mcp: Polo serves its MCP server (the account page says how to reach it)
 	mcp bool
+	// subApplications are the templates and what they make (nil: none)
+	subApplications *services.SubApplications
 }
 
 // WithMCP tells that Polo serves its MCP server

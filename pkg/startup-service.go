@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -49,7 +50,9 @@ type Startup struct {
 	folder string
 	// sessionsLimit is global.max_concurrent_sessions as the build worker applies it
 	sessionsLimit *models.SessionsLimit
-	log           logging.Logger
+	// subApplications makes the applications of the templates (nil: none)
+	subApplications *services.SubApplications
+	log             logging.Logger
 	// stop ends the background loops (the expiry of the notes)
 	stop chan struct{}
 
@@ -89,6 +92,7 @@ type StartupParams struct {
 	Auth                *auth.Authenticator
 	Folder              string
 	SessionsLimit       *models.SessionsLimit
+	SubApplications     *services.SubApplications
 	Logger              logging.Logger
 
 	SessionBuildWorker       *background.SessionBuildWorker
@@ -134,6 +138,7 @@ func NewStartup(params StartupParams) *Startup {
 		auth:                params.Auth,
 		folder:              params.Folder,
 		sessionsLimit:       params.SessionsLimit,
+		subApplications:     params.SubApplications,
 		log:                 params.Logger,
 		stop:                make(chan struct{}),
 
@@ -327,10 +332,13 @@ func (s *Startup) reloadConfiguration(file string, logged map[string]string, qui
 	}
 	problems := []string{}
 	named := map[string]bool{}
+	// invalidNow are the applications (and templates) an edit made invalid: they stay as they were
+	invalidNow := map[string]bool{}
 	for _, problem := range invalid {
 		var invalidApplication *storage.InvalidApplicationError
 		if errors.As(problem, &invalidApplication) {
 			named[invalidApplication.Name] = true
+			invalidNow[invalidApplication.Name] = true
 			if application, ok := loaded[invalidApplication.Name]; ok && inFile(application) {
 				problems = append(problems, problem.Error()+" (its configuration stays as it was)")
 				continue
@@ -342,6 +350,11 @@ func (s *Startup) reloadConfiguration(file string, logged map[string]string, qui
 	for _, c := range rootConfig.ApplicationConfigurations {
 		named[c.Name] = true
 		application, ok := loaded[c.Name]
+		// The file writes a sub-application of that name itself: it takes it over, sessions and all
+		if ok && application.GetConfiguration().Template != "" {
+			application.WithLock(func(a *models.Application) { a.Filename = file })
+			s.log.Infof("[APP:%s] Written in %s: no longer a sub-application of %s", c.Name, filepath.Base(file), application.GetConfiguration().Template)
+		}
 		if !ok {
 			if other := s.loadedAs(c.Name); other != "" {
 				problems = append(problems, fmt.Sprintf("application %s left out: %s is loaded already (names are compared without case)", c.Name, other))
@@ -366,11 +379,24 @@ func (s *Startup) reloadConfiguration(file string, logged map[string]string, qui
 		}
 		changed = true
 	}
-	// Removed (or renamed): it runs until Polo restarts, see TD-010
+	if s.subApplications != nil {
+		changed = s.reloadSubApplications(file, rootConfig.Templates, invalidNow, named, inFile, &problems) || changed
+	}
+	// Removed (or renamed): it runs until Polo restarts, see TD-010; a sub-application goes
 	for name, application := range loaded {
-		if !named[name] && inFile(application) {
-			problems = append(problems, fmt.Sprintf("application %s is no longer in the file: Polo keeps it until it restarts", name))
+		if named[name] || !inFile(application) {
+			continue
 		}
+		if conf := application.GetConfiguration(); conf.Template != "" {
+			s.removeApplication(application, fmt.Sprintf("%s no longer makes it (its folder %s is gone from the branch, or the template changed)", conf.Template, conf.Folder))
+			changed = true
+			continue
+		}
+		if s.subApplications != nil && s.subApplications.Template(name) != nil {
+			problems = append(problems, fmt.Sprintf("application %s is a template now: Polo keeps running it until it restarts", name))
+			continue
+		}
+		problems = append(problems, fmt.Sprintf("application %s is no longer in the file: Polo keeps it until it restarts", name))
 	}
 	if changed {
 		for _, warning := range warnings {
@@ -387,6 +413,71 @@ func (s *Startup) reloadConfiguration(file string, logged map[string]string, qui
 		logged[file] = report
 	}
 	return rootConfig.Global, true
+}
+
+// reloadSubApplications gives the templates of a file to the sub-applications (those an edit made
+// invalid keep what they were), and loads, changes or leaves out what they make: a name another
+// application has is left out, and said; named gets the names it loads
+func (s *Startup) reloadSubApplications(file string, templates []*models.ApplicationTemplate, invalidNow map[string]bool, named map[string]bool, inFile func(*models.Application) bool, problems *[]string) bool {
+	*problems = append(*problems, s.subApplications.SetTemplates(file, templates, invalidNow)...)
+	generated, generationProblems := s.subApplications.Generated(file)
+	*problems = append(*problems, generationProblems...)
+	changed := false
+	taken := map[string]string{}
+	for _, g := range generated {
+		c := g.Configuration
+		where := fmt.Sprintf("sub-application %s (folder %s of %s)", c.Name, c.Folder, c.Template)
+		if folder, ok := taken[strings.ToLower(c.Name)]; ok {
+			*problems = append(*problems, fmt.Sprintf("%s left out: the folder %s makes an application of that name already", where, folder))
+			continue
+		}
+		if named[c.Name] {
+			*problems = append(*problems, fmt.Sprintf("%s left out: %s has an application of that name", where, filepath.Base(file)))
+			continue
+		}
+		application := s.appStorage.Get(c.Name)
+		if application == nil {
+			taken[strings.ToLower(c.Name)] = c.Folder
+			named[c.Name] = true
+			s.addApplication(c, file)
+			changed = true
+			continue
+		}
+		conf := application.GetConfiguration()
+		if conf.Template == "" || conf.Name != c.Name || !inFile(application) || (conf.Template != c.Template) {
+			*problems = append(*problems, fmt.Sprintf("%s left out: the application %s has that name already (names are compared without case)", where, conf.Name))
+			continue
+		}
+		taken[strings.ToLower(c.Name)] = c.Folder
+		named[c.Name] = true
+		if models.ConfigurationAreEqual(conf, *c) {
+			continue
+		}
+		s.log.Infof("[APP:%s] Configuration changed", c.Name)
+		application.SetConfiguration(*c)
+		for _, session := range s.sesStorage.GetByApplicationName(c.Name) {
+			session.InitializeConfiguration()
+		}
+		changed = true
+	}
+	return changed
+}
+
+// removeApplication takes an application out of Polo (a sub-application whose folder is gone):
+// its sessions stop, its fetches end; its review notes stay, for when it comes back
+func (s *Startup) removeApplication(application *models.Application, reason string) {
+	conf := application.GetConfiguration()
+	s.log.Infof("[APP:%s] Removed: %s", conf.Name, reason)
+	application.Remove()
+	for _, session := range s.sesStorage.GetByApplicationName(conf.Name) {
+		if !session.IsAlive() {
+			continue
+		}
+		session.LogInfo([]byte("Stopping: the application is removed, " + reason))
+		session.SetKillReason(models.KillReasonStopped)
+		go s.mediator.DestroySession.Enqueue(session, nil)
+	}
+	s.appStorage.Remove(application)
 }
 
 // loadedAs is the name of the application loaded with that name, in another case ("" for none)

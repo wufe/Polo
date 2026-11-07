@@ -90,8 +90,12 @@ func TestTheRepositoryPoloYamlComesFirst(t *testing.T) {
 		status := e.sessionStatus(uuid)
 		return status != nil && status["status"] == "start_failed"
 	})
-	r := e.polo.Get("/_polo_/api/failed/" + uuid + "/logs")
-	encoded, _ := json.Marshal(result(t, r))
+	// The failure is stored once the session stopped
+	var encoded []byte
+	polotest.Eventually(t, 20*time.Second, "the failure logs", func() bool {
+		encoded, _ = json.Marshal(result(t, e.polo.Get("/_polo_/api/failed/"+uuid+"/logs")))
+		return string(encoded) != "null"
+	})
 	mustContain(t, "the failure logs", string(encoded), "apps/web/polo.yaml of the repository cannot be taken: commands.start (required with commands) not defined")
 }
 

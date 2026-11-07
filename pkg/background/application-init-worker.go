@@ -165,7 +165,9 @@ func (w *ApplicationInitWorker) cloneAgainLater(application *models.Application,
 	w.log.Warnf("[APP:%s] The clone failed, trying again in %s: %s", name, wait, err)
 	time.AfterFunc(wait, func() {
 		// Its failure is logged, and scheduled again, by InitApplication
-		w.mediator.ApplicationInit.Enqueue(application)
+		if !application.IsRemoved() {
+			w.mediator.ApplicationInit.Enqueue(application)
+		}
 	})
 }
 
@@ -180,6 +182,10 @@ func (w *ApplicationInitWorker) startApplicationFetchRoutine(application *models
 			conf := application.GetConfiguration()
 			fetchInterval := conf.Fetch.Interval
 			time.Sleep(time.Duration(fetchInterval) * time.Second)
+			// Gone from Polo (a sub-application whose folder is gone)
+			if application.IsRemoved() {
+				return
+			}
 
 			w.mediator.ApplicationFetch.Enqueue(application, true)
 		}

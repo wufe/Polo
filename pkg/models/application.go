@@ -40,8 +40,10 @@ type Application struct {
 	notifications                   []ApplicationNotification
 	// fetchedAt is when the remote was last fetched
 	fetchedAt time.Time
-	bus       *ApplicationEventBus
-	log       logging.Logger
+	// removed: Polo no longer has it (a sub-application whose folder is gone): its fetches stop
+	removed bool
+	bus     *ApplicationEventBus
+	log     logging.Logger
 }
 
 type ApplicationStatus string
@@ -219,6 +221,20 @@ func (a *Application) GetStatus() ApplicationStatus {
 	a.RLock()
 	defer a.RUnlock()
 	return a.Status
+}
+
+// Remove marks the application as gone from Polo: its fetches and its watch stop
+func (a *Application) Remove() {
+	a.Lock()
+	defer a.Unlock()
+	a.removed = true
+}
+
+// IsRemoved tells whether Polo no longer has the application
+func (a *Application) IsRemoved() bool {
+	a.RLock()
+	defer a.RUnlock()
+	return a.removed
 }
 
 func (a *Application) SetStatus(status ApplicationStatus) {

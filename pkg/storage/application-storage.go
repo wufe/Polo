@@ -29,6 +29,19 @@ func (a *Application) Add(application *models.Application) {
 	a.applications = append(a.applications, application)
 }
 
+// Remove takes an application out of the storage (a sub-application whose folder is gone)
+func (a *Application) Remove(application *models.Application) {
+	a.Lock()
+	defer a.Unlock()
+	kept := make([]*models.Application, 0, len(a.applications))
+	for _, stored := range a.applications {
+		if stored != application {
+			kept = append(kept, stored)
+		}
+	}
+	a.applications = kept
+}
+
 // Get retrieves an application by its name.
 // If name is an empty string, the "default" application is returned
 func (a *Application) Get(name string) *models.Application {

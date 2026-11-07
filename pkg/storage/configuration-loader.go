@@ -259,6 +259,11 @@ func ReadConfigurationContent(content []byte, applicationBuilder *models.Applica
 	if err != nil {
 		return models.RootConfiguration{}, warnings, nil, err
 	}
+	// The applications as written: a template makes its sub-applications from them
+	var items struct {
+		Applications []yaml.MapSlice `yaml:"applications"`
+	}
+	yaml.Unmarshal(content, &items)
 	valid := make([]*models.ApplicationConfiguration, 0, len(root.ApplicationConfigurations))
 	for i, c := range root.ApplicationConfigurations {
 		if c == nil {
@@ -268,6 +273,22 @@ func ReadConfigurationContent(content []byte, applicationBuilder *models.Applica
 		name := c.Name
 		if name == "" {
 			name = fmt.Sprintf("#%d", i+1)
+		}
+		if c.SubApplications != nil {
+			var item yaml.MapSlice
+			if i < len(items.Applications) {
+				item = items.Applications[i]
+			}
+			template, err := models.NewApplicationTemplate(c, item, applicationBuilder)
+			if err != nil {
+				invalid = append(invalid, &InvalidApplicationError{Name: name, Err: err})
+				continue
+			}
+			for _, warning := range template.Warnings {
+				warnings = append(warnings, fmt.Sprintf("application %s: %s", name, warning))
+			}
+			root.Templates = append(root.Templates, template)
+			continue
 		}
 		built, err := applicationBuilder.BuildConfiguration(c)
 		if err != nil {

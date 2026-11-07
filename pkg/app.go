@@ -148,6 +148,11 @@ func NewApp(options AppOptions) *App {
 	requestService := services.NewRequestService(environment, sessionStorage, applicationStorage, mediator)
 	graphService := services.NewGraphService(applicationStorage, logger)
 	notesService := services.NewNotesService(storage.NewNotes(database), applicationStorage, clock, logger)
+	// Detect and the sub-applications read the remotes in clones of their own, next to the
+	// applications'; the last folders of each template are kept there too
+	inspect := filepath.Join(configuration.Global.SessionsFolder, ".inspect")
+	inspector := versioning.NewInspector(inspect)
+	subApplications := services.NewSubApplications(inspector, applicationBuilder, filepath.Join(inspect, "templates"), logger)
 
 	// HTTP
 	proxyHandler := proxy.NewHandler(environment, logger, configuration, devServer)
@@ -201,9 +206,7 @@ func NewApp(options AppOptions) *App {
 	// The limits on sign-in attempts count by client address; promoted users leave this file
 	authenticator.WithClientAddress(routingHandler.ClientAddress).WithConfigurationFile(configuration.GlobalFile)
 	restHandler := rest.NewHandler(environment, staticService, routingHandler, proxyHandler, queryService, requestService, graphService, notesService, hub, health, authenticator, logger)
-	// Detect reads the remotes in clones of its own, next to the applications'
-	inspector := versioning.NewInspector(filepath.Join(configuration.Global.SessionsFolder, ".inspect"))
-	restHandler.RegisterConfiguration(configuration, environment.GetExecutableFolder(), applicationBuilder, authenticator, inspector)
+	restHandler.RegisterConfiguration(configuration, environment.GetExecutableFolder(), applicationBuilder, authenticator, inspector, subApplications)
 	webhooks.NewHandler(configuration.Global.Webhooks, applicationStorage, sessionStorage, mediator, logger).Register(restHandler.Router)
 	if configuration.Global.MCP.Enabled {
 		mcp.NewHandler(notesService, applicationStorage, authenticator.Enabled).Register(restHandler.Router)
@@ -233,6 +236,7 @@ func NewApp(options AppOptions) *App {
 		Auth:                authenticator,
 		Folder:              environment.GetExecutableFolder(),
 		SessionsLimit:       sessionsLimit,
+		SubApplications:     subApplications,
 		Logger:              logger,
 
 		SessionBuildWorker:       background.NewSessionBuildWorker(sessionsLimit, applicationStorage, sessionStorage, mediator, sessionBuilder, logger, runtimes, portRetriever),
