@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"reflect"
 	"strings"
 	"sync"
 	"time"
@@ -46,7 +47,9 @@ type Startup struct {
 	auth                *auth.Authenticator
 	// folder is Polo's (POLO_CWD, else the executable's): where the setup code is written
 	folder string
-	log    logging.Logger
+	// sessionsLimit is global.max_concurrent_sessions as the build worker applies it
+	sessionsLimit *models.SessionsLimit
+	log           logging.Logger
 	// stop ends the background loops (the expiry of the notes)
 	stop chan struct{}
 
@@ -85,6 +88,7 @@ type StartupParams struct {
 	Notes               *services.NotesService
 	Auth                *auth.Authenticator
 	Folder              string
+	SessionsLimit       *models.SessionsLimit
 	Logger              logging.Logger
 
 	SessionBuildWorker       *background.SessionBuildWorker
@@ -129,6 +133,7 @@ func NewStartup(params StartupParams) *Startup {
 		notes:               params.Notes,
 		auth:                params.Auth,
 		folder:              params.Folder,
+		sessionsLimit:       params.SessionsLimit,
 		log:                 params.Logger,
 		stop:                make(chan struct{}),
 
@@ -227,17 +232,16 @@ func (s *Startup) storeApplications() {
 
 // watchConfiguration reads the configuration files again every 2 seconds: an application whose
 // configuration changed takes it (an edit that makes it invalid leaves it as it was), a new one
-// is loaded; one gone from its file stays until Polo restarts
+// is loaded; one gone from its file stays until Polo restarts. Of global, max_concurrent_sessions
+// applies at once; the rest waits for a restart
 func (s *Startup) watchConfiguration(ctx context.Context) {
 	files := s.configuration.Files
 	for _, file := range files {
 		s.log.Infof("Watching file %s", file)
 	}
-	// The problems of each file, as last logged: each is logged once (the loader did, at start)
-	logged := map[string]string{}
-	for _, file := range files {
-		s.reloadConfiguration(file, logged, true)
-	}
+	watch := &configurationWatch{logged: map[string]string{}, globals: map[string]models.GlobalConfiguration{}}
+	// The problems of each file are logged once (the loader did, at start)
+	s.reloadConfigurations(files, watch, true)
 	go func() {
 		for {
 			select {
@@ -245,20 +249,72 @@ func (s *Startup) watchConfiguration(ctx context.Context) {
 				return
 			case <-time.After(2 * time.Second):
 			}
-			for _, file := range files {
-				s.reloadConfiguration(file, logged, false)
-			}
+			s.reloadConfigurations(files, watch, false)
 		}
 	}()
 }
 
-// reloadConfiguration applies what a configuration file says now to its applications; quiet
-// takes its problems as logged already
-func (s *Startup) reloadConfiguration(file string, logged map[string]string, quiet bool) {
+// configurationWatch is what the reading of the files keeps from one pass to the next
+type configurationWatch struct {
+	// logged are the problems of each file, as last logged
+	logged map[string]string
+	// globals are the global sections of the files, as last read (the files that fail to parse
+	// keep theirs)
+	globals map[string]models.GlobalConfiguration
+	// overLimit is the warning about the applications' limits, as last logged
+	overLimit string
+}
+
+// reloadConfigurations reads the files again: their applications, then global's
+// max_concurrent_sessions, and what the applications' own limits add up to
+func (s *Startup) reloadConfigurations(files []string, watch *configurationWatch, quiet bool) {
+	for _, file := range files {
+		if global, ok := s.reloadConfiguration(file, watch.logged, quiet); ok {
+			watch.globals[file] = global
+		}
+	}
+	s.applySessionsLimit(files, watch)
+}
+
+// applySessionsLimit takes global.max_concurrent_sessions as the files say it now (the last file
+// with a global section, as at start), and warns once when the applications' own limits add up to
+// more
+func (s *Startup) applySessionsLimit(files []string, watch *configurationWatch) {
+	if s.sessionsLimit == nil {
+		return
+	}
+	global := models.GlobalConfiguration{}
+	for _, file := range files {
+		if read, ok := watch.globals[file]; ok && !reflect.DeepEqual(read, models.GlobalConfiguration{}) {
+			global = read
+		}
+	}
+	limit := global.MaxConcurrentSessions
+	if limit == 0 {
+		limit = storage.DefaultMaxConcurrentSessions
+	}
+	if before := s.sessionsLimit.Set(limit); before != limit {
+		s.log.Infof("global.max_concurrent_sessions is %d (it was %d): taken at once", limit, before)
+	}
+	configurations := []models.ApplicationConfiguration{}
+	for _, application := range s.appStorage.GetAll() {
+		configurations = append(configurations, application.GetConfiguration())
+	}
+	if warning := models.SessionsOverLimit(limit, configurations); warning != watch.overLimit {
+		if warning != "" {
+			s.log.Warnf("Configuration: %s", warning)
+		}
+		watch.overLimit = warning
+	}
+}
+
+// reloadConfiguration applies what a configuration file says now to its applications, and returns
+// its global section (false: the file could not be read); quiet takes its problems as logged already
+func (s *Startup) reloadConfiguration(file string, logged map[string]string, quiet bool) (models.GlobalConfiguration, bool) {
 	// Read quietly: problems get logged once, when they change
 	rootConfig, warnings, invalid, err := storage.ReadConfiguration(file, s.applicationBuilder)
 	if err != nil {
-		return
+		return models.GlobalConfiguration{}, false
 	}
 	loaded := map[string]*models.Application{}
 	for _, application := range s.appStorage.GetAll() {
@@ -330,6 +386,7 @@ func (s *Startup) reloadConfiguration(file string, logged map[string]string, qui
 		}
 		logged[file] = report
 	}
+	return rootConfig.Global, true
 }
 
 // loadedAs is the name of the application loaded with that name, in another case ("" for none)

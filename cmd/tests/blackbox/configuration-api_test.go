@@ -3,6 +3,7 @@
 package blackbox
 
 import (
+	"fmt"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -108,13 +109,18 @@ func TestAdminsChangeTheConfiguration(t *testing.T) {
 		t.Fatalf("another file: %d %s", r.StatusCode, r.Body)
 	}
 
-	// Global: written, taken at the next start
+	// Global: written, taken at the next start (max_concurrent_sessions at once)
 	global := asObject(t, result(t, do(http.MethodGet, "/_polo_/api/configuration/global", nil)))
 	if global["path"] != file || global["restart"] != false || asObject(t, global["defaults"])["max_concurrent_sessions"] != float64(10) {
 		t.Fatalf("global = %v", global)
 	}
 	r = do(http.MethodPatch, "/_polo_/api/configuration/global", `[{"op": "add", "path": "/max_concurrent_sessions", "value": 7}]`)
-	if global := asObject(t, result(t, r)); global["restart"] != true || asObject(t, global["set"])["max_concurrent_sessions"] != float64(7) {
+	if global := asObject(t, result(t, r)); global["restart"] != false || asObject(t, global["set"])["max_concurrent_sessions"] != float64(7) ||
+		!strings.Contains(fmt.Sprint(global["warnings"]), "the applications may run 10 sessions together") {
+		t.Fatalf("global after a change of max_concurrent_sessions: %d %v", r.StatusCode, global)
+	}
+	r = do(http.MethodPatch, "/_polo_/api/configuration/global", `[{"op": "add", "path": "/force_colors", "value": true}]`)
+	if global := asObject(t, result(t, r)); global["restart"] != true || asObject(t, global["set"])["force_colors"] != true {
 		t.Fatalf("global after a change: %d %v", r.StatusCode, global)
 	}
 	// What would stop Polo at its start is refused

@@ -23,6 +23,9 @@ const mainServerHost = "0.0.0.0"
 const integrationsServerPort = 8889
 const integrationsServerHost = "0.0.0.0"
 
+// DefaultMaxConcurrentSessions is global.max_concurrent_sessions when the file leaves it out
+const DefaultMaxConcurrentSessions = 10
+
 func LoadConfigurations(environment utils.Environment, applicationBuilder *models.ApplicationBuilder, logger logging.Logger) (*models.RootConfiguration, []*models.Application) {
 
 	logger.Infof("Looking for configuration in folder: %s", configurationFolder)
@@ -177,7 +180,7 @@ func ApplyGlobalDefaults(global *models.GlobalConfiguration, folder string) {
 		global.SessionsFolder = filepath.Join(folder, global.SessionsFolder)
 	}
 	if global.MaxConcurrentSessions == 0 {
-		global.MaxConcurrentSessions = 10
+		global.MaxConcurrentSessions = DefaultMaxConcurrentSessions
 	}
 	if global.Integrations.Server.Host == "" {
 		global.Integrations.Server.Host = integrationsServerHost

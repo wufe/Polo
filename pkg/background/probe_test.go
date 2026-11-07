@@ -114,8 +114,8 @@ func TestAcceptSessionBuildReturnsAFailureWhenItPanics(t *testing.T) {
 	}
 	// No session storage: the first lookup panics
 	worker := &SessionBuildWorker{
-		global: &models.GlobalConfiguration{MaxConcurrentSessions: 10},
-		log:    logger,
+		limit: models.NewSessionsLimit(10),
+		log:   logger,
 	}
 	result := worker.acceptSessionBuild(&queues.SessionBuildInput{Checkout: "main", Application: application})
 	if result == nil || result.Result != queues.SessionBuildResultFailed || !strings.Contains(result.FailingReason, "uncaught error") {

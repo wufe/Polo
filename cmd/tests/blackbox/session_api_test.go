@@ -4,8 +4,11 @@ package blackbox
 
 import (
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/wufe/polo/internal/polotest"
 )
@@ -320,3 +323,40 @@ branches:
   - test: ^main$
     main: true
 `
+
+// global.max_concurrent_sessions is taken at once when the file changes, and Polo warns when the
+// applications' own limits add up to more
+func TestTheGlobalSessionsLimitIsTakenAtOnce(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "v1 reads global.max_concurrent_sessions at its start only")
+	e := startEnv(t, envOptions{
+		prepare: func(repo *polotest.Repository) {
+			repo.Commit("feature/a", "A", map[string]string{"a.txt": "a"})
+			repo.Commit("feature/b", "B", map[string]string{"b.txt": "b"})
+		},
+		globalExtra: []string{"max_concurrent_sessions: 1"},
+	})
+	// The application may run 5 (the default): more than global's 1
+	mustContain(t, "the log", e.polo.Log(), "the applications may run 5 sessions together (max_concurrent_sessions: app 5), more than global.max_concurrent_sessions (1)")
+	e.createSession("feature/a", "app")
+	r := e.polo.Do(nil, http.MethodPost, "/_polo_/api/session/", map[string]string{"checkout": "feature/b", "applicationName": "app"})
+	var envelope object
+	r.JSON(t, &envelope)
+	if r.StatusCode != 500 {
+		t.Fatalf("second session beyond the global limit = %d: %s", r.StatusCode, r.Body)
+	}
+	mustContain(t, "the error", envelope["reason"].(string), "Reached global maximum concurrent sessions")
+
+	file := filepath.Join(e.polo.Home, "polo.yml")
+	content, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, []byte(strings.Replace(string(content), "max_concurrent_sessions: 1", "max_concurrent_sessions: 5", 1)), 0644); err != nil {
+		t.Fatal(err)
+	}
+	polotest.Eventually(t, 10*time.Second, "the new limit in the log", func() bool {
+		return strings.Contains(e.polo.Log(), "global.max_concurrent_sessions is 5 (it was 1): taken at once")
+	})
+	e.createSession("feature/b", "app")
+}

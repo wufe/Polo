@@ -15,6 +15,8 @@ import './admin.css';
 import './applications/applications.css';
 
 const restart = 'Needs a restart of Polo';
+/** live are the global options Polo takes at once, without a restart */
+const live = ['/max_concurrent_sessions', '/auth/roles'];
 
 /** sections are the global options, as docs/configuration.md groups them; some are dimmed by the others */
 const sections = (draft: TConfigurationValue): ISectionDefinition[] => {
@@ -29,9 +31,9 @@ const sections = (draft: TConfigurationValue): ISectionDefinition[] => {
             { path: 'debug', label: 'Debug', kind: 'bool', def: false, help: 'Logs the output of the commands and serves pprof on 127.0.0.1:7779.' },
             { path: 'force_colors', label: 'Force colours', kind: 'bool', def: false, help: 'Tools colour their output even without a terminal; the build page draws it.' },
         ] },
-        { title: 'Sessions', note: restart, fields: [
-            { path: 'max_concurrent_sessions', label: 'Alive sessions', kind: 'num', help: 'Of every application together.' },
-            { path: 'sessions_folder', label: 'Sessions folder', kind: 'text', help: 'Where the clones and the folders of the sessions go. A relative path starts at Polo’s folder.' },
+        { title: 'Sessions', note: 'The folder needs a restart of Polo', fields: [
+            { path: 'max_concurrent_sessions', label: 'Alive sessions', kind: 'num', help: 'Of every application together. Polo takes it at once.' },
+            { path: 'sessions_folder', label: 'Sessions folder', kind: 'text', help: 'Where the clones and the folders of the sessions go. A relative path starts at Polo’s folder. Taken at the next start.' },
         ] },
         { title: 'Proxying', note: restart, fields: [
             { path: 'trusted_proxies', label: 'Trusted proxies', kind: 'list', def: ['private_ranges'],
@@ -82,7 +84,7 @@ const noticesOf = (detail: IGlobalConfiguration): TNotice[] => {
 /**
  * ServerPage is /_polo_/admin/server (design: Polo Admin Applications, its Server view): the global
  * section of the configuration, edited as a draft until it is saved in its file; Polo reads it at its
- * start (the roles apart, which the Access page writes)
+ * start (the roles apart, which the Access page writes, and max_concurrent_sessions, taken at once)
  */
 export const ServerPage = () => {
     const { data: me } = useMe();
@@ -100,6 +102,7 @@ export const ServerPage = () => {
         change: (path, value) => setDraft((d: TConfigurationValue) => set(d ?? saved, path, value)),
     };
     const dirtyCount = current !== undefined && saved !== undefined ? changes(saved, current) : 0;
+    const atOnce = dirtyCount > 0 && patch(saved, current).every(op => live.some(path => op.path === path || op.path.startsWith(`${path}/`)));
     const save = async () => {
         setBusy(true);
         const result = await patchGlobalConfigurationAPI(patch(saved, current), detail!.version);
@@ -117,7 +120,7 @@ export const ServerPage = () => {
     const notices = detail ? noticesOf(detail) : [];
 
     return <Frame title="Server" section="Administration" place="server" me={me} flush
-        aside={<span className="ap-reading"><span className="ap-reading-dot" />Polo reads these at its start</span>}>
+        aside={<span className="ap-reading"><span className="ap-reading-dot" />Polo reads these at its start, the alive sessions at once</span>}>
         <div className="ap-page">
             <main className="ap-main">
                 {error && <span className="ap-section-empty">The configuration could not be read: only admins see it.</span>}
@@ -149,7 +152,7 @@ export const ServerPage = () => {
             <span className="ap-changed" />
             <span className="ap-savebar-text">
                 <span>{`${dirtyCount} unsaved change${dirtyCount === 1 ? '' : 's'}`}</span>
-                <span className="mono">{detail?.file} · needs a restart of Polo</span>
+                <span className="mono">{detail?.file} · {atOnce ? 'Polo takes it at once' : 'needs a restart of Polo'}</span>
             </span>
             <button type="button" className="ap-discard" onClick={() => setDraft(undefined)} disabled={busy}>Discard</button>
             <button type="button" className="ap-save" onClick={save} disabled={busy}>{busy ? 'Saving…' : 'Save'}<IconDeviceFloppy className="icon" /></button>

@@ -28,7 +28,8 @@ var (
 var heldPoll = 2 * time.Second
 
 type SessionBuildWorker struct {
-	global             *models.GlobalConfiguration
+	// limit is global.max_concurrent_sessions, as Polo applies it now (it reads the files again)
+	limit              *models.SessionsLimit
 	applicationStorage *storage.Application
 	sessionStorage     *storage.Session
 	mediator           *Mediator
@@ -39,7 +40,7 @@ type SessionBuildWorker struct {
 }
 
 func NewSessionBuildWorker(
-	globalConfiguration *models.GlobalConfiguration,
+	limit *models.SessionsLimit,
 	applicationStorage *storage.Application,
 	sessionStorage *storage.Session,
 	mediator *Mediator,
@@ -49,7 +50,7 @@ func NewSessionBuildWorker(
 	portRetriever net.PortRetriever,
 ) *SessionBuildWorker {
 	worker := &SessionBuildWorker{
-		global:             globalConfiguration,
+		limit:              limit,
 		applicationStorage: applicationStorage,
 		sessionStorage:     sessionStorage,
 		mediator:           mediator,
@@ -192,7 +193,7 @@ func (w *SessionBuildWorker) acceptSessionBuild(input *queues.SessionBuildInput)
 	// they don't count, or a single session (max_concurrent_sessions: 1) could never be replaced
 	stopping := stoppingFirst(input.SessionsToBeReplaced)
 	aliveCount := len(w.sessionStorage.GetAllAliveSessions()) - stopping
-	if aliveCount >= w.global.MaxConcurrentSessions {
+	if aliveCount >= w.limit.Get() {
 		return &queues.SessionBuildResult{
 			Result:        queues.SessionBuildResultFailed,
 			FailingReason: "Reached global maximum concurrent sessions",

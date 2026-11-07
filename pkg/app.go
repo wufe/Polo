@@ -106,6 +106,8 @@ func NewApp(options AppOptions) *App {
 		logging.EnableDebug(logger)
 	}
 	sessionBuilder := models.NewSessionBuilder(mutexBuilder, logger, configuration).WithClock(clock).WithEvents(hub)
+	// global.max_concurrent_sessions, which Polo takes again when the file changes
+	sessionsLimit := models.NewSessionsLimit(configuration.Global.MaxConcurrentSessions)
 
 	// Storage
 	database := options.Database
@@ -226,9 +228,10 @@ func NewApp(options AppOptions) *App {
 		Notes:               notesService,
 		Auth:                authenticator,
 		Folder:              environment.GetExecutableFolder(),
+		SessionsLimit:       sessionsLimit,
 		Logger:              logger,
 
-		SessionBuildWorker:       background.NewSessionBuildWorker(&configuration.Global, applicationStorage, sessionStorage, mediator, sessionBuilder, logger, runtimes, portRetriever),
+		SessionBuildWorker:       background.NewSessionBuildWorker(sessionsLimit, applicationStorage, sessionStorage, mediator, sessionBuilder, logger, runtimes, portRetriever),
 		SessionStartWorker:       background.NewSessionStartWorker(sessionStorage, mediator, logger).WithClock(clock),
 		SessionCleanWorker:       background.NewSessionCleanWorker(sessionStorage, mediator, runtimes),
 		SessionFilesystemWorker:  background.NewSessionFilesystemWorker(gitClient, mediator),

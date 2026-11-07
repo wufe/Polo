@@ -29,7 +29,8 @@ import (
 // and their applications, each as written (secrets masked), what Polo makes of it, and the
 // defaults. A change is a JSON Patch (storage.ApplyPatch) of an application or of global,
 // checked as Polo would read it, then written in its file: Polo reads the applications again
-// every 2 seconds (the answer waits for it), global at its start only.
+// every 2 seconds (the answer waits for it), global at its start only (but auth.roles and
+// max_concurrent_sessions, taken at once).
 
 // configurationInterval is how often Polo reads the files again, in seconds (watchConfiguration)
 const configurationInterval = 2
@@ -124,7 +125,7 @@ type GlobalConfigurationObject struct {
 	YAML      string   `json:"yaml"`
 	Warnings  []string `json:"warnings"`
 	// Restart: the file says what Polo does not run with; it reads global at its start only
-	// (the roles apart: Polo takes them at once)
+	// (the roles and max_concurrent_sessions apart: Polo takes them at once)
 	Restart bool `json:"restart"`
 }
 
@@ -688,10 +689,13 @@ func (api *configurationAPI) globalFile() (file configurationFile, files []strin
 	return file, files
 }
 
-// sameGlobal tells whether two global sections say the same, but the roles (taken at once)
+// sameGlobal tells whether two global sections say the same, but what Polo takes at once: the
+// roles, max_concurrent_sessions
 func sameGlobal(a models.GlobalConfiguration, b models.GlobalConfiguration) bool {
 	a.Auth.Roles = nil
 	b.Auth.Roles = nil
+	a.MaxConcurrentSessions = 0
+	b.MaxConcurrentSessions = 0
 	return reflect.DeepEqual(a, b)
 }
 
@@ -732,6 +736,13 @@ func (api *configurationAPI) globalDetail() (GlobalConfigurationObject, error) {
 		}
 		start, end := file.globalLines()
 		object.Warnings = append(object.Warnings, file.warningsOf(start, end, "")...)
+	}
+	configurations := []models.ApplicationConfiguration{}
+	for _, application := range api.loaded() {
+		configurations = append(configurations, application.GetConfiguration())
+	}
+	if warning := models.SessionsOverLimit(global.MaxConcurrentSessions, configurations); warning != "" {
+		object.Warnings = append(object.Warnings, warning)
 	}
 	return object, nil
 }

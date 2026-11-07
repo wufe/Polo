@@ -53,7 +53,8 @@ the name of one Polo has already (names are compared without case) is left out. 
 of Polo:
 
 - anything in `global:` (including `auth`, `mcp`, `webhooks`, `subdomains`), but its `auth.roles` when
-  the manager writes them;
+  the manager writes them, and `max_concurrent_sessions`, taken at once (a session past the new limit
+  fails as before; the sessions alive past a lower one keep running);
 - a new configuration file;
 - removing an application, or renaming one: the old one keeps running until the restart (the new name
   is a new application, loaded at once).
@@ -73,7 +74,7 @@ hidden). Its API, for admins only:
 | `GET /_polo_/api/configuration/applications/:name` | An application as its file writes it (`set`), what Polo makes of it (`effective`, with the defaults; `null` when it is left out), what it uses for a key left out (`defaults`), and its `yaml`; keys as in the file. The `ETag` is the file's `version`. |
 | `PATCH /_polo_/api/configuration/applications/:name` | Changes it with a [JSON Patch](https://www.rfc-editor.org/rfc/rfc6902) (`[{"op": "replace", "path": "/healthcheck/url", "value": "/ready"}]`), paths under the application. The answer comes once Polo runs the change (6 seconds at most). |
 | `POST /_polo_/api/configuration/applications` | Adds `{"file": "polo.yml", "application": {"name": …, "remote": …, "commands": …}}` at the end of a file's applications (the file by its path or its name). |
-| `GET /_polo_/api/configuration/global`, `PATCH …/global` | The global section, likewise: `restart` says the file differs from what Polo runs with. A change of `auth.roles` applies at once, the rest at the next start. It goes to the file of the global section, else to the first file. |
+| `GET /_polo_/api/configuration/global`, `PATCH …/global` | The global section, likewise: `restart` says the file differs from what Polo runs with. A change of `auth.roles` or `max_concurrent_sessions` applies at once, the rest at the next start. It goes to the file of the global section, else to the first file. |
 
 Two differences from JSON Patch, for keys that may be left to their defaults: `add` and `replace` both
 set a key, making the mappings missing on the way, and `remove` of a key that is not set does nothing
@@ -130,7 +131,7 @@ the default `target` (`http://127.0.0.1:{{port}}`) proxies to it.
 | Option | Type | Default | What it does |
 |---|---|---|---|
 | `sessions_folder` | path | `<executable folder>/.sessions` | Where the clones of the applications and the folders of the sessions go. A relative path is relative to the folder of the executable (`POLO_CWD` when set, the working directory with `GO_ENV=development`), where `polo.db` is too: not to the working directory (`/` under launchd), nor to the folder of the file that sets it (`/etc/polo` is read-only in the Docker image and the Helm chart). An absolute path is used as it is. A folder that Polo before v2 left in the working directory stays in use while the executable's folder has none, with a warning (see [Changes from v1](#changes-from-v1)). |
-| `max_concurrent_sessions` | int | `10` | The alive sessions of all applications together. A new session past it fails ("Reached global maximum concurrent sessions"). The sessions a `stop_first` replacement is about to stop don't count. |
+| `max_concurrent_sessions` | int | `10` | The alive sessions of all applications together. A new session past it fails ("Reached global maximum concurrent sessions"). The sessions a `stop_first` replacement is about to stop don't count. Taken at once when the file changes, without a restart. When the applications' own `max_concurrent_sessions` add up to more, Polo warns (in its log and on the Server page): a commit that rebuilds several of them at once may then fail. |
 
 ### Proxying
 
