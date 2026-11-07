@@ -121,3 +121,14 @@ func TestTemplatesThatCannotMakeApplications(t *testing.T) {
 		t.Errorf("a remote with a placeholder: %v", err)
 	}
 }
+
+func TestATemplateWarnsOfAPlaceholderWithoutGroup(t *testing.T) {
+	template, _, err := parseTemplate(t, "name: t\nremote: https://example.com/r\ndefault_hosts:\n  - ${letter}.example.com\ncommands:\n  start:\n    - command: echo ${HOME}\n      fire_and_forget: true\nsub_applications:\n  pattern: ^apps/(?P<app>[^/]+)$\n  name: x ${app}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	warnings := strings.Join(template.Warnings, "\n")
+	if !strings.Contains(warnings, "default_hosts holds ${letter}: the pattern has no group of that name") || strings.Contains(warnings, "HOME") {
+		t.Errorf("warnings:\n%s", warnings)
+	}
+}

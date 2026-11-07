@@ -84,3 +84,6 @@
 .ac-word-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 280px), 1fr)); gap: 12px; }
 .ac-word { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 10px; font-size: 14px; line-height: 1.55; color: var(--text-2); text-wrap: pretty; }
 .ac-where { font-size: 12px; font-weight: 400; color: var(--faint); }
+
+/* A sub-application, under its template */
+.ac-scope.--nested { margin-left: 22px; border-left: 1px solid var(--line-2); border-radius: 0 6px 6px 0; }

@@ -116,3 +116,93 @@ func TestATemplateMakesAnApplicationOfEachFolder(t *testing.T) {
 		t.Errorf("guide b is still the sub-application: %v", conf)
 	}
 }
+
+// The administration sees a template with what it made, tries a pattern on a branch, and gives a
+// sub-application roles of its own, which Polo writes in the template's file
+func TestAdminsSeeTemplatesTryThemAndSetTheirAccess(t *testing.T) {
+	fixedSince(t, "sub-applications are new in v2")
+	t.Parallel()
+	_, testapp := polotest.Binaries(t)
+	repo := polotest.NewRepository(t, map[string]string{
+		"build.sh": polotest.BuildScript, "README.md": "guides\n",
+		"Docs/a/index.txt": "a\n", "Docs/b/index.txt": "b\n", "Docs/tools/tool.txt": "tool\n", "Docs/app/index.txt": "taken\n",
+	})
+	polo := polotest.Start(t, func(port int, home string) string {
+		template := guidesTemplate(repo.Path)
+		return polotest.Configuration(port, home, testapp, nil,
+			polotest.App{Name: "app", Remote: repo.Path, IsDefault: true}, polotest.App{Name: "guide app", Remote: repo.Path}, template)
+	})
+	e := &env{t: t, polo: polo, repo: repo, testapp: testapp}
+	e.waitForApp("app")
+	e.waitForApp("guide b")
+	admin := becomeAdmin(t, e)
+	do := func(method string, path string, body interface{}) object {
+		t.Helper()
+		r := polo.Do(nil, method, path, body, "Cookie", admin)
+		if r.StatusCode != 200 {
+			t.Fatalf("%s %s = %d %s", method, path, r.StatusCode, r.Body)
+		}
+		return asObject(t, result(t, r))
+	}
+
+	// The overview: the template, its folders, the one left out for its name
+	var guides object
+	polotest.Eventually(t, 10*time.Second, "the template in the overview", func() bool {
+		for _, a := range asArray(t, asObject(t, asArray(t, do("GET", "/_polo_/api/configuration", nil)["files"])[0])["applications"]) {
+			if application := asObject(t, a); application["name"] == "guides" {
+				guides = application
+			}
+		}
+		return guides != nil && guides["loaded"] == true && len(asArray(t, guides["subApplications"])) == 3
+	})
+	if fmt.Sprint(asObject(t, guides["template"])["excluded"]) != "[Docs/tools]" || asObject(t, guides["template"])["branch"] != "main" {
+		t.Errorf("template = %v", guides["template"])
+	}
+	states := []string{}
+	for _, s := range asArray(t, guides["subApplications"]) {
+		item := asObject(t, s)
+		states = append(states, fmt.Sprintf("%s:%v:%v", item["name"], item["loaded"], item["error"] != nil))
+	}
+	if strings.Join(states, " ") != "guide a:true:false guide app:false:true guide b:true:false" {
+		t.Errorf("sub-applications = %v", states)
+	}
+	mustContain(t, "the log", polo.Log(), "sub-application guide app (folder Docs/app of guides) left out: polo.yml has an application of that name")
+
+	// The tester: another pattern, on the template as written, without saving it
+	detail := do("GET", "/_polo_/api/configuration/applications/guides", nil)
+	set := asObject(t, detail["set"])
+	asObject(t, set["sub_applications"])["pattern"] = "^Docs/(?P<guide>[a-b])$"
+	tried := do("POST", "/_polo_/api/configuration/sub-applications/test", map[string]interface{}{"application": "guides", "template": set})
+	candidates := asArray(t, tried["candidates"])
+	if tried["branch"] != "main" || len(candidates) != 2 || asObject(t, candidates[0])["state"] != "loaded" || fmt.Sprint(asObject(t, candidates[0])["hosts"]) != "[a.example.test]" {
+		t.Errorf("tried = %v", tried)
+	}
+	asObject(t, set["sub_applications"])["pattern"] = "^(oops"
+	if r := polo.Do(nil, "POST", "/_polo_/api/configuration/sub-applications/test", map[string]interface{}{"template": set}, "Cookie", admin); r.StatusCode != 422 {
+		t.Errorf("an invalid pattern = %d %s", r.StatusCode, r.Body)
+	}
+
+	// Access: the template, then its sub-applications, which inherit its roles but where they set theirs
+	access := do("GET", "/_polo_/api/access", nil)
+	byName := map[string]object{}
+	for _, a := range asArray(t, access["applications"]) {
+		byName[asObject(t, a)["name"].(string)] = asObject(t, a)
+	}
+	if byName["guides"]["isTemplate"] != true || byName["guide a"]["template"] != "guides" || byName["guide a"]["folder"] != "Docs/a" {
+		t.Fatalf("access = %v", access["applications"])
+	}
+	if anonymous := asObject(t, asObject(t, byName["guide b"]["roles"])["anonymous"]); anonymous["set"] != true {
+		t.Errorf("guide b's own anonymous = %v", anonymous)
+	}
+	do("PUT", "/_polo_/api/access/applications/guide%20a", map[string]interface{}{"roles": map[string]interface{}{"viewer": []string{"use"}}})
+	content, _ := os.ReadFile(filepath.Join(polo.Home, "polo.yml"))
+	mustContain(t, "polo.yml", string(content), "      applications:\n        Docs/b:\n          roles:\n            anonymous: []\n        Docs/a:\n          roles:\n            viewer: [use]\n")
+	polotest.Eventually(t, 10*time.Second, "guide a's own viewer", func() bool {
+		for _, a := range asArray(t, do("GET", "/_polo_/api/access", nil)["applications"]) {
+			if item := asObject(t, a); item["name"] == "guide a" {
+				return asObject(t, asObject(t, item["roles"])["viewer"])["set"] == true
+			}
+		}
+		return false
+	})
+}

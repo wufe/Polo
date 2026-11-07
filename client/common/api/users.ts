@@ -149,6 +149,11 @@ export interface IApplicationAccess {
     file    : string;
     roles   : Record<string, IRoleAccess>;
     branches: { test: string; roles?: Record<string, string[]> }[];
+    /** A template: its sub-applications inherit its roles */
+    isTemplate?: boolean;
+    /** The template of a sub-application, and its folder */
+    template?  : string;
+    folder?    : string;
 }
 
 export interface IAccess {

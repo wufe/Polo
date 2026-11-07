@@ -62,6 +62,7 @@ func (h *Handler) RegisterConfiguration(configuration *models.RootConfiguration,
 	h.Router.GET("/_polo_/api/configuration/applications/:name", h.admins(api.getApplication))
 	h.Router.PATCH("/_polo_/api/configuration/applications/:name", h.admins(api.patchApplication))
 	h.Router.POST("/_polo_/api/configuration/detect", h.admins(api.detect))
+	h.Router.POST("/_polo_/api/configuration/sub-applications/test", h.admins(api.testSubApplications))
 }
 
 // ConfiguredApplicationObject is an application of a configuration file
@@ -80,6 +81,10 @@ type ConfiguredApplicationObject struct {
 	// Error is why Polo leaves it out, or keeps its configuration of before
 	Error    string   `json:"error,omitempty"`
 	Warnings []string `json:"warnings"`
+	// Template is set for a template (an application with sub_applications): what Polo found,
+	// and SubApplications what it made of it
+	Template        *TemplateObject        `json:"template,omitempty"`
+	SubApplications []SubApplicationObject `json:"subApplications,omitempty"`
 }
 
 // ConfigurationFileObject is a configuration file Polo reads
@@ -305,6 +310,10 @@ func (api *configurationAPI) summary(file configurationFile, index int, loaded m
 	object := ConfiguredApplicationObject{Name: name, Index: index, DefaultHosts: []string{}, Warnings: file.warningsOf(start, end, label(name, index))}
 	if remote := storage.MappingValue(node, "remote"); remote != nil {
 		object.Remote = utils.RedactSecrets(remote.Value)
+	}
+	if template := file.template(name); template != nil && file.index(name) == index && storage.MappingValue(node, "sub_applications") != nil {
+		api.templateSummary(&object, template, loaded)
+		return object
 	}
 	built := file.built(name)
 	if built != nil && file.index(name) == index {
@@ -564,7 +573,10 @@ func (api *configurationAPI) check(path string, content []byte, name string, bef
 		return nil, invalidConfiguration(problem)
 	}
 	built := file.built(name)
-	if built == nil || index < 0 {
+	if built == nil && index >= 0 && file.template(name) != nil {
+		// A template: it makes its sub-applications (nil: nothing to wait for as an application)
+		built = nil
+	} else if built == nil || index < 0 {
 		return nil, invalidConfiguration("Polo would leave it out")
 	}
 	start, end := file.applicationLines(index)
@@ -624,7 +636,11 @@ func (api *configurationAPI) patchApplication(w http.ResponseWriter, r *http.Req
 		api.fail(w, err)
 		return
 	}
-	api.waitFor(renamed, file.path, built)
+	if built == nil {
+		api.waitForTemplate(renamed, file.path)
+	} else {
+		api.waitFor(renamed, file.path, built)
+	}
 	api.writeDetail(w, api.read(file.path), renamed)
 }
 
@@ -678,7 +694,11 @@ func (api *configurationAPI) addApplication(w http.ResponseWriter, r *http.Reque
 		api.fail(w, err)
 		return
 	}
-	api.waitFor(name, path, built)
+	if built == nil {
+		api.waitForTemplate(name, path)
+	} else {
+		api.waitFor(name, path, built)
+	}
 	api.writeDetail(w, api.read(path), name)
 }
 

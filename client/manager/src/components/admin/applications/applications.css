@@ -314,3 +314,47 @@ button.ap-variable:hover { color: var(--text); }
 .ap-preset-stop small { margin: 0 8px 0 0; }
 .ap-preset-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; grid-column: 1 / -1; }
 .ap-preset-use { border-color: var(--accent); color: var(--text); }
+
+/* Sub-applications: a template, what it makes, and its tester */
+.ap-template-chip { display: flex; align-items: center; gap: 6px; padding: 2px 8px; border-radius: 4px; background: #2a2236; font-size: 11px; font-weight: 700; color: #c9b8e0; }
+.ap-template-chip .icon { width: 13px; height: 13px; }
+.ap-item-made { grid-template-columns: minmax(0, 1fr) auto; margin-left: 28px; padding-top: 6px; padding-bottom: 6px; border-left: 1px solid var(--line-2); border-radius: 0 6px 6px 0; }
+.ap-item-made .ap-item-name { font-size: 13px; font-weight: 500; }
+.ap-sub-off { display: flex; align-items: flex-start; gap: 16px; padding: 18px 0; font-size: 14px; line-height: 1.55; color: var(--muted-2); }
+.ap-sub-off > .icon { flex: none; width: 22px; height: 22px; margin-top: 2px; color: #c9b8e0; }
+.ap-sub-off p { margin: 0 0 12px; max-width: 760px; }
+.ap-sub-off code, .ap-sub-notice code, .ap-field-help code { padding: 0 4px; border-radius: 3px; background: var(--bg-pop); font-family: var(--mono); font-size: 12px; }
+.ap-sub-notice { margin: 24px 0 0; }
+.ap-tester-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 14px 0 10px; }
+.ap-tester-tools .ad-select { max-width: 260px; }
+.ap-tester-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; font-size: 13px; color: var(--faint); }
+.ap-tester-summary .mono { padding: 2px 8px; border-radius: 4px; background: var(--bg-pop); font-size: 12px; color: var(--text-2); }
+.ap-tester-notice { margin: 0 0 10px; }
+.ap-tester-table { display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.ap-tester-row { display: grid; grid-template-columns: minmax(140px, 1.1fr) minmax(120px, 1fr) minmax(160px, 1.4fr) minmax(130px, 1fr); gap: 6px 16px; align-items: start; padding: 10px 14px; border-top: 1px solid var(--line); font-size: 13px; overflow-wrap: anywhere; }
+.ap-tester-row:first-child { border-top: none; }
+.ap-tester-row.--head { background: var(--bg-sub); font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--faint); }
+.ap-tester-row.--taken, .ap-tester-row.--error { background: #1f1819; }
+.ap-tester-row .mono { font-size: 12px; color: var(--text-2); }
+.ap-tester-captures { display: flex; flex-wrap: wrap; gap: 4px; }
+.ap-tester-captures code { padding: 1px 6px; border-radius: 4px; background: #2a2236; font-family: var(--mono); font-size: 11px; color: #d9cdea; }
+.ap-tester-app { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.ap-tester-app b { font-weight: 600; }
+.ap-tester-state { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; }
+.ap-tester-state small { font-size: 12px; color: var(--muted-2); }
+.ap-tester-excluded { padding: 10px 0 0; font-size: 12px; color: var(--faint); }
+.ap-tester-excluded .mono { font-size: 12px; color: var(--text-2); }
+.ap-state { padding: 1px 8px; border-radius: 10px; font-size: 11px; font-weight: 700; white-space: nowrap; }
+.ap-state.--new { background: #1b2329; color: #8fb4c9; }
+.ap-state.--loaded { background: #1b2a20; color: #8fc79c; }
+.ap-state.--taken { background: #2f2418; color: #e0b46c; }
+.ap-state.--error { background: #3a2220; color: #f2c3c1; }
+.ap-made { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 0; border-bottom: 1px solid #232126; }
+.ap-made > .icon { width: 16px; height: 16px; color: var(--faint); }
+.ap-made-name { flex: 1 1 260px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-width: 0; font-size: 14px; }
+.ap-made-name .mono { font-size: 12px; color: var(--fainter); }
+.ap-made-error { flex-basis: 100%; padding-left: 28px; font-size: 12px; color: #e0b46c; }
+@media (max-width: 760px) {
+    .ap-tester-row { grid-template-columns: 1fr 1fr; }
+    .ap-tester-row.--head { display: none; }
+}

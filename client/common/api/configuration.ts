@@ -20,6 +20,30 @@ export interface IConfiguredApplication {
     /** Why Polo leaves it out, or keeps its configuration of before */
     error?      : string;
     warnings    : string[];
+    /** A template (sub_applications): what Polo found on its branch */
+    template?       : ITemplateListing;
+    /** What the template makes */
+    subApplications?: ISubApplication[];
+}
+
+/** What Polo found on a template's branch */
+export interface ITemplateListing {
+    branch   : string;
+    commit   : string;
+    listedAt : string | null;
+    /** Why the last listing failed */
+    error?   : string;
+    excluded : string[];
+}
+
+/** A sub-application a template makes */
+export interface ISubApplication {
+    name  : string;
+    folder: string;
+    /** Polo has it, from this template */
+    loaded: boolean;
+    /** Why Polo leaves it out */
+    error?: string;
 }
 
 export interface IConfigurationFile {
@@ -139,3 +163,32 @@ export interface IDetectRequest {
 
 /** detectAPI reads a branch of the remote: the application's folder, its polo.yaml, the presets its files suggest */
 export const detectAPI = (detection: IDetectRequest) => request<IDetection>('POST', '/_polo_/api/configuration/detect', detection);
+
+/** A folder a template's pattern matches, and what Polo would make of it */
+export interface ISubApplicationCandidate {
+    folder  : string;
+    captures: Record<string, string>;
+    name    : string;
+    hosts   : string[];
+    paths   : string[];
+    error?  : string;
+    warnings: string[];
+    /** new: Polo would load it; loaded: it runs, from this template; taken: its name is another's; error: it could not be built */
+    state   : 'new' | 'loaded' | 'taken' | 'error';
+}
+
+export interface ISubApplicationsTest {
+    /** The template's own: a placeholder the pattern has no group of */
+    warnings  : string[];
+    branches  : string[];
+    branch    : string;
+    commit    : string;
+    /** How many folders the branch has */
+    folders   : number;
+    excluded  : string[];
+    candidates: ISubApplicationCandidate[];
+}
+
+/** testSubApplicationsAPI lists what a template being written would make of a branch of its remote */
+export const testSubApplicationsAPI = (template: TConfigurationValue, application?: string, branch?: string) =>
+    request<ISubApplicationsTest>('POST', '/_polo_/api/configuration/sub-applications/test', { template, application, branch });

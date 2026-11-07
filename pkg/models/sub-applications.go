@@ -89,6 +89,21 @@ func NewApplicationTemplate(conf *ApplicationConfiguration, raw yaml.MapSlice, b
 	if template.substitute(conf.Remote, sample) != conf.Remote {
 		return nil, errors.New("application.remote cannot hold the pattern's placeholders: Polo looks for the folders there")
 	}
+	// Where Polo reads no environment variable, a ${…} that is no group is a mistake
+	unknown := func(location string, values ...string) {
+		for _, value := range values {
+			for _, found := range placeholder.FindAllStringSubmatch(value, -1) {
+				if _, ok := sample.Captures[found[1]]; !ok && !strings.HasPrefix(found[0], "$$") {
+					template.Warnings = append(template.Warnings, fmt.Sprintf("%s holds %s: the pattern has no group of that name (written as it is)", location, found[0]))
+				}
+			}
+		}
+	}
+	unknown("sub_applications.name", sub.Name)
+	unknown("default_hosts", conf.DefaultHosts...)
+	unknown("paths", conf.Paths...)
+	unknown("host", conf.Host)
+	unknown("target", conf.Target)
 	if !placeholder.MatchString(sub.Name) {
 		template.Warnings = append(template.Warnings, "sub_applications.name has no placeholder: every folder makes an application of that same name, and only the first one is loaded")
 	}
@@ -210,6 +225,27 @@ func (t *ApplicationTemplate) Own(folder string) yaml.MapSlice {
 		}
 	}
 	return nil
+}
+
+// OwnRoles are the roles a folder sets itself (none: an empty map)
+func (t *ApplicationTemplate) OwnRoles(folder string) Roles {
+	roles := Roles{}
+	for _, item := range t.Own(folder) {
+		if key, _ := item.Key.(string); key != "roles" {
+			continue
+		}
+		mapping, _ := asMapSlice(item.Value)
+		for _, role := range mapping {
+			capabilities := []string{}
+			if list, ok := role.Value.([]interface{}); ok {
+				for _, capability := range list {
+					capabilities = append(capabilities, fmt.Sprint(capability))
+				}
+			}
+			roles[fmt.Sprint(role.Key)] = capabilities
+		}
+	}
+	return roles
 }
 
 // Expand is the sub-application of a match, as a configuration file would write it: the

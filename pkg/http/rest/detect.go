@@ -5,13 +5,12 @@ import (
 	"errors"
 	"net/http"
 	"path"
-	"regexp"
-	"slices"
 	"strings"
 
 	"github.com/julienschmidt/httprouter"
 	"github.com/wufe/polo/pkg/detect"
 	"github.com/wufe/polo/pkg/models"
+	"github.com/wufe/polo/pkg/services"
 	"github.com/wufe/polo/pkg/storage"
 	"github.com/wufe/polo/pkg/utils"
 	"github.com/wufe/polo/pkg/versioning"
@@ -110,29 +109,6 @@ func (api *configurationAPI) inspectedRemote(name string, remote string, usernam
 	return remote, &versioning.Credentials{Remote: remote, Username: username, Password: password}
 }
 
-// chooseBranch is the branch asked for, else the first the main rule matches, else the remote's HEAD
-func chooseBranch(repository *versioning.InspectedRepository, branches []string, asked string, main string) string {
-	if slices.Contains(branches, asked) {
-		return asked
-	}
-	if main != "" {
-		if test, err := regexp.Compile(main); err == nil {
-			for _, branch := range branches {
-				if test.MatchString(branch) {
-					return branch
-				}
-			}
-		}
-	}
-	if head := repository.DefaultBranch(); slices.Contains(branches, head) {
-		return head
-	}
-	if len(branches) > 0 {
-		return branches[0]
-	}
-	return ""
-}
-
 func (api *configurationAPI) detect(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
 	var request DetectRequestObject
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&request); err != nil || strings.TrimSpace(request.Remote) == "" {
@@ -163,7 +139,7 @@ func (api *configurationAPI) detect(w http.ResponseWriter, r *http.Request, p ht
 		Remote: utils.RedactSecrets(remote), Branches: branches, Folder: models.RepositoryFolder(paths),
 		Entries: []versioning.InspectedEntry{}, Presets: []detect.Preset{},
 	}
-	result.Branch = chooseBranch(repository, branches, request.Branch, request.Main)
+	result.Branch = services.ChooseBranch(repository, branches, request.Branch, request.Main)
 	if result.Branch == "" {
 		api.h.r.Write(w)(api.h.r.Ok(result))
 		return

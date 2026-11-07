@@ -5,7 +5,7 @@ import { APIRequestResult, unwrap } from '@polo/common/api/common';
 import { IAccess, IApplicationAccess, retrieveAccessAPI, setApplicationAccessAPI, setGlobalAccessAPI, TRolesChange } from '@polo/common/api/users';
 import { useMe } from '@polo/common/state/me';
 import {
-    IconAlertTriangle, IconAppWindow, IconArrowBackUp, IconArrowDownRight, IconCheck, IconDeviceFloppy, IconFileText, IconGitBranch,
+    IconAlertTriangle, IconAppWindow, IconArrowBackUp, IconSitemap, IconArrowDownRight, IconCheck, IconDeviceFloppy, IconFileText, IconGitBranch,
     IconInfoCircle, IconLock, IconMessage, IconMinus, IconSearch, IconStack2, TIcon,
 } from '../home/icons';
 import { showToast, Toast } from '../home/toast';
@@ -67,6 +67,10 @@ class Access {
     level(scope: string): IApplicationAccess | undefined {
         return scope === '' ? this.data.global : this.data.applications.find(a => a.name === scope);
     }
+    /** parent is the level a scope inherits from: a sub-application's template, else every application */
+    parent(scope: string): string {
+        return this.level(scope)?.template ?? '';
+    }
     /** savedOwn: the level's file sets the role */
     savedOwn(scope: string, role: TRole) {
         return !!this.level(scope)?.roles[role]?.set;
@@ -87,7 +91,7 @@ class Access {
         const change = this.draft[scope]?.[role];
         if (Array.isArray(change)) return change;
         if (scope === '') return this.saved('', role);
-        if (change === null || !this.savedOwn(scope, role)) return this.effective('', role);
+        if (change === null || !this.savedOwn(scope, role)) return this.effective(this.parent(scope), role);
         return this.saved(scope, role);
     }
     /**
@@ -155,12 +159,16 @@ export const AccessPage = () => {
     /** marks are an application's roles as the list shows them: set there (and how it differs), or inherited */
     const marks = (app: string): TMark[] => configurable.map(role => {
         const label = roles.find(r => r.key === role)!.label;
-        if (!access.own(app, role)) return { letter: label[0], own: false, title: `${label}: inherited from every application` };
-        const here = access.effective(app, role), every = access.effective('', role);
+        const above = access.parent(app);
+        const from = above ? `its template, ${above}` : 'every application';
+        if (!access.own(app, role)) return { letter: label[0], own: false, title: `${label}: inherited from ${from}` };
+        const here = access.effective(app, role), every = access.effective(above, role);
         const difference = [...order.filter(c => here.includes(c) && !every.includes(c)).map(c => `+${labels[c]}`),
             ...order.filter(c => every.includes(c) && !here.includes(c)).map(c => `−${labels[c]}`)];
-        return { letter: label[0], own: true, title: `${label}: set here, ${difference.length ? difference.join(' ') : 'the same as every application'}` };
+        return { letter: label[0], own: true, title: `${label}: set here, ${difference.length ? difference.join(' ') : `the same as ${from}`}` };
     });
+    const parentOf = access.parent(scope);
+    const inheritsFrom = parentOf ? `its template, ${parentOf}` : 'every application';
     const changed = (s: string) => access.scopes.includes(s);
     const count = access.scopes.reduce((n, s) => n + Object.keys(access.changes(s)).length, 0);
 
@@ -221,7 +229,8 @@ export const AccessPage = () => {
                     <Scope icon={IconStack2} name="Every application" sub="The rules every application starts from" active={!isApp}
                         changed={changed('')} onClick={() => go('')} />
                     {applications.length > 0 && <span className="ac-scope-head">Applications</span>}
-                    {applications.map(app => <Scope key={app.name} icon={IconAppWindow} name={app.name} marks={marks(app.name)}
+                    {applications.map(app => <Scope key={app.name} icon={app.isTemplate ? IconSitemap : IconAppWindow} name={app.name} marks={marks(app.name)}
+                        sub={app.isTemplate ? 'Template: its sub-applications inherit it' : app.folder} nested={!!app.template}
                         active={scope === app.name} changed={changed(app.name)} onClick={() => go(app.name)} />)}
                     {q && !applications.length && <span className="ac-scope-none">No application is called like that.</span>}
                 </div>
@@ -230,13 +239,15 @@ export const AccessPage = () => {
                 <div className="ac-inner">
                     <div className="ap-head">
                         <div className="ap-eyebrow-row">
-                            <span className="ph-eyebrow">{isApp ? 'Application' : 'Defaults'}</span>
+                            <span className="ph-eyebrow">{!isApp ? 'Defaults' : level.isTemplate ? 'Template' : level.template ? 'Sub-application' : 'Application'}</span>
                             {level.file && <span className="ap-file-chip" title={level.file}><IconFileText className="icon" />{shortFile(level.file)}</span>}
                         </div>
                         <h1 className="ap-title">{isApp ? scope : 'Every application'}</h1>
-                        <span className="ac-sub">{isApp
-                            ? 'A role inherits from every application until it gets its own rules here.'
-                            : 'What each role may do, unless an application says otherwise. Admins may everything.'}</span>
+                        <span className="ac-sub">{!isApp
+                            ? 'What each role may do, unless an application says otherwise. Admins may everything.'
+                            : level.isTemplate
+                                ? 'What its sub-applications may: a role inherits from every application until it gets its own rules here, and each sub-application inherits these until it gets its own.'
+                                : `A role inherits from ${inheritsFrom} until it gets its own rules here${level.template ? ` (written in the template, for ${level.folder})` : ''}.`}</span>
                     </div>
                     {!isApp && !level.file && <div className="ap-issues">
                         <div className="ap-issue --info"><IconInfoCircle className="icon" />
@@ -258,9 +269,9 @@ export const AccessPage = () => {
                                         Chosen at setup</span>}
                                     {isApp && r.key !== 'admin' && (own
                                         ? <span className="ac-chip --own">Set here
-                                            <button type="button" className="ac-reset" onClick={() => change(role, null)} title="Inherit from every application again">
+                                            <button type="button" className="ac-reset" onClick={() => change(role, null)} title={`Inherit from ${inheritsFrom} again`}>
                                                 <IconArrowBackUp className="icon" /></button></span>
-                                        : <button type="button" className="ac-chip --inherit" onClick={() => change(role, access.effective('', role))}
+                                        : <button type="button" className="ac-chip --inherit" onClick={() => change(role, access.effective(parentOf, role))}
                                             title="Give this role its own rules for this application"><IconArrowDownRight className="icon" />Inherited</button>)}
                                 </div>;
                             })}
@@ -292,7 +303,7 @@ export const AccessPage = () => {
                                     return <span key={r.key} className={`ac-cell ${isApp && own ? '--own' : ''}`} role="cell">
                                         <button type="button" role="checkbox" aria-checked={on} disabled={busy}
                                             className={`ac-toggle ${on ? '--on' : ''} ${own ? '' : '--inherited'}`}
-                                            title={`${r.label}: ${on ? 'may' : 'may not'} ${row.label.toLowerCase()}${own ? '' : ' · from every application; a click gives this role its own rules here'}`}
+                                            title={`${r.label}: ${on ? 'may' : 'may not'} ${row.label.toLowerCase()}${own ? '' : ` · from ${inheritsFrom}; a click gives this role its own rules here`}`}
                                             onClick={() => toggle(role, row.key)}>
                                             <span className="ac-box">{on && <IconCheck className="icon" />}</span>
                                             {drafted && on !== before && <span className="ac-changed" />}
@@ -356,10 +367,10 @@ export const AccessPage = () => {
 type TMark = { letter: string; own: boolean; title: string };
 
 /** Scope is an item of the list: every application (with what it is), or one (with its roles) */
-const Scope = ({ icon: Icon, name, sub, marks, active, changed, onClick }: {
-    icon: TIcon; name: string; sub?: string; marks?: TMark[]; active: boolean; changed: boolean; onClick: () => void;
+const Scope = ({ icon: Icon, name, sub, marks, active, changed, onClick, nested }: {
+    icon: TIcon; name: string; sub?: string; marks?: TMark[]; active: boolean; changed: boolean; onClick: () => void; nested?: boolean;
 }) =>
-    <button type="button" className={`ac-scope ${active ? '--active' : ''}`} onClick={onClick} aria-current={active ? 'page' : undefined}
+    <button type="button" className={`ac-scope ${active ? '--active' : ''} ${nested ? '--nested' : ''}`} onClick={onClick} aria-current={active ? 'page' : undefined}
         title={marks?.map(m => m.title).join('\n')}>
         <Icon className="icon" />
         <span className="ac-scope-text">

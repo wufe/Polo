@@ -34,18 +34,20 @@ interface IDetectPanelProps {
     state: IFormState;
     /** name is the saved application's (its credentials stay on Polo) */
     name?: string;
+    /** paths replace the draft's (a template's are placeholders) */
+    paths?: string[];
     onClose: () => void;
     /** onUsed follows a preset into the draft (to the Run tab) */
     onUsed: () => void;
 }
 
-export const DetectPanel = ({ state, name, onClose, onUsed }: IDetectPanelProps) => {
+export const DetectPanel = ({ state, name, paths: pathsOf, onClose, onUsed }: IDetectPanelProps) => {
     const [busy, setBusy] = useState(false);
     const [result, setResult] = useState<IDetection>();
     const [error, setError] = useState<string>();
     const [shown, setShown] = useState(false);
     const remote = String(get(state.draft, 'remote') ?? '').trim();
-    const paths = get(state.draft, 'paths');
+    const paths = pathsOf ?? get(state.draft, 'paths');
 
     const run = async (branch?: string) => {
         setBusy(true);

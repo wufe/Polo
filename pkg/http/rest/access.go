@@ -5,6 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"sort"
+	"strings"
 	"time"
 
 	"github.com/julienschmidt/httprouter"
@@ -42,6 +44,11 @@ type ApplicationAccessObject struct {
 	File     string                      `json:"file"`
 	Roles    map[string]RoleAccessObject `json:"roles"`
 	Branches []BranchAccessObject        `json:"branches"`
+	// IsTemplate: a template, whose roles its sub-applications inherit; Template is the template
+	// of a sub-application (its roles inherit the template's), and Folder its folder
+	IsTemplate bool   `json:"isTemplate,omitempty"`
+	Template   string `json:"template,omitempty"`
+	Folder     string `json:"folder,omitempty"`
 }
 
 // AccessResponseObject is the roles, the capabilities, and what each role may
@@ -86,10 +93,21 @@ func (h *Handler) accessState(authenticator *auth.Authenticator) AccessResponseO
 		conf := application.GetConfiguration()
 		var file string
 		application.WithRLock(func(a *models.Application) { file = a.Filename })
-		item := ApplicationAccessObject{Name: conf.Name, File: file, Roles: map[string]RoleAccessObject{}, Branches: []BranchAccessObject{}}
+		item := ApplicationAccessObject{Name: conf.Name, File: file, Roles: map[string]RoleAccessObject{}, Branches: []BranchAccessObject{}, Template: conf.Template, Folder: conf.Folder}
+		// A sub-application sets a role itself when its folder's own options do; else it is the template's
+		var template *models.ApplicationTemplate
+		if conf.Template != "" && h.subApplications != nil {
+			template = h.subApplications.Template(conf.Template)
+		}
 		for _, role := range models.ConfigurableRoles {
 			capabilities, source := authenticator.Explain(auth.Role(role), conf.Name)
 			_, set := conf.Roles[role]
+			if template != nil {
+				_, set = template.OwnRoles(conf.Folder)[role]
+				if _, inherited := template.Configuration.Roles[role]; !set && inherited {
+					source = "template"
+				}
+			}
 			item.Roles[role] = RoleAccessObject{Capabilities: capabilityNames(capabilities), Source: source, Set: set}
 		}
 		for _, branch := range conf.Branches {
@@ -99,7 +117,41 @@ func (h *Handler) accessState(authenticator *auth.Authenticator) AccessResponseO
 		}
 		result.Applications = append(result.Applications, item)
 	}
+	// The templates: what their sub-applications inherit
+	if h.subApplications != nil {
+		statuses := h.subApplications.Statuses()
+		for name, status := range statuses {
+			template := h.subApplications.Template(name)
+			if template == nil {
+				continue
+			}
+			item := ApplicationAccessObject{Name: name, File: status.File, Roles: map[string]RoleAccessObject{}, Branches: []BranchAccessObject{}, IsTemplate: true}
+			for _, role := range models.ConfigurableRoles {
+				if capabilities, set := template.Configuration.Roles[role]; set {
+					item.Roles[role] = RoleAccessObject{Capabilities: append([]string{}, capabilities...), Source: "application", Set: true}
+					continue
+				}
+				capabilities, source := authenticator.Explain(auth.Role(role), "")
+				item.Roles[role] = RoleAccessObject{Capabilities: capabilityNames(capabilities), Source: source}
+			}
+			for _, branch := range template.Configuration.Branches {
+				if len(branch.Roles) > 0 {
+					item.Branches = append(item.Branches, BranchAccessObject{Test: branch.Test, Roles: branch.Roles})
+				}
+			}
+			result.Applications = append(result.Applications, item)
+		}
+		sort.SliceStable(result.Applications, func(i, j int) bool { return accessOrder(result.Applications[i]) < accessOrder(result.Applications[j]) })
+	}
 	return result
+}
+
+// accessOrder sorts the applications by name, each template before its sub-applications
+func accessOrder(item ApplicationAccessObject) string {
+	if item.Template != "" {
+		return strings.ToLower(item.Template) + "\x00" + strings.ToLower(item.Name)
+	}
+	return strings.ToLower(item.Name)
 }
 
 func (h *Handler) getAccess(authenticator *auth.Authenticator) httprouter.Handle {
@@ -168,7 +220,12 @@ func (h *Handler) setApplicationAccess(authenticator *auth.Authenticator) httpro
 				application = a
 			}
 		}
-		if application == nil {
+		// A template: its roles are what its sub-applications inherit
+		var template *models.ApplicationTemplate
+		if application == nil && h.subApplications != nil {
+			template = h.subApplications.Template(p.ByName("name"))
+		}
+		if application == nil && template == nil {
 			h.r.Write(w)(h.r.NotFound())
 			return
 		}
@@ -176,15 +233,30 @@ func (h *Handler) setApplicationAccess(authenticator *auth.Authenticator) httpro
 		if !ok {
 			return
 		}
-		var file string
-		application.WithRLock(func(a *models.Application) { file = a.Filename })
-		name := application.GetConfiguration().Name
+		var file, name string
+		var prefix []string
+		switch {
+		case template != nil:
+			file, name = template.File, template.Name
+		case application.GetConfiguration().Template != "":
+			// A sub-application: its folder's own options, in its template
+			conf := application.GetConfiguration()
+			if h.subApplications == nil || h.subApplications.Template(conf.Template) == nil {
+				h.r.Write(w)(h.r.Conflict("its template is gone"))
+				return
+			}
+			template = h.subApplications.Template(conf.Template)
+			file, name, prefix = template.File, template.Name, []string{"sub_applications", "applications", conf.Folder}
+		default:
+			application.WithRLock(func(a *models.Application) { file = a.Filename })
+			name = application.GetConfiguration().Name
+		}
 		err := storage.EditConfiguration(file, func(root *yaml.Node) error {
 			node, err := storage.ApplicationNode(root, name)
 			if err != nil {
 				return err
 			}
-			change.apply(node)
+			change.apply(node, prefix...)
 			return nil
 		})
 		if err != nil {
@@ -194,7 +266,12 @@ func (h *Handler) setApplicationAccess(authenticator *auth.Authenticator) httpro
 		// Polo reads the file again within 2 seconds: the answer waits for it
 		deadline := time.Now().Add(6 * time.Second)
 		for time.Now().Before(deadline) {
-			if applied(application.GetConfiguration().Roles, change) {
+			if template != nil {
+				// The template (its sub-applications follow within 2 seconds)
+				if current := h.subApplications.Template(template.Name); current != nil && current != template {
+					break
+				}
+			} else if applied(application.GetConfiguration().Roles, change) {
 				break
 			}
 			time.Sleep(100 * time.Millisecond)

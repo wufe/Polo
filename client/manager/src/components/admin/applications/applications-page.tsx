@@ -10,13 +10,14 @@ import { useMe } from '@polo/common/state/me';
 import { useStatus } from '@polo/common/state/queries';
 import {
     IconAlertCircle, IconAlertTriangle, IconArrowRight, IconBrandGit, IconCheck, IconCopy, IconDeviceFloppy, IconFileText, IconFilter,
-    IconFolder, IconInfoCircle, IconPlus, IconWand,
+    IconFolder, IconInfoCircle, IconPlus, IconSitemap, IconWand,
 } from '../../home/icons';
 import { showToast, Toast } from '../../home/toast';
 import { Frame } from '../frame';
 import { BranchesTab } from './branches-tab';
 import { CommandsTab } from './commands-tab';
 import { DetectPanel } from './detect-panel';
+import { SubApplicationsTab } from './sub-applications-tab';
 import { changes, get, patch, set } from './draft';
 import { IFormState, Section } from './fields';
 import { checkout, Forwards, general, health, helper, kubernetes, ports, Replace, repository, requests, runtimes, WarmupURLs } from './sections';
@@ -25,10 +26,10 @@ import '../admin.css';
 import './applications.css';
 
 // The tabs follow what an application needs first: what it is and where it answers, how its sessions run, which branches
-type TTab = 'general' | 'run' | 'branches' | 'requests' | 'health' | 'checkout' | 'yaml';
+type TTab = 'general' | 'run' | 'branches' | 'requests' | 'health' | 'checkout' | 'sub' | 'yaml';
 const tabs: { key: TTab; label: string }[] = [
     { key: 'general', label: 'General' }, { key: 'run', label: 'Run' }, { key: 'branches', label: 'Branches' }, { key: 'requests', label: 'Requests' },
-    { key: 'health', label: 'Health & lifecycle' }, { key: 'checkout', label: 'Checkout' }, { key: 'yaml', label: 'YAML' },
+    { key: 'health', label: 'Health & lifecycle' }, { key: 'checkout', label: 'Checkout' }, { key: 'sub', label: 'Sub-applications' }, { key: 'yaml', label: 'YAML' },
 ];
 /** The tabs' former names, in the links made before */
 const renamed: Record<string, TTab> = { commands: 'run', routing: 'requests', repository: 'checkout' };
@@ -64,6 +65,12 @@ const issuesOf = (application: IConfiguredApplication | undefined, configuration
     for (const host of [...new Set(hosts.map(hostName))]) {
         const owners = applications.filter(a => (a.defaultHosts ?? []).includes(host)).map(a => a.name);
         if (owners.length) issues.push({ kind: 'warning', text: `${host} is a default host of ${owners.join(', ')} too. Only one of them gets its requests.`, tab: 'general' });
+    }
+    if (application?.template?.error) {
+        issues.push({ kind: 'warning', text: `Polo could not read the folders of its branch, so its sub-applications stay as they were: ${application.template.error}`, tab: 'sub' });
+    }
+    for (const made of application?.subApplications ?? []) {
+        if (made.error) issues.push({ kind: 'warning', text: `${made.name} (${made.folder}): ${made.error}`, tab: 'sub' });
     }
     if (application && !application.error && !application.loaded) issues.push({ kind: 'info', text: 'Polo loads it within 2 seconds.' });
     if (application?.loaded && !application.applied && !application.error) {
@@ -154,7 +161,11 @@ export const ApplicationsPage = () => {
         run     : ['start', 'stop', 'clean'].reduce((n, g) => n + (draft?.commands?.[g]?.length ?? 0), 0),
         branches: Array.isArray(draft?.branches) ? draft.branches.length : 0,
         requests: Array.isArray(draft?.forwards) ? draft.forwards.length : 0,
+        sub     : listed?.subApplications?.filter(s => s.loaded).length ?? (draft?.sub_applications ? 0 : undefined),
     };
+    const template = !!get(draft, 'sub_applications');
+    // A template's Detect reads the folder of its first sub-application (its paths are placeholders)
+    const detectPaths = template ? listed?.subApplications?.slice(0, 1).map(s => s.folder) ?? [] : undefined;
     const refs = useMemo(() => ({
         branches: Object.keys(live?.branchesMap ?? {}).sort(),
         tags    : Object.keys(live?.tagsMap ?? {}).sort(),
@@ -170,20 +181,31 @@ export const ApplicationsPage = () => {
                     {file.error && file.applications.length === 0 && <span className="ap-file-error">{file.error}</span>}
                     {file.applications.map(application => {
                         const count = (application.error ? 1 : 0) + application.warnings.length + (application.isDefault && defaults > 1 ? 1 : 0);
-                        const Icon = isFolder(application.remote) ? IconFolder : IconBrandGit;
+                        const Icon = application.template ? IconSitemap : isFolder(application.remote) ? IconFolder : IconBrandGit;
                         const current = !adding && application.name === name;
-                        return <button key={application.index} type="button" className={`ap-item ${current ? '--active' : ''}`}
-                            disabled={!application.name} onClick={() => go(`/_polo_/admin/applications/${encodeURIComponent(application.name)}/${tab}`)}>
-                            <Icon className="icon" />
-                            <span className="ap-item-text">
-                                <span className="ap-item-name">{application.name || `#${application.index + 1} (no name)`}</span>
-                                <span className="ap-item-sub">{short(application.remote)}</span>
-                            </span>
-                            <span className="ap-item-marks">
-                                {unsaved(application.name) && <span className="ap-changed" title="Unsaved changes" />}
-                                {count > 0 && <span className={`ap-count ${application.error ? '--error' : ''}`} title={[application.error, ...application.warnings].filter(Boolean).join('\n')}>{count}</span>}
-                            </span>
-                        </button>;
+                        const made = application.subApplications ?? [];
+                        return <React.Fragment key={application.index}>
+                            <button type="button" className={`ap-item ${current ? '--active' : ''}`}
+                                disabled={!application.name} onClick={() => go(`/_polo_/admin/applications/${encodeURIComponent(application.name)}/${tab}`)}>
+                                <Icon className="icon" />
+                                <span className="ap-item-text">
+                                    <span className="ap-item-name">{application.name || `#${application.index + 1} (no name)`}</span>
+                                    <span className="ap-item-sub">{application.template ? `template · ${made.filter(s => s.loaded).length} sub-applications` : short(application.remote)}</span>
+                                </span>
+                                <span className="ap-item-marks">
+                                    {unsaved(application.name) && <span className="ap-changed" title="Unsaved changes" />}
+                                    {count > 0 && <span className={`ap-count ${application.error ? '--error' : ''}`} title={[application.error, ...application.warnings].filter(Boolean).join('\n')}>{count}</span>}
+                                </span>
+                            </button>
+                            {made.map(item => <button key={item.folder} type="button" className="ap-item ap-item-made" title={item.error ?? `${item.folder}: made by ${application.name}`}
+                                onClick={() => go(`/_polo_/admin/applications/${encodeURIComponent(application.name)}/sub`)}>
+                                <span className="ap-item-text">
+                                    <span className="ap-item-name">{item.name}</span>
+                                    <span className="ap-item-sub">{item.folder}</span>
+                                </span>
+                                <span className="ap-item-marks">{item.error && <span className="ap-count" title={item.error}>!</span>}</span>
+                            </button>)}
+                        </React.Fragment>;
                     })}
                     <button type="button" className={`ap-item-add ${adding === file.name ? '--active' : ''}`}
                         onClick={() => go(`/_polo_/admin/applications/new/general?add=${encodeURIComponent(file.name)}`)}>
@@ -201,6 +223,7 @@ export const ApplicationsPage = () => {
                             <span className="ph-eyebrow">Application</span>
                             <span className="ap-file-chip"><IconFileText className="icon" />{adding ?? detail?.file}</span>
                             {adding && <span className="ap-new">New</span>}
+                            {template && <span className="ap-template-chip"><IconSitemap className="icon" />Template</span>}
                         </div>
                         <h1 className="ap-title">{get(draft, 'name') || (adding ? 'New application' : name)}</h1>
                         <div className="ap-head-row">
@@ -218,7 +241,7 @@ export const ApplicationsPage = () => {
                                 {tabs.find(t => t.key === issue.tab)!.label}<IconArrowRight className="icon" /></button>}
                         </div>)}
                     </div>}
-                    {detecting === draftKey && <DetectPanel key={draftKey} state={state} name={adding ? undefined : name} onClose={() => setDetecting(undefined)}
+                    {detecting === draftKey && <DetectPanel key={draftKey} state={state} name={adding ? undefined : name} paths={detectPaths} onClose={() => setDetecting(undefined)}
                         onUsed={() => adding ? go(`/_polo_/admin/applications/new/run?add=${encodeURIComponent(adding)}`) : go(`/_polo_/admin/applications/${encodeURIComponent(name ?? '')}/run`)} />}
                     <div className="ap-tabs">
                         <div className="ap-tab-list" role="tablist">
@@ -269,6 +292,7 @@ export const ApplicationsPage = () => {
                         {section.title === 'Warmup' && <WarmupURLs state={state} />}
                     </Section>)}
                     {tab === 'checkout' && checkout.map(section => <Section key={section.title} section={section} state={state} onlySet={onlySet} />)}
+                    {tab === 'sub' && <SubApplicationsTab state={state} name={adding ? undefined : name} listed={listed} go={go} />}
                     {tab === 'yaml' && detail && <Yaml detail={detail} />}
                 </div>}
                 {!draft && !error && configuration && !first && !adding && <div className="ph-empty">No application yet: add one to a file.</div>}

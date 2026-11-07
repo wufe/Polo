@@ -169,6 +169,16 @@ func (s *SubApplications) Statuses() map[string]TemplateStatus {
 	return statuses
 }
 
+// Status is what Polo knows of a template now
+func (s *SubApplications) Status(name string) (TemplateStatus, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if state, ok := s.templates[name]; ok {
+		return state.status, true
+	}
+	return TemplateStatus{}, false
+}
+
 // Template is a template of now (nil: none of that name)
 func (s *SubApplications) Template(name string) *models.ApplicationTemplate {
 	s.mu.Lock()
@@ -360,6 +370,8 @@ type TestRequest struct {
 
 // TestResult is what a template would make at a branch
 type TestResult struct {
+	// Warnings are the template's own (a placeholder the pattern has no group of)
+	Warnings []string            `json:"warnings"`
 	Branches []string            `json:"branches"`
 	Branch   string              `json:"branch"`
 	Commit   string              `json:"commit"`
@@ -384,7 +396,7 @@ type SubApplicationTry struct {
 // them (without loading anything)
 func (s *SubApplications) Test(template *models.ApplicationTemplate, branch string) (TestResult, error) {
 	conf := template.Configuration
-	result := TestResult{Branches: []string{}, Excluded: []string{}, Results: []SubApplicationTry{}}
+	result := TestResult{Warnings: append([]string{}, template.Warnings...), Branches: []string{}, Excluded: []string{}, Results: []SubApplicationTry{}}
 	repository, err := s.inspector.Open(conf.Remote, Credentials(conf))
 	if err != nil {
 		return result, err
