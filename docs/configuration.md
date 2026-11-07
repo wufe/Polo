@@ -738,6 +738,8 @@ folder's own options over them. A monorepo of guides, each on its own host:
   out, with an error in Polo's log and on the manager's Applications page; nothing is renamed. An
   application the files write with the name of a running sub-application takes it over, sessions and
   all.
+- A folder's own `name` (in `sub_applications.applications`) replaces the template's: a sub-application
+  that takes the place of an application keeps its name, and so its review notes.
 - `is_default` is left out of the sub-applications (only one application is the default).
 - An edit that makes a template invalid leaves its sub-applications as they were (the error is
   logged); a template removed from its file takes its sub-applications away.

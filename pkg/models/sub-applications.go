@@ -211,8 +211,15 @@ func (t *ApplicationTemplate) substitute(text string, match SubApplicationMatch)
 	})
 }
 
-// NameOf is the name of the sub-application of a match
+// NameOf is the name of the sub-application of a match: its folder's own, else the template's
 func (t *ApplicationTemplate) NameOf(match SubApplicationMatch) string {
+	for _, item := range t.Own(match.Folder) {
+		if key, _ := item.Key.(string); key == "name" {
+			if name, ok := item.Value.(string); ok && name != "" {
+				return t.substitute(name, match)
+			}
+		}
+	}
 	return t.substitute(t.Configuration.SubApplications.Name, match)
 }
 
@@ -260,7 +267,7 @@ func (t *ApplicationTemplate) Expand(match SubApplicationMatch) yaml.MapSlice {
 		case "sub_applications", "is_default":
 			continue
 		case "name":
-			entry.Value = t.NameOf(match)
+			entry.Value = t.substitute(t.Configuration.SubApplications.Name, match)
 		case "paths":
 			hasPaths = true
 			entry.Value = t.substituteValue(entry.Value, match)

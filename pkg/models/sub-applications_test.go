@@ -132,3 +132,20 @@ func TestATemplateWarnsOfAPlaceholderWithoutGroup(t *testing.T) {
 		t.Errorf("warnings:\n%s", warnings)
 	}
 }
+
+// A folder may keep a name of its own (an application it replaces, its notes): the tester and the
+// names of the template say it too
+func TestAFolderKeepsANameOfItsOwn(t *testing.T) {
+	template, builder, err := parseTemplate(t, "name: t\nremote: https://example.com/r\ncommands:\n  start:\n    - command: serve\n      fire_and_forget: true\nsub_applications:\n  pattern: ^apps/(?P<app>[^/]+)$\n  name: x ${app}\n  applications:\n    apps/web:\n      name: the web of ${app}\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	matches, _ := template.Match([]string{"apps/api", "apps/web"})
+	built, _, err := template.Build(matches[1], builder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if template.NameOf(matches[0]) != "x api" || template.NameOf(matches[1]) != "the web of web" || built.Name != "the web of web" {
+		t.Errorf("names: %q, %q, built %q", template.NameOf(matches[0]), template.NameOf(matches[1]), built.Name)
+	}
+}
