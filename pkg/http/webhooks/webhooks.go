@@ -30,10 +30,18 @@ type Handler struct {
 	sessions     *storage.Session
 	mediator     *background.Mediator
 	log          logging.Logger
+	// templates has the templates whose remote matches look for their folders now, and names them
+	templates func(matches func(remote string) bool) []string
 }
 
 func NewHandler(conf models.WebhooksConfiguration, applications *storage.Application, sessions *storage.Session, mediator *background.Mediator, logger logging.Logger) *Handler {
 	return &Handler{conf: conf, applications: applications, sessions: sessions, mediator: mediator, log: logger}
+}
+
+// WithTemplates has a push to a repository list the folders of its templates again
+func (h *Handler) WithTemplates(kick func(matches func(remote string) bool) []string) *Handler {
+	h.templates = kick
+	return h
 }
 
 // Register adds the endpoints whose secret is configured
@@ -178,6 +186,10 @@ func (h *Handler) handle(w http.ResponseWriter, e event) {
 				h.log.Errorf("[APP:%s] Fetch requested by a webhook: %s", conf.Name, err)
 			}
 		}(application)
+	}
+	// The templates of the repository look for their folders again
+	if h.templates != nil {
+		names = append(names, h.templates(func(remote string) bool { return wanted[NormalizeRemote(remote)] })...)
 	}
 	if len(names) == 0 {
 		reply(w, http.StatusAccepted, "No application uses this repository", map[string]interface{}{"applications": names})

@@ -464,7 +464,8 @@ func (s *Startup) reloadSubApplications(file string, templates []*models.Applica
 }
 
 // removeApplication takes an application out of Polo (a sub-application whose folder is gone):
-// its sessions stop, its fetches end; its review notes stay, for when it comes back
+// its sessions stop, its fetches end; its review notes stay, for when it comes back. Its clone
+// stays in the sessions folder, see TD-012
 func (s *Startup) removeApplication(application *models.Application, reason string) {
 	conf := application.GetConfiguration()
 	s.log.Infof("[APP:%s] Removed: %s", conf.Name, reason)

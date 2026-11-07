@@ -24,7 +24,7 @@ import (
 // sub_applications), and makes their sub-applications: the configuration watcher loads them, as
 // the applications of the files. It lists the folders through the inspector at start and every
 // fetch.interval of the template; the last listing is kept in a file, so that a restart loads the
-// sub-applications (and resumes their sessions) before the remote answers.
+// sub-applications (and resumes their sessions) before the remote answers (without it, see TD-013).
 type SubApplications struct {
 	inspector *versioning.Inspector
 	builder   *models.ApplicationBuilder
@@ -189,18 +189,23 @@ func (s *SubApplications) Template(name string) *models.ApplicationTemplate {
 	return nil
 }
 
-// Kick lists the folders of the templates of a remote now (a webhook said it changed)
-func (s *SubApplications) Kick(remote string) {
+// Kick lists the folders of the templates whose remote matches now (a webhook said it changed),
+// and returns their names
+func (s *SubApplications) Kick(matches func(remote string) bool) []string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, state := range s.templates {
-		if state.template.Configuration.Remote == remote {
+	kicked := []string{}
+	for name, state := range s.templates {
+		if matches(state.template.Configuration.Remote) {
+			kicked = append(kicked, name)
 			select {
 			case state.kick <- struct{}{}:
 			default:
 			}
 		}
 	}
+	sort.Strings(kicked)
+	return kicked
 }
 
 // watch lists the folders of a template now, then every fetch.interval, until it goes

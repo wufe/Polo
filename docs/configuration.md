@@ -297,7 +297,8 @@ global:
 
 Git hosts announce pushes and pull requests at `/_polo_/webhooks/github` and `/_polo_/webhooks/gitlab`:
 the applications whose `remote` is that repository fetch right away (instead of at their next
-`fetch.interval`), and the sessions of a closed pull request stop. An endpoint without a secret is off.
+`fetch.interval`), its [templates](#sub-applications) look for their folders again, and the sessions of
+a closed pull request stop. An endpoint without a secret is off.
 
 | Option | Type | Default | What it does |
 |---|---|---|---|

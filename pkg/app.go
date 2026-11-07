@@ -207,7 +207,7 @@ func NewApp(options AppOptions) *App {
 	authenticator.WithClientAddress(routingHandler.ClientAddress).WithConfigurationFile(configuration.GlobalFile)
 	restHandler := rest.NewHandler(environment, staticService, routingHandler, proxyHandler, queryService, requestService, graphService, notesService, hub, health, authenticator, logger)
 	restHandler.RegisterConfiguration(configuration, environment.GetExecutableFolder(), applicationBuilder, authenticator, inspector, subApplications)
-	webhooks.NewHandler(configuration.Global.Webhooks, applicationStorage, sessionStorage, mediator, logger).Register(restHandler.Router)
+	webhooks.NewHandler(configuration.Global.Webhooks, applicationStorage, sessionStorage, mediator, logger).WithTemplates(subApplications.Kick).Register(restHandler.Router)
 	if configuration.Global.MCP.Enabled {
 		mcp.NewHandler(notesService, applicationStorage, authenticator.Enabled).Register(restHandler.Router)
 		restHandler.WithMCP()
