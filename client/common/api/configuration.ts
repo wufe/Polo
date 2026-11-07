@@ -88,3 +88,54 @@ export interface IGlobalConfiguration {
 export const retrieveGlobalConfigurationAPI = () => request<IGlobalConfiguration>('GET', '/_polo_/api/configuration/global');
 export const patchGlobalConfigurationAPI = (patch: IPatchOperation[], version: string) =>
     request<IGlobalConfiguration>('PATCH', '/_polo_/api/configuration/global', patch, { 'If-Match': `"${version}"` });
+
+/** A way to build and run an application that Detect suggests from the files of its folder */
+export interface IPreset {
+    id: string;
+    title: string;
+    description: string;
+    /** What Polo found that suggests it */
+    evidence: string[];
+    /** What it takes for granted */
+    assumes?: string;
+    /** The options as the files write them: commands from the root of the repository */
+    configuration: TConfigurationValue;
+    /** The same, as a polo.yaml of the folder */
+    repositoryFile: string;
+}
+
+/** The polo.yaml of the application's folder, which the sessions take over its options */
+export interface IRepositoryFile {
+    path: string;
+    content: string;
+    warnings: string[];
+    /** Why a session would fail on it */
+    error?: string;
+    /** It is a configuration of Polo itself: the sessions leave it out */
+    ignored: boolean;
+    leftOut: string[];
+}
+
+export interface IDetection {
+    remote: string;
+    branches: string[];
+    branch: string;
+    commit: string;
+    folder: string;
+    found: boolean;
+    entries: { name: string; folder: boolean }[];
+    repositoryFile: IRepositoryFile | null;
+    presets: IPreset[];
+}
+
+export interface IDetectRequest {
+    application?: string;
+    remote: string;
+    credentials?: { username?: string; password?: string };
+    paths?: string[];
+    branch?: string;
+    main?: string;
+}
+
+/** detectAPI reads a branch of the remote: the application's folder, its polo.yaml, the presets its files suggest */
+export const detectAPI = (detection: IDetectRequest) => request<IDetection>('POST', '/_polo_/api/configuration/detect', detection);

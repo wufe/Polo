@@ -1,6 +1,8 @@
 package pkg
 
 import (
+	"path/filepath"
+
 	"github.com/wufe/polo/pkg/auth"
 	"github.com/wufe/polo/pkg/background"
 	"github.com/wufe/polo/pkg/background/queues"
@@ -199,7 +201,9 @@ func NewApp(options AppOptions) *App {
 	// The limits on sign-in attempts count by client address; promoted users leave this file
 	authenticator.WithClientAddress(routingHandler.ClientAddress).WithConfigurationFile(configuration.GlobalFile)
 	restHandler := rest.NewHandler(environment, staticService, routingHandler, proxyHandler, queryService, requestService, graphService, notesService, hub, health, authenticator, logger)
-	restHandler.RegisterConfiguration(configuration, environment.GetExecutableFolder(), applicationBuilder, authenticator)
+	// Detect reads the remotes in clones of its own, next to the applications'
+	inspector := versioning.NewInspector(filepath.Join(configuration.Global.SessionsFolder, ".inspect"))
+	restHandler.RegisterConfiguration(configuration, environment.GetExecutableFolder(), applicationBuilder, authenticator, inspector)
 	webhooks.NewHandler(configuration.Global.Webhooks, applicationStorage, sessionStorage, mediator, logger).Register(restHandler.Router)
 	if configuration.Global.MCP.Enabled {
 		mcp.NewHandler(notesService, applicationStorage, authenticator.Enabled).Register(restHandler.Router)

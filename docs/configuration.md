@@ -66,7 +66,11 @@ them as YAML nodes, so what a change does not touch stays as written, comments i
 layout: two spaces). Its Applications page edits the applications (every option, the [branch rules](#branches)' own under
 their Options, but an application's `roles`, which its Access page sets), its Server page the options of
 [`global:`](#global) (the rest of the section, such as `auth` and `webhooks`, it shows as written, secrets
-hidden). Its API, for admins only:
+hidden). Its Detect, on an application, reads the remote at a branch: the [`polo.yaml`](#the-repositorys-poloyaml) of
+the application's folder, which comes before what the page sets (it says so), and the presets the folder's
+files suggest (Vite, Next.js, Nuxt, Astro, SvelteKit, React Router, a start script, a Dockerfile, a
+Procfile, Go, Django, FastAPI, Flask, Rust, Rails, Rack, static files), each with what suggests it: Use puts
+one in the draft, Copy as polo.yaml gives the same for the repository. Its API, for admins only:
 
 | Endpoint | What it does |
 |---|---|
@@ -75,6 +79,7 @@ hidden). Its API, for admins only:
 | `PATCH /_polo_/api/configuration/applications/:name` | Changes it with a [JSON Patch](https://www.rfc-editor.org/rfc/rfc6902) (`[{"op": "replace", "path": "/healthcheck/url", "value": "/ready"}]`), paths under the application. The answer comes once Polo runs the change (6 seconds at most). |
 | `POST /_polo_/api/configuration/applications` | Adds `{"file": "polo.yml", "application": {"name": …, "remote": …, "commands": …}}` at the end of a file's applications (the file by its path or its name). |
 | `GET /_polo_/api/configuration/global`, `PATCH …/global` | The global section, likewise: `restart` says the file differs from what Polo runs with. A change of `auth.roles` or `max_concurrent_sessions` applies at once, the rest at the next start. It goes to the file of the global section, else to the first file. |
+| `POST /_polo_/api/configuration/detect` | Detect: reads a branch of a remote, `{"remote": …, "paths": […], "branch": …, "main": "^main$", "application": …, "credentials": {…}}`, and answers its `branches`, the `branch` read (the one asked, else the first the `main` test matches, else the remote's HEAD), its `commit`, the application's `folder` and its `entries`, the folder's `repositoryFile` (the [`polo.yaml`](#the-repositorys-poloyaml) the sessions would take, its `warnings`, the `error` a session would fail on, `ignored` for a configuration of Polo itself) and the `presets` its files suggest. An `application` named lends its saved credentials when the request leaves the password out or masked. Polo keeps a clone of each remote it reads, in `<sessions_folder>/.inspect` (commits and trees only, when the remote serves partial clones); nothing runs. |
 
 Two differences from JSON Patch, for keys that may be left to their defaults: `add` and `replace` both
 set a key, making the mappings missing on the way, and `remove` of a key that is not set does nothing

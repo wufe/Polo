@@ -18,11 +18,17 @@ import (
 func adminEnv(t *testing.T) (*env, string) {
 	t.Helper()
 	e := startEnv(t, envOptions{})
+	return e, becomeAdmin(t, e)
+}
+
+// becomeAdmin creates the first admin with the setup code, and returns its cookie
+func becomeAdmin(t *testing.T, e *env) string {
+	t.Helper()
 	r := postForm(e, "/_polo_/auth/setup", url.Values{"code": {setupCode(t, e)}, "name": {"simone"}, "password": {adminPassword}})
 	if r.StatusCode != http.StatusOK {
 		t.Fatalf("setup: %d %s", r.StatusCode, r.Body)
 	}
-	return e, sessionCookie(t, r)
+	return sessionCookie(t, r)
 }
 
 func passwordSignIn(t *testing.T, e *env, name string, password string) string {

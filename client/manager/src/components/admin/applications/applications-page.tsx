@@ -10,12 +10,13 @@ import { useMe } from '@polo/common/state/me';
 import { useStatus } from '@polo/common/state/queries';
 import {
     IconAlertCircle, IconAlertTriangle, IconArrowRight, IconBrandGit, IconCheck, IconCopy, IconDeviceFloppy, IconFileText, IconFilter,
-    IconFolder, IconInfoCircle, IconPlus,
+    IconFolder, IconInfoCircle, IconPlus, IconWand,
 } from '../../home/icons';
 import { showToast, Toast } from '../../home/toast';
 import { Frame } from '../frame';
 import { BranchesTab } from './branches-tab';
 import { CommandsTab } from './commands-tab';
+import { DetectPanel } from './detect-panel';
 import { changes, get, patch, set } from './draft';
 import { IFormState, Section } from './fields';
 import { checkout, Forwards, general, health, helper, kubernetes, ports, Replace, repository, requests, runtimes, WarmupURLs } from './sections';
@@ -98,6 +99,8 @@ export const ApplicationsPage = () => {
     const [drafts, setDrafts] = useState<Record<string, TConfigurationValue>>({});
     const [onlySet, setOnlySet] = useState(false);
     const [busy, setBusy] = useState(false);
+    // detecting is the application whose Detect panel is open
+    const [detecting, setDetecting] = useState<string>();
     useEffect(() => { document.title = 'Applications · Polo'; }, []);
     useEffect(() => {
         if (!routeName && !adding && first) navigate(`/_polo_/admin/applications/${encodeURIComponent(first)}`, { replace: true });
@@ -200,7 +203,12 @@ export const ApplicationsPage = () => {
                             {adding && <span className="ap-new">New</span>}
                         </div>
                         <h1 className="ap-title">{get(draft, 'name') || (adding ? 'New application' : name)}</h1>
-                        {get(draft, 'remote') && <span className="ap-remote">{isFolder(get(draft, 'remote')) ? <IconFolder className="icon" /> : <IconBrandGit className="icon" />}{get(draft, 'remote')}</span>}
+                        <div className="ap-head-row">
+                            {get(draft, 'remote') && <span className="ap-remote">{isFolder(get(draft, 'remote')) ? <IconFolder className="icon" /> : <IconBrandGit className="icon" />}{get(draft, 'remote')}</span>}
+                            <button type="button" className={`ad-btn ap-detect-button ${detecting === draftKey ? '--on' : ''}`} disabled={!get(draft, 'remote')}
+                                title="Reads the remote: the polo.yaml of the application’s folder, and how its files suggest it builds and runs"
+                                onClick={() => setDetecting(detecting === draftKey ? undefined : draftKey)}><IconWand className="icon" />Detect</button>
+                        </div>
                     </div>
                     {issues.length > 0 && <div className="ap-issues">
                         {issues.map((issue, i) => <div key={i} className={`ap-issue --${issue.kind}`}>
@@ -210,6 +218,8 @@ export const ApplicationsPage = () => {
                                 {tabs.find(t => t.key === issue.tab)!.label}<IconArrowRight className="icon" /></button>}
                         </div>)}
                     </div>}
+                    {detecting === draftKey && <DetectPanel key={draftKey} state={state} name={adding ? undefined : name} onClose={() => setDetecting(undefined)}
+                        onUsed={() => adding ? go(`/_polo_/admin/applications/new/run?add=${encodeURIComponent(adding)}`) : go(`/_polo_/admin/applications/${encodeURIComponent(name ?? '')}/run`)} />}
                     <div className="ap-tabs">
                         <div className="ap-tab-list" role="tablist">
                             {tabs.filter(t => !adding || t.key !== 'yaml').map(t => <button key={t.key} type="button" role="tab" aria-selected={t.key === tab}

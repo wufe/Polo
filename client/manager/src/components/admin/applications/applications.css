@@ -263,3 +263,54 @@ button.ap-variable:hover { color: var(--text); }
 /* The server (the design's Server view): the global section, the same form without the list of files */
 .sv-tools { display: flex; justify-content: flex-end; margin-top: 18px; }
 .sv-tools .ap-only { margin-bottom: 0; }
+
+/* Detect: the remote read at a branch, its polo.yaml and the presets of its files */
+.ap-head-row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 16px; }
+.ap-head-row .ap-remote { flex: 1 1 260px; }
+.ap-detect-button.--on { border-color: var(--accent); background: #221a1c; color: var(--text); }
+.ap-detect { margin-top: 20px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-sub); }
+.ap-detect-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.ap-detect-head > .icon { width: 18px; height: 18px; color: #c9b8e0; }
+.ap-detect-head h2 { margin: 0; font-size: 17px; font-weight: 600; }
+.ap-detect-head > span { flex: 1 1 240px; font-size: 13px; color: var(--faint); }
+.ap-detect-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ap-detect-tools .ad-select { max-width: 260px; }
+.ap-detect-close { padding: 0 9px; }
+.ap-detect-empty { display: flex; align-items: center; gap: 8px; padding: 16px 14px; font-size: 13px; color: var(--faint); overflow-wrap: anywhere; }
+.ap-detect-empty .icon { width: 16px; height: 16px; }
+.ap-spin { animation: ap-spin 1s linear infinite; }
+@keyframes ap-spin { to { transform: rotate(360deg); } }
+.ap-detect-where { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 12px 14px 0; font-size: 12px; color: var(--text-2); }
+.ap-detect-where .mono { padding: 2px 8px; border-radius: 4px; background: var(--bg-pop); }
+.ap-detect-missing { color: var(--warn); }
+.ap-detect-file { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding: 12px 14px 0; }
+.ap-detect-file .ap-yaml { align-self: stretch; margin-top: 4px; }
+.ap-detect-notice { display: flex; align-items: flex-start; gap: 10px; align-self: stretch; margin: 12px 14px 0; padding: 10px 12px; border-radius: 8px; font-size: 14px; line-height: 1.5; overflow-wrap: anywhere; }
+.ap-detect-file .ap-detect-notice { margin: 0; }
+.ap-detect-notice .icon { flex: none; width: 17px; height: 17px; margin-top: 2px; }
+.ap-detect-notice.--warning { border: 1px solid #5a4a2d; background: #231e16; color: #eee0c4; }
+.ap-detect-notice.--warning .icon { color: #e0b46c; }
+.ap-detect-notice.--error { border: 1px solid #5a3a36; background: #1f1819; color: #ecd9d7; }
+.ap-detect-notice.--error .icon { color: var(--alert); }
+.ap-detect-notice.--info { border: 1px solid #2d3f4a; background: #161d22; color: #d3e0e8; }
+.ap-detect-notice.--info .icon { color: #8fb4c9; }
+.ap-detect-warning { display: flex; align-items: flex-start; gap: 8px; font-size: 13px; color: var(--muted-2); overflow-wrap: anywhere; }
+.ap-detect-warning .icon { flex: none; width: 14px; height: 14px; margin-top: 3px; color: #e0b46c; }
+.ap-detect-presets { display: flex; flex-direction: column; gap: 10px; padding: 16px 14px 16px; }
+.ap-detect-presets h3 { margin: 0; font-size: 14px; font-weight: 600; color: var(--text-2); }
+.ap-preset { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 12px 24px; padding: 14px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--bg-input); }
+.ap-preset.--first { border-color: #4a3a5a; }
+.ap-preset-text { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.ap-preset-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 15px; font-weight: 600; }
+.ap-preset-title small { padding: 1px 8px; border-radius: 10px; background: #2a2236; font-size: 11px; font-weight: 600; color: #c9b8e0; }
+.ap-preset-description { font-size: 13px; line-height: 1.5; color: var(--muted-2); }
+.ap-preset-evidence { display: flex; flex-wrap: wrap; gap: 6px; }
+.ap-preset-evidence code { padding: 2px 7px; border-radius: 4px; background: var(--bg-pop); font-family: var(--mono); font-size: 11px; color: var(--text-2); overflow-wrap: anywhere; }
+.ap-preset-assumes { font-size: 12px; color: var(--faint); }
+.ap-preset-commands { display: flex; flex-direction: column; gap: 4px; min-width: 0; margin: 0; padding: 0 0 0 18px; font-size: 12px; color: var(--text-2); }
+.ap-preset-commands li { overflow-wrap: anywhere; }
+.ap-preset-commands small { margin-left: 8px; font-size: 11px; color: var(--fainter); }
+.ap-preset-stop { list-style: none; margin-left: -18px; }
+.ap-preset-stop small { margin: 0 8px 0 0; }
+.ap-preset-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; grid-column: 1 / -1; }
+.ap-preset-use { border-color: var(--accent); color: var(--text); }

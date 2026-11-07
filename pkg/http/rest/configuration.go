@@ -21,6 +21,7 @@ import (
 	"github.com/wufe/polo/pkg/models"
 	"github.com/wufe/polo/pkg/storage"
 	"github.com/wufe/polo/pkg/utils"
+	"github.com/wufe/polo/pkg/versioning"
 	yamlv2 "gopkg.in/yaml.v2"
 	"gopkg.in/yaml.v3"
 )
@@ -42,18 +43,21 @@ type configurationAPI struct {
 	running models.GlobalConfiguration
 	builder *models.ApplicationBuilder
 	auth    *auth.Authenticator
+	// inspector reads remotes for Detect (nil: none)
+	inspector *versioning.Inspector
 }
 
 // RegisterConfiguration serves the configuration of the files Polo read at start; folder is
 // Polo's (the default sessions folder is there)
-func (h *Handler) RegisterConfiguration(configuration *models.RootConfiguration, folder string, builder *models.ApplicationBuilder, authenticator *auth.Authenticator) {
-	api := &configurationAPI{h: h, files: configuration.Files, folder: folder, running: configuration.Global, builder: builder, auth: authenticator}
+func (h *Handler) RegisterConfiguration(configuration *models.RootConfiguration, folder string, builder *models.ApplicationBuilder, authenticator *auth.Authenticator, inspector *versioning.Inspector) {
+	api := &configurationAPI{h: h, files: configuration.Files, folder: folder, running: configuration.Global, builder: builder, auth: authenticator, inspector: inspector}
 	h.Router.GET("/_polo_/api/configuration", h.admins(api.getOverview))
 	h.Router.GET("/_polo_/api/configuration/global", h.admins(api.getGlobal))
 	h.Router.PATCH("/_polo_/api/configuration/global", h.admins(api.patchGlobal))
 	h.Router.POST("/_polo_/api/configuration/applications", h.admins(api.addApplication))
 	h.Router.GET("/_polo_/api/configuration/applications/:name", h.admins(api.getApplication))
 	h.Router.PATCH("/_polo_/api/configuration/applications/:name", h.admins(api.patchApplication))
+	h.Router.POST("/_polo_/api/configuration/detect", h.admins(api.detect))
 }
 
 // ConfiguredApplicationObject is an application of a configuration file

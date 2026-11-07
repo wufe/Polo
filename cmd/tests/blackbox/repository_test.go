@@ -108,3 +108,54 @@ func (e *env) builtSessionOf(checkout string, application string) object {
 	e.t.Fatalf("session %s is not alive", uuid)
 	return nil
 }
+
+// Detect reads a branch of a remote for the application editor: the folder of its paths, the
+// polo.yaml that would come first, and the presets its files suggest
+func TestDetectReadsTheApplicationsFolder(t *testing.T) {
+	fixedSince(t, "Detect is new in v2")
+	t.Parallel()
+	files := map[string]string{
+		"apps/web/package.json": `{"scripts": {"build": "vite build"}, "devDependencies": {"vite": "8.3.5"}}`,
+		"apps/web/polo.yaml":    "commands:\n  start:\n    - command: make serve\n      fire_and_forget: true\nremote: elsewhere\n",
+		"pnpm-lock.yaml":        "lockfileVersion: '9.0'\n",
+	}
+	e := startEnv(t, envOptions{files: files, prepare: func(repo *polotest.Repository) {
+		repo.Git("checkout", "-q", "-b", "feature/plain")
+		repo.Git("rm", "-q", "apps/web/polo.yaml")
+		repo.Git("commit", "-q", "-m", "Without it")
+		repo.Git("checkout", "-q", "main")
+	}})
+	admin := becomeAdmin(t, e)
+	detect := func(body map[string]interface{}) object {
+		t.Helper()
+		r := e.polo.Do(nil, http.MethodPost, "/_polo_/api/configuration/detect", body, "Cookie", admin)
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("detect = %d %s", r.StatusCode, r.Body)
+		}
+		return asObject(t, result(t, r))
+	}
+	found := detect(map[string]interface{}{"application": "app", "remote": e.repo.Path, "paths": []string{"apps/web"}, "main": "^main$"})
+	if found["branch"] != "main" || found["folder"] != "apps/web" || found["found"] != true || len(asArray(t, found["branches"])) != 2 {
+		t.Fatalf("detect = %v", found)
+	}
+	file := asObject(t, found["repositoryFile"])
+	if file["path"] != "apps/web/polo.yaml" || !strings.Contains(fmt.Sprint(file["warnings"]), "remote is not taken from the repository") {
+		t.Errorf("repositoryFile = %v", file)
+	}
+	presets := asArray(t, found["presets"])
+	if len(presets) < 1 || asObject(t, presets[0])["id"] != "vite" {
+		t.Fatalf("presets = %v", presets)
+	}
+	start := asArray(t, asObject(t, asObject(t, asObject(t, presets[0])["configuration"])["commands"])["start"])
+	if first := asObject(t, start[0]); first["command"] != "pnpm install --frozen-lockfile --ignore-scripts" || first["working_dir"] != "./apps/web" {
+		t.Errorf("the first start command = %v", first)
+	}
+
+	plain := detect(map[string]interface{}{"remote": e.repo.Path, "paths": []string{"apps/web"}, "branch": "feature/plain"})
+	if plain["branch"] != "feature/plain" || plain["repositoryFile"] != nil {
+		t.Errorf("detect of feature/plain = %v", plain)
+	}
+	if r := e.polo.Do(nil, http.MethodPost, "/_polo_/api/configuration/detect", map[string]interface{}{"remote": "/nowhere/at/all"}, "Cookie", admin); r.StatusCode != http.StatusUnprocessableEntity {
+		t.Errorf("a remote that is not there = %d %s", r.StatusCode, r.Body)
+	}
+}
