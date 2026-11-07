@@ -408,6 +408,7 @@ forwards:
 | `recurse_submodules` | bool | `true` | Clones the submodules too. *shared* |
 | `use_folder_copy` | bool | `false` | Builds the folder of a session by copying the application's own clone instead of cloning it. |
 | `clean_on_exit` | bool | `true` | Deletes the folder of a session when the session goes away (not while a failed session is about to be retried). |
+| `repository_configuration` | bool | `true` | The sessions take the `polo.yaml` of the application's folder in the repository over the options below ([The repository's `polo.yaml`](#the-repositorys-poloyaml)). `false` leaves it out. *shared* |
 
 **`credentials`** are what Polo's own git commands (clone, fetch, reset) sign in to an `http(s)`
 remote with, so that the remote's URL holds no secret. The commands of the sessions never get them.
@@ -438,6 +439,50 @@ paths:
   - apps/web
   - packages/ui
 ```
+
+### The repository's `polo.yaml`
+
+The repository may say itself how the application builds and runs: a `polo.yaml` (or `polo.yml`, when
+there is no `polo.yaml`) in the application's folder, the first of its `paths`, else the root of the
+repository. Each session reads it at its commit, once checked out, and what it says comes **before**
+the application's options and its branch rule's: the commands written in Polo's configuration run for
+the commits whose folder has none. A commit that changes the file builds again like any other change
+under the paths. The build page shows which file a session took.
+
+```yaml
+# Docs/reversenet/polo.yaml
+commands:
+  start:
+    - command: pnpm install --frozen-lockfile --ignore-scripts
+    - command: pnpm run build
+    - command: pnpm exec vite preview --host 127.0.0.1 --port {{port}} --strictPort
+      fire_and_forget: true
+healthcheck:
+  url: /
+startup:
+  timeout: 600
+```
+
+- It may set `commands`, `healthcheck`, `warmup`, `startup`, `target`, `port`, `forwards`, `headers`,
+  `helper`, `host` and `preserve_host`, as an application does (placeholders included). The other
+  options stay with Polo's configuration (`remote`, `credentials`, `paths`, `default_hosts`, `roles`,
+  the limits, `branches`, `recycle`, `fetch`, `runtime`…): the session's log warns about one the file
+  sets, and leaves it out.
+- Its `commands` replace the application's whole, `start` and `stop`: `start` is required, and `stop`
+  too unless a start command is `fire_and_forget`. They run from the folder of the file: a relative
+  `working_dir` is relative to it.
+- The other options apply one by one, as a branch rule's do (the table of [Branches](#branches)), and
+  `warmup` whole.
+- `forwards` of the TCP and UDP protocols are left out with a warning: they open a port on Polo's host,
+  which only Polo's configuration may.
+- A file Polo cannot take (not YAML, `commands` without `start`) fails the session, with the reason in
+  its log: the application's own commands do not run in its place.
+- A `polo.yaml` that is a configuration of Polo itself (with `global:` or `applications:`, as a
+  repository may hold for a Polo of its own) is left out, with a warning.
+- `repository_configuration: false`, on the application or on a branch rule, leaves the file out.
+
+Whoever may push to a branch decides what its sessions run, file or not (the build runs the
+repository's scripts): the file only lets them say it in the repository too.
 
 ### Who may do what (`roles`)
 
@@ -643,7 +688,7 @@ matches:
 
 | Overridden | How |
 |---|---|
-| `host`, `remote`, `target`, `preserve_host`, `disable_terminal_prompt`, `recurse_submodules` | when set |
+| `host`, `remote`, `target`, `preserve_host`, `disable_terminal_prompt`, `recurse_submodules`, `repository_configuration` | when set |
 | `roles` | role by role |
 | `helper.position`, `helper.injection.only` | when set |
 | `helper.injection.always` | only when `true` (a branch cannot turn it off) |
@@ -767,6 +812,8 @@ A v1 configuration works in v2 as it is. These answers differ, on purpose:
 | `.yaml` files | Not read | Read, when they have `global:` or `applications:` | Rename a `.yaml` file that must not load. |
 | An application added to a configuration file while Polo runs | Loaded at the next restart | Loaded within 2 seconds ([Reloading](#reloading)) | Nothing. |
 | A password in a remote's URL | Shown (API, manager, logs) | Masked | Move it to [`credentials`](#the-repository). |
+| A `polo.yaml` (or `polo.yml`) in the application's folder of the repository | A file of the repository | Taken by the sessions over the application's options ([The repository's `polo.yaml`](#the-repositorys-poloyaml)), unless it is a configuration of Polo itself (`global:`, `applications:`) | Nothing, or `repository_configuration: false` to leave it out. |
+| `global.max_concurrent_sessions` changed while Polo runs | Taken at the next start | Taken at once | Nothing. |
 
 ## A complete example
 

@@ -18,7 +18,7 @@ import { BranchesTab } from './branches-tab';
 import { CommandsTab } from './commands-tab';
 import { changes, get, patch, set } from './draft';
 import { IFormState, Section } from './fields';
-import { checkout, Forwards, general, health, helper, kubernetes, ports, Replace, requests, runtimes, WarmupURLs } from './sections';
+import { checkout, Forwards, general, health, helper, kubernetes, ports, Replace, repository, requests, runtimes, WarmupURLs } from './sections';
 import '../../home/home.css';
 import '../admin.css';
 import './applications.css';
@@ -233,6 +233,7 @@ export const ApplicationsPage = () => {
                             <Runtime state={state} />
                         </Section>
                         {onKubernetes && kubernetes.map(section => <Section key={section.title} section={section} state={state} onlySet={onlySet} />)}
+                        <Section section={repository} state={state} onlySet={onlySet} />
                         <Section section={{ title: 'Commands', note: onKubernetes ? 'Optional, on this host, around the release' : 'What the sessions run', fields: [] }}
                             state={state} onlySet={false}>
                             <CommandsTab state={state} kubernetes={onKubernetes} />

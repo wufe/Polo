@@ -4,6 +4,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path"
+	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -334,16 +338,13 @@ func (w *SessionBuildWorker) buildSession(session *models.Session) {
 // startSession builds a session and starts it; resumed starts a held session once confirmed:
 // its folder is ready and its commands ran up to the one serving it
 func (w *SessionBuildWorker) startSession(session *models.Session, resumed bool) {
-	conf := session.GetConfiguration()
-	appStartupTimeout := conf.Startup.Timeout
-	appHealthcheck := conf.Healthcheck
-
-	sessionStartTimeoutContext, cancelSessionStartTimeout := context.WithTimeout(context.Background(), time.Second*time.Duration(appStartupTimeout))
-	defer cancelSessionStartTimeout()
-	sessionStartContext, cancelSessionStart := context.WithCancel(sessionStartTimeoutContext)
+	// The start may last startup.timeout from now: the timeout is known once the folder is
+	// checked out (the polo.yaml of the repository may say it)
+	started := time.Now()
+	sessionBuildContext, cancelSessionStart := context.WithCancel(context.Background())
 	defer session.Context.
 		Named(models.SessionBuildContextKey).
-		With(sessionStartContext, cancelSessionStart).
+		With(sessionBuildContext, cancelSessionStart).
 		Delete()
 	defer cancelSessionStart()
 
@@ -370,8 +371,21 @@ func (w *SessionBuildWorker) startSession(session *models.Session, resumed bool)
 			w.mediator.CleanSession.Enqueue(session, models.SessionStatusStartFailed)
 			return
 		}
+		if err := w.takeRepositoryConfiguration(session); err != nil {
+			// A file the repository holds but Polo cannot take: never the application's commands instead
+			session.LogError([]byte(err.Error()))
+			session.SetKillReason(models.KillReasonBuildFailed)
+			session.GetEventBus().PublishEvent(models.SessionEventTypePreparingFoldersFailed, session)
+			abort()
+			w.mediator.CleanSession.Enqueue(session, models.SessionStatusStartFailed)
+			return
+		}
 		w.sessionStorage.Update(session)
 	}
+	conf := session.GetConfiguration()
+	appHealthcheck := conf.Healthcheck
+	sessionStartContext, cancelSessionStartTimeout := context.WithDeadline(sessionBuildContext, started.Add(time.Second*time.Duration(conf.Startup.Timeout)))
+	defer cancelSessionStartTimeout()
 
 	// Cleanup on context done
 	go func() {
@@ -452,6 +466,66 @@ func (w *SessionBuildWorker) startSession(session *models.Session, resumed bool)
 
 	session.Application.GetEventBus().PublishEvent(models.ApplicationEventTypeSessionBuildSucceeded, session.Application)
 	confirm()
+}
+
+// takeRepositoryConfiguration reads the polo.yaml of the application's folder in the session's
+// checkout (the first of its paths, else the root), which takes priority over the application's
+// options; unless the configuration leaves it out (repository_configuration: false). A file Polo
+// cannot take is an error: the application's commands are for the commits without one
+func (w *SessionBuildWorker) takeRepositoryConfiguration(session *models.Session) error {
+	// A retry reads it again: the file of the attempt before does not count
+	session.SetRepository(nil)
+	conf := session.GetConfiguration()
+	if !conf.UsesRepositoryConfiguration() {
+		return nil
+	}
+	folder := models.RepositoryFolder(session.GetPaths())
+	var file *models.RepositoryFile
+	for _, name := range models.RepositoryFileNames {
+		inRepository := path.Join(folder, name)
+		content, err := os.ReadFile(filepath.Join(session.Folder, filepath.FromSlash(inRepository)))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("Could not read %s of the repository: %s", inRepository, err.Error())
+		}
+		if file != nil {
+			session.LogWarn([]byte(fmt.Sprintf("%s is left out: %s comes first", inRepository, file.Path)))
+			continue
+		}
+		file = &models.RepositoryFile{Path: inRepository, Content: string(content)}
+	}
+	if file == nil {
+		return nil
+	}
+	_, warnings, err := file.Parse()
+	if errors.Is(err, models.ErrServerConfiguration) {
+		session.LogWarn([]byte(fmt.Sprintf("%s of the repository: %s", file.Path, err.Error())))
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("%s of the repository cannot be taken: %s", file.Path, err.Error())
+	}
+	for _, warning := range warnings {
+		session.LogWarn([]byte(fmt.Sprintf("%s of the repository: %s", file.Path, warning)))
+	}
+	session.SetRepository(file)
+	session.LogInfo([]byte(fmt.Sprintf("Taking %s of the repository: what it says comes before the application's options", file.Path)))
+	conf = session.GetConfiguration()
+	// The port was chosen before the file was read
+	if slices.Contains(conf.Port.Except, session.Port) {
+		port, err := w.portRetriever.GetFreePort(conf.Port)
+		if err != nil {
+			return fmt.Errorf("Could not get a free port outside the port.except of %s", file.Path)
+		}
+		session.SetPort(port)
+		session.LogInfo([]byte(fmt.Sprintf("Found new free port: %d (%s leaves out the one before)", port, file.Path)))
+	}
+	if target := session.GetTarget(); !strings.Contains(target, "{{") {
+		session.LogInfo([]byte(fmt.Sprintf("Session target is %s", target)))
+	}
+	return nil
 }
 
 func (w *SessionBuildWorker) prepareFolders(session *models.Session) error {

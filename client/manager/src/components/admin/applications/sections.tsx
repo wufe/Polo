@@ -92,6 +92,11 @@ export const runtimes: [string, string][] = [
     ['shell', 'The commands run on this host: they build the application and start it.'],
     ['kubernetes', 'Each session is a Helm release in a namespace of its own; Polo installs it, waits for it, and proxies to a service.'],
 ];
+/** Above the commands: the polo.yaml of the repository comes before them */
+export const repository: ISectionDefinition = { title: 'From the repository', note: 'The application’s own polo.yaml', fields: [
+    { path: 'repository_configuration', label: 'Take its polo.yaml', kind: 'bool', def: true, help:
+        'The polo.yaml of the application’s folder (the first of the paths, else the root), at the commit of each session, comes before these options: its commands, health check, startup, target, ports, forwards, headers and helper. The commands here run for the commits without one.' },
+] };
 /** Below the commands */
 export const ports: ISectionDefinition = { title: 'Ports', note: 'What {{port}}, {{port2}}… pick from', fields: [
     { path: 'port.except', label: 'Never pick', kind: 'ints', def: [], example: '5432, 6379', help: 'Ports in use on this machine that Polo should leave alone.' },

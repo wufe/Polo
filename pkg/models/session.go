@@ -126,9 +126,13 @@ type Session struct {
 	// Paths are the application's paths the session is checked out with (none: the whole
 	// repository). Kept, so that the watch builds a watched branch again once they change,
 	// even without a new commit, restarts included
-	Paths          []string      `json:"paths,omitempty"`
-	Context        *contextStore `json:"-"`
-	L4Forwards     []*L4Forward  `json:"-"`
+	Paths []string `json:"paths,omitempty"`
+	// Repository is the polo.yaml of the application's folder the session was checked out with
+	// (nil: none, or left out): it takes priority over the application's options. Kept as
+	// written, so that a restart takes it again
+	Repository     *RepositoryFile `json:"repository,omitempty"`
+	Context        *contextStore   `json:"-"`
+	L4Forwards     []*L4Forward    `json:"-"`
 	logs           []Log
 	shortUUID      string
 	createdAt      time.Time
@@ -469,9 +473,41 @@ func (session *Session) InitializeConfiguration() {
 }
 
 // getMatchingConfiguration is the configuration of the session's application for its
-// checkout, with the overrides of its branch
+// checkout, with the overrides of its branch, and over them what the polo.yaml of its
+// repository says (unless the configuration leaves it out)
 func (session *Session) getMatchingConfiguration() ApplicationConfiguration {
-	return session.Application.ConfigurationFor(session.Checkout)
+	conf := session.Application.ConfigurationFor(session.Checkout)
+	if session.Repository != nil && conf.UsesRepositoryConfiguration() {
+		// Read when the session was built: what fails now failed then, and the file was left out
+		if repository, _, err := session.Repository.Parse(); err == nil {
+			conf.ApplyRepository(repository)
+		}
+	}
+	return conf
+}
+
+// GetRepository is the polo.yaml of the repository the session takes (nil: none)
+func (session *Session) GetRepository() *RepositoryFile {
+	session.RLock()
+	defer session.RUnlock()
+	return session.Repository
+}
+
+// SetRepository records the polo.yaml of the repository the session was checked out with (nil:
+// none), and takes it in its configuration
+func (session *Session) SetRepository(file *RepositoryFile) {
+	session.Lock()
+	defer session.Unlock()
+	session.Repository = file
+	session.configuration = session.getMatchingConfiguration()
+}
+
+// SetPort gives the session another port (and its {{port}})
+func (session *Session) SetPort(port int) {
+	session.Lock()
+	session.Port = port
+	session.Unlock()
+	session.SetVariable("port", fmt.Sprint(port))
 }
 
 // ConfigurationFor returns the configuration of the application for a checkout (a branch, a

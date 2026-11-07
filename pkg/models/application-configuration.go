@@ -275,6 +275,9 @@ func (a *ApplicationConfiguration) OverrideWith(override SharedConfiguration) {
 	if override.PreserveHost != nil {
 		a.PreserveHost = override.PreserveHost
 	}
+	if override.RepositoryConfiguration != nil {
+		a.RepositoryConfiguration = override.RepositoryConfiguration
+	}
 	if override.Helper.Position != "" {
 		a.Helper.Position = override.Helper.Position
 	}

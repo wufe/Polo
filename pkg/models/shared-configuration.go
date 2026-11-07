@@ -26,6 +26,9 @@ type SharedConfiguration struct {
 	// Roles says what each role may do here: role → capabilities. A role set here replaces
 	// what global.auth.roles (or the built-in default) gives it
 	Roles Roles `yaml:"roles" json:"roles,omitempty"`
+	// RepositoryConfiguration false leaves out the polo.yaml of the application's folder in the
+	// repository, which the sessions otherwise take over these options (see RepositoryKeys)
+	RepositoryConfiguration *bool `yaml:"repository_configuration" json:"repositoryConfiguration,omitempty"`
 }
 
 // Roles are capabilities by role (see ConfigurableRoles and Capabilities)

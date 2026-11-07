@@ -7,7 +7,7 @@ import { IconFilter, IconInfoCircle, IconLock, IconX } from '../../home/icons';
 import { CommandsTab } from './commands-tab';
 import { get, set } from './draft';
 import { IFieldDefinition, IFormState, ISectionDefinition, Section } from './fields';
-import { checkout, Forwards, general, health, helper, ports, Replace, requests } from './sections';
+import { checkout, Forwards, general, health, helper, ports, Replace, repository, requests } from './sections';
 
 // A branch rule may set the shared options for the checkouts it matches (docs/configuration.md, "Branches"):
 // each one it sets replaces the application's, an empty one keeps it; roles go role by role
@@ -26,7 +26,7 @@ const merge = (under: TConfigurationValue, over: TConfigurationValue): TConfigur
     return over === undefined || over === null || over === '' ? under : over;
 };
 
-const all = [...general, ...health, ...requests, helper, ports, ...checkout];
+const all = [...general, ...health, ...requests, helper, ports, repository, ...checkout];
 /** The application's field of a path, as a rule shows it: nothing required, what it leaves out comes from the application */
 const field = (path: string, help?: string): IFieldDefinition => {
     const of = all.flatMap(s => s.fields).find(f => f.path === path)!;
@@ -57,10 +57,11 @@ const helperOfRule = section('Helper', undefined, [
     field('helper.injection.only'),
 ]);
 const portsOfRule = section('Ports', undefined, [field('port.except')]);
+const repositoryOfRule = section('From the repository', undefined, [field('repository_configuration', 'Off: its sessions leave out the polo.yaml of the repository.')]);
 
 /** The keys a rule sets for each area, as its first level writes them */
 const areaKeys: Record<TArea, string[]> = {
-    run     : ['commands', 'port'],
+    run     : ['commands', 'port', 'repository_configuration'],
     requests: ['target', 'host', 'preserve_host', 'headers', 'forwards', 'helper'],
     health  : ['healthcheck', 'startup', 'recycle'],
     checkout: ['remote', 'disable_terminal_prompt', 'recurse_submodules'],
@@ -127,6 +128,7 @@ export const RuleOptions = ({ index, rule, saved, application, defaults, name, c
                     rule={{ inherited: { start: get(application, 'commands.start') ?? [], stop: get(application, 'commands.stop') ?? [], clean: [] } }} />
             </Section>
             <Section section={portsOfRule} state={state} onlySet={onlyOwn} />
+            <Section section={repositoryOfRule} state={state} onlySet={onlyOwn} />
         </>}
         {area === 'requests' && <>
             {sections.requests!.map(s => <Section key={s.title} section={s} state={state} onlySet={onlyOwn} />)}
