@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -64,5 +65,34 @@ func TestUpgradeFromV1KeepsAliveSessions(t *testing.T) {
 	matches, _ := filepath.Glob(filepath.Join(instance.Home, "db.migrated-*"))
 	if len(matches) != 1 {
 		t.Fatalf("the v1 database was not kept aside: %v", matches)
+	}
+}
+
+// A session whose application is gone from the configuration when Polo starts again is dropped,
+// with an error: Polo starts (it used to read the configuration of the missing application)
+func TestASessionOfAnApplicationGoneIsDroppedAtStart(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "v1 panics at start on a session of an application no longer configured")
+	e := startEnv(t, envOptions{apps: func(remote string) []polotest.App {
+		return []polotest.App{{Name: "app", Remote: remote, IsDefault: true}, {Name: "gone", Remote: remote}}
+	}})
+	uuid := e.createSession("main", "gone")["uuid"].(string)
+	e.waitForStatus(uuid, "started")
+	e.polo.Stop()
+
+	file := filepath.Join(e.polo.Home, "polo.yml")
+	content, err := os.ReadFile(file)
+	if err != nil {
+		t.Fatal(err)
+	}
+	at := strings.Index(string(content), "  - name: gone")
+	if err := os.WriteFile(file, content[:at], 0644); err != nil {
+		t.Fatal(err)
+	}
+	e.polo.Restart()
+	e.waitForApp("app")
+	mustContain(t, "the log", e.polo.Log(), "application name gone could not be attached to any configured application")
+	if e.sessionStatus(uuid) != nil {
+		t.Errorf("the session of the application gone is still there")
 	}
 }
