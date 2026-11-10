@@ -192,7 +192,10 @@ func (fetcher *RepositoryFetcherImpl) Fetch(baseFolder string, opts ...GitFetchA
 		errors = append(errors, &FetcherError{err, false})
 	}
 
-	// Tags
+	// Tags, from their refs: a lightweight one points to its commit, an annotated one to a tag
+	// object that names it. Never repo.TagObjects(): go-git keeps no list of the tag objects, so
+	// it reads every object of the repository to find them, on every fetch (tens of thousands
+	// of file reads a minute on Polo's own clones), and finds those of the deleted tags too.
 	tags, err := repo.Tags()
 	if err != nil {
 		errors = append(errors, &FetcherError{err, false})
@@ -201,7 +204,7 @@ func (fetcher *RepositoryFetcherImpl) Fetch(baseFolder string, opts ...GitFetchA
 	defer tags.Close()
 
 	tagPrefix := "refs/tags/"
-	err = tags.ForEach(func(ref *plumbing.Reference) error {
+	tags.ForEach(func(ref *plumbing.Reference) error {
 		refName := ref.Name().String()
 		refHash := ref.Hash().String()
 
@@ -212,12 +215,12 @@ func (fetcher *RepositoryFetcherImpl) Fetch(baseFolder string, opts ...GitFetchA
 		tagName := refName[len(tagPrefix):]
 		registerHash(tagName, refHash)
 
-		commit, err := repo.CommitObject(ref.Hash())
+		commit, annotated, err := tagCommit(repo, ref.Hash())
 		if err != nil {
-			return err
+			// Not the tag of a commit (of a tree, of another tag): left out, the others are read
+			return nil
 		}
 
-		// appTags = appendWithoutDup(appTags, tagName)
 		appTags[tagName] = &models.Tag{
 			CheckoutObject: models.CheckoutObject{
 				Name:        tagName,
@@ -233,48 +236,11 @@ func (fetcher *RepositoryFetcherImpl) Fetch(baseFolder string, opts ...GitFetchA
 
 		hashToObjectsMap[refHash].Tags = appendWithoutDup(hashToObjectsMap[refHash].Tags, tagName)
 
-		return nil
-	})
-
-	// Annotated tags
-	tagObjects, err := repo.TagObjects()
-	if err != nil {
-		errors = append(errors, &FetcherError{err, false})
-		return nil, errors
-	}
-	defer tagObjects.Close()
-
-	err = tagObjects.ForEach(func(ref *object.Tag) error {
-		refName := ref.Name
-		refHash := ref.Hash.String()
-
-		tagName := refName
-
-		registerHash(tagName, refHash)
-
-		commit, err := ref.Commit()
-		if err != nil {
-			return err
+		if annotated {
+			// The tag object stands for its commit, by its ID too
+			registerHash(refHash, refHash)
+			appCommitMap[refHash] = commit
 		}
-
-		// appTags = appendWithoutDup(appTags, tagName)
-		appTags[tagName] = &models.Tag{
-			CheckoutObject: models.CheckoutObject{
-				Name:        tagName,
-				Hash:        refHash,
-				Author:      commit.Author.Name,
-				AuthorEmail: commit.Author.Email,
-				Date:        commit.Author.When,
-				Message:     commit.Message,
-			},
-		}
-		registerHash(refName, refHash)
-		checkObjectExists(refHash)
-
-		hashToObjectsMap[refHash].Tags = appendWithoutDup(hashToObjectsMap[refHash].Tags, tagName)
-
-		registerHash(refHash, refHash)
-		appCommitMap[refHash] = commit
 
 		return nil
 	})
@@ -295,6 +261,20 @@ func (fetcher *RepositoryFetcherImpl) Fetch(baseFolder string, opts ...GitFetchA
 		Commits:          appCommits,
 		CommitMap:        appCommitMap,
 	}, errors
+}
+
+// tagCommit is the commit a tag's ref leads to: the one it points to (a lightweight tag), or
+// the one its tag object names (an annotated tag)
+func tagCommit(repo *git.Repository, hash plumbing.Hash) (commit *object.Commit, annotated bool, err error) {
+	if commit, err = repo.CommitObject(hash); err == nil {
+		return commit, false, nil
+	}
+	tag, err := repo.TagObject(hash)
+	if err != nil {
+		return nil, false, err
+	}
+	commit, err = tag.Commit()
+	return commit, true, err
 }
 
 func (fetcher *RepositoryFetcherImpl) registerObjectHash(objectsToHashMap map[string]string) func(refName string, hash string) {
