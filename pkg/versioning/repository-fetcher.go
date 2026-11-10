@@ -43,7 +43,7 @@ type FetchResult struct {
 }
 
 func (fetcher *RepositoryFetcherImpl) Commit(baseFolder string, id string) (*object.Commit, error) {
-	repo, err := git.PlainOpen(baseFolder)
+	repo, err := openRepository(baseFolder)
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +61,7 @@ func (fetcher *RepositoryFetcherImpl) Commit(baseFolder string, id string) (*obj
 // ChangedFiles compares the trees of two commits, without looking for renames: that would
 // read the contents of the files, which a partial clone does not have. Trees are all there.
 func (fetcher *RepositoryFetcherImpl) ChangedFiles(baseFolder string, from string, to string) ([]string, error) {
-	repo, err := git.PlainOpen(baseFolder)
+	repo, err := openRepository(baseFolder)
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +127,7 @@ func (fetcher *RepositoryFetcherImpl) Fetch(baseFolder string, opts ...GitFetchA
 	registerHash := fetcher.registerObjectHash(objectsToHashMap)
 
 	// Open repository
-	repo, err := git.PlainOpen(baseFolder)
+	repo, err := openRepository(baseFolder)
 	if err != nil {
 		errors = append(errors, &FetcherError{err, false})
 		return nil, errors

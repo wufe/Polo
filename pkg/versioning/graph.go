@@ -5,7 +5,6 @@ import (
 	"sort"
 	"time"
 
-	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
 )
@@ -70,7 +69,7 @@ func BuildGraph(baseFolder string, opts GraphOptions) (*Graph, error) {
 	if opts.MainDepth <= 0 {
 		opts.MainDepth = 400
 	}
-	repo, err := git.PlainOpen(baseFolder)
+	repo, err := openRepository(baseFolder)
 	if err != nil {
 		return nil, err
 	}
