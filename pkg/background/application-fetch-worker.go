@@ -22,6 +22,17 @@ type ApplicationFetchWorker struct {
 	// failed counts the fetches of each application that failed in a row, retried (fetchRetries)
 	failed   map[string]int
 	failedMu sync.Mutex
+	// compared is the last answer of changesUnderPaths for each watched checkout of each
+	// application: the same two commits and paths are compared once, not at every fetch
+	compared   map[string]comparison
+	comparedMu sync.Mutex
+}
+
+// comparison is whether two commits differ under an application's paths
+type comparison struct {
+	from, to string
+	paths    []string
+	changed  bool
 }
 
 // fetchRetries are how long a failed fetch waits before it tries again: a remote that does not
@@ -213,7 +224,7 @@ func (w *ApplicationFetchWorker) FetchApplicationRemote(application *models.Appl
 			// the new session has the new paths, built or not
 			newPaths := branches.BranchIsBeingWatched(checkout, w.log) && !slices.Equal(lastSession.GetPaths(), conf.Paths)
 			if sessionCommitID != hash || newPaths {
-				if !newPaths && !w.changesUnderPaths(baseFolder, conf.Paths, sessionCommitID, hash) {
+				if !newPaths && !w.changesUnderPaths(appID+"\x00"+checkout, baseFolder, conf.Paths, sessionCommitID, hash) {
 					w.log.Debugf("[APP:%s][WATCH] %s is at %s: nothing changed under paths since %s, which its session was built from", appName, checkout, hash, sessionCommitID)
 					continue
 				}
@@ -242,16 +253,32 @@ func (w *ApplicationFetchWorker) FetchApplicationRemote(application *models.Appl
 // checkout of the application's paths since the commit its last session was built from:
 // several commits may have arrived with one fetch. Without paths, or when the two commits
 // cannot be compared (the session's is gone, after a force push), it does: the branch is built.
-func (w *ApplicationFetchWorker) changesUnderPaths(baseFolder string, paths []string, from string, to string) bool {
+// The answer for a checkout (key: the application and the checkout) is kept: a head that moved
+// outside the paths stays ahead of the session until a commit touches them, and comparing
+// the two trees reads tens of objects of the clone, which would be done again at every fetch.
+func (w *ApplicationFetchWorker) changesUnderPaths(key string, baseFolder string, paths []string, from string, to string) bool {
 	if len(paths) == 0 {
 		return true
 	}
-	changed, err := w.repositoryFetcher.ChangedFiles(baseFolder, from, to)
+	w.comparedMu.Lock()
+	last, known := w.compared[key]
+	w.comparedMu.Unlock()
+	if known && last.from == from && last.to == to && slices.Equal(last.paths, paths) {
+		return last.changed
+	}
+	files, err := w.repositoryFetcher.ChangedFiles(baseFolder, from, to)
 	if err != nil {
 		w.log.Debugf("Comparing %s with %s: %s", from, to, err)
 		return true
 	}
-	return versioning.ChangesUnderPaths(changed, paths)
+	changed := versioning.ChangesUnderPaths(files, paths)
+	w.comparedMu.Lock()
+	if w.compared == nil {
+		w.compared = map[string]comparison{}
+	}
+	w.compared[key] = comparison{from: from, to: to, paths: slices.Clone(paths), changed: changed}
+	w.comparedMu.Unlock()
+	return changed
 }
 
 func (w *ApplicationFetchWorker) getAllAppSessionsToBeReplaced(appID, appName string, checkout string) []*models.Session {
