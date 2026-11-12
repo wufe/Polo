@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { IGraph, IGraphCommit, ISession } from '@polo/common/state/types';
 import {
-    IconAlertTriangle, IconArrowsExchange, IconArrowUpRight, IconBox, IconClipboard, IconCode, IconFileText, IconLink, IconMessage, IconTrash, TIcon,
+    IconAlertTriangle, IconArrowsExchange, IconArrowUpRight, IconBox, IconClipboard, IconCode, IconFileText, IconLink, IconMessage, IconTrash, IconX, TIcon,
 } from './icons';
 import { IBoardSession, rel, short } from './model';
 
@@ -22,6 +22,8 @@ type TProps = {
     onJSON   : (uuid: string) => void;
     onKill   : (s: IBoardSession) => void;
     onFailure: (f: ISession) => void;
+    /** Dismiss a failure (acknowledge it); absent for who may not */
+    onDismiss?: (f: ISession) => void;
 };
 
 type TItem = { divider: true } | { head: string } | { icon: TIcon; label: string; run: () => void; danger?: boolean; keepOpen?: boolean };
@@ -55,6 +57,7 @@ export const SessionMenu = (p: TProps) => {
             { icon: IconAlertTriangle, label: 'See the error', run: () => p.onFailure(f) },
             { icon: IconMessage, label: 'View commit message', run: () => p.onOpen(ref, f.commitID) },
         );
+        if (p.onDismiss) items.push({ icon: IconX, label: 'Dismiss', run: () => p.onDismiss!(f) });
         if (p.builder) items.push({ divider: true }, { icon: IconBox, label: 'Create session again', run: () => p.onOpen(ref, f.commitID) });
     } else {
         session = p.sessions.find(x => x.uuid === p.target.uuid);

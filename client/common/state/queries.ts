@@ -212,6 +212,12 @@ export function useSessionActions() {
         untrack: () => untrackSessionAPI(),
         acknowledgeFailure: (uuid: string) =>
             invalidating(client, () => markFailedSessionAsAcknowledgedAPI(uuid))(),
+        /** Acknowledges several failures, then reads the status once: it resolves when the page has it */
+        acknowledgeFailures: async (uuids: string[]) => {
+            const results = await Promise.all(uuids.map(uuid => markFailedSessionAsAcknowledgedAPI(uuid)));
+            await client.invalidateQueries({ queryKey: keys.status });
+            return results;
+        },
     }), [client]);
 }
 

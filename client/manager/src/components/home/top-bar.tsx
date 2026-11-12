@@ -23,6 +23,9 @@ type TProps = {
     now                  : number;
     onSelectApplication  : (name: string) => void;
     onOpenFailure        : (f: ISession) => void;
+    /** Dismiss every failure not acknowledged yet; absent for who may not */
+    onDismissAll?        : () => void;
+    dismissing           : boolean;
     onFetch              : () => void;
 };
 
@@ -93,7 +96,13 @@ export const TopBar = (p: TProps) => {
                     {p.unacknowledged.length > 0 && <span className="ph-alert-dot" />}
                 </button>
                 {open === 'failures' && <div className="ph-pop --right" role="menu">
-                    <span className="ph-pop-title ph-eyebrow">Failing sessions</span>
+                    <div className="ph-pop-head">
+                        <span className="ph-pop-title ph-eyebrow">Failing sessions</span>
+                        {p.onDismissAll && p.unacknowledged.length > 0 && <button className="ph-pop-action" disabled={p.dismissing}
+                            title="They leave the board and stay in this list" onClick={p.onDismissAll}>
+                            {p.dismissing && <IconLoader2 size={13} className="ph-spin" />}Dismiss {p.unacknowledged.length === 1 ? 'it' : `all ${p.unacknowledged.length}`}
+                        </button>}
+                    </div>
                     {p.failures.length === 0 && <span className="ph-pop-empty">No session of this application failed.</span>}
                     {p.failures.map(f => {
                         const unack = p.unacknowledged.some(u => u.uuid === f.uuid);

@@ -247,7 +247,20 @@ export type TRow =
     | { type: 'section'; key: string; label: string; count: number; dot: string; older?: boolean; y: number }
     | { type: 'ref'; key: string; model: IRefModel; sticky?: boolean; y: number }
     | { type: 'session'; key: string; model: IRefModel; session: IBoardSession; replacement: boolean; y: number; parentY: number }
-    | { type: 'failure'; key: string; model: IRefModel; failure: ISession; y: number; parentY: number };
+    | { type: 'failure'; key: string; model: IRefModel; failure: ISession; y: number; parentY: number }
+    /** The failures of a ref as one line, above them: what dismisses them together */
+    | { type: 'failures'; key: string; model: IRefModel; failures: ISession[]; fixed: ISession[]; by?: IBoardSession; y: number; parentY: number };
+
+/**
+ * fixedFailures are the failures of a ref that a later build made history: a session of the ref
+ * runs at a commit made after theirs. by is that session (the one of the latest commit).
+ */
+export function fixedFailures(model: IRefModel): { fixed: ISession[]; by?: IBoardSession } {
+    const by = model.sessions.filter(s => s.state === 'running' && !s.alias).sort((a, b) => a.hours - b.hours)[0];
+    if (!by) return { fixed: [] };
+    const builtAt = Date.parse(by.session.commitDate);
+    return { fixed: model.failures.filter(f => Date.parse(f.commitDate) < builtAt), by };
+}
 
 export interface IRowsInput {
     models  : IRefModel[];
@@ -255,9 +268,11 @@ export interface IRowsInput {
     liveOnly: boolean;
     prefix  : string | null;
     showOld : boolean;
+    /** Whoever looks may dismiss the failures: a ref with several gets a line that does it for all */
+    dismissable?: boolean;
 }
 
-export function boardRows({ models, view, liveOnly, prefix, showOld }: IRowsInput) {
+export function boardRows({ models, view, liveOnly, prefix, showOld, dismissable }: IRowsInput) {
     const rows: TRow[] = [];
     let y = 0;
     const push = (row: TRow, height: number) => {
@@ -276,6 +291,9 @@ export function boardRows({ models, view, liveOnly, prefix, showOld }: IRowsInpu
         // A replacement whose session belongs to another ref
         for (const s of model.sessions.filter(s => s.replaces && !model.sessions.some(o => o.uuid === s.replaces))) {
             push({ type: 'session', key: 's:' + s.uuid, model, session: s, replacement: true, y: 0, parentY: parent.y }, replacementHeight);
+        }
+        if (dismissable && model.failures.length > 1) {
+            push({ type: 'failures', key: 'fs:' + model.name, model, failures: model.failures, ...fixedFailures(model), y: 0, parentY: parent.y }, subHeight);
         }
         for (const f of model.failures) push({ type: 'failure', key: 'f:' + f.uuid, model, failure: f, y: 0, parentY: parent.y }, subHeight);
     };

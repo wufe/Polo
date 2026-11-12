@@ -2,7 +2,7 @@ import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { IGraph, IGraphCommit, ISession } from '@polo/common/state/types';
 import {
     IconAlertTriangle, IconArrowsExchange, IconArrowUpRight, IconBox, IconChevronDown, IconChevronUp, IconDots, IconEye, IconGitBranch,
-    IconGitMerge, IconTag,
+    IconGitMerge, IconLoader2, IconTag, IconX,
 } from './icons';
 import { MenuTarget } from './menu';
 import {
@@ -36,6 +36,10 @@ type TProps = {
     /** Switch to a session waiting for a confirmation */
     onSwitch    : (s: IBoardSession) => void;
     onFailure   : (f: ISession) => void;
+    /** Dismiss failures (acknowledge them): they leave the board and stay in the failures list */
+    onDismiss   : (failures: ISession[]) => void;
+    /** A dismissal is on its way */
+    dismissing  : boolean;
     onMenu      : (target: MenuTarget) => void;
 };
 
@@ -138,6 +142,8 @@ export const Board = (props: TProps) => {
                                 setHover={setHover} tagsByCommit={tagsByCommit} />;
                         case 'session':
                             return <SessionRow key={row.key} row={row} {...props} cols={cols} wide={wide} hover={hover} setHover={setHover} />;
+                        case 'failures':
+                            return <FailuresRow key={row.key} row={row} {...props} cols={cols} wide={wide} hover={hover} setHover={setHover} />;
                         case 'failure':
                             return <FailureRow key={row.key} row={row} {...props} cols={cols} wide={wide} hover={hover} setHover={setHover} />;
                     }
@@ -396,6 +402,49 @@ const FailureRow = (p: TRowProps & { row: Extract<TRow, { type: 'failure' }> }) 
                 e.stopPropagation();
                 p.onMenu({ kind: 'failure', uuid: f.uuid, rect: e.currentTarget.getBoundingClientRect() });
             }}><IconDots className="icon" /></button>
+        </div>
+    </div>;
+};
+
+/**
+ * FailuresRow is the failures of a ref in one line, and what dismisses them together. It knows which
+ * ones a later build fixed (a session of the ref runs at a commit made after theirs): when only some
+ * are, it dismisses those and leaves the ones that still say something.
+ */
+const FailuresRow = (p: TRowProps & { row: Extract<TRow, { type: 'failures' }> }) => {
+    const { row, wide } = p;
+    const m = row.model, all = row.failures.length, fixed = row.fixed.length, by = row.by?.sha;
+    const some = fixed > 0 && fixed < all;
+    const target = some ? row.fixed : row.failures;
+    const context = fixed === all ? `all before ${by}, which runs`
+        : some ? `${fixed} before ${by}, which runs · ${all - fixed} after it`
+        : by ? `all after ${by}, which still runs`
+        : 'not acknowledged';
+    const hint = some ? `Dismiss the ${fixed} failed builds before ${by}, which runs`
+        : `Dismiss the ${all} failed builds of ${m.name}`;
+    const faded = p.hover && p.hover !== m.name;
+    return <div
+        className="ph-grid ph-sub --summary"
+        style={{ gridTemplateColumns: p.cols, height: 46 }}
+        onMouseEnter={() => p.hover !== m.name && p.setHover(m.name)}
+        onMouseLeave={() => p.setHover(null)}>
+        <div className="ph-sub-name">
+            <IconAlertTriangle className="ph-sub-icon" style={{ color: colors.failed }} />
+            <span className="ph-sub-title">{all} builds failed</span>
+            <span className="ph-sub-rel ph-reveal" style={{ color: '#e09a9a' }}>· {context}</span>
+        </div>
+        {wide && <div className="ph-lane" style={{ opacity: faded ? 0.45 : 1 }} />}
+        <div className="ph-right">
+            <div className="ph-state">
+                <span className="status" style={{ color: fixed ? colors.running : colors.failed }}>{fixed === all ? 'Fixed' : some ? `${fixed} fixed` : 'Failed'}</span>
+                <span className="meta" style={{ color: '#a199a1' }}>{fixed ? `by ${by}` : by ? `after ${by}` : 'no build runs'}</span>
+            </div>
+            <button className="ph-act --sub --dismiss" disabled={p.dismissing} title={`${hint}: they stay in the failures list`} aria-label={hint}
+                onClick={e => { e.stopPropagation(); p.onDismiss(target); }}>
+                <span className="label">{some ? `Dismiss ${fixed}` : 'Dismiss all'}</span>
+                {p.dismissing ? <IconLoader2 className="icon ph-spin" /> : <IconX className="icon" />}
+            </button>
+            <span className="ph-spacer" />
         </div>
     </div>;
 };

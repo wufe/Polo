@@ -3,13 +3,13 @@ import { useNavigate } from 'react-router-dom';
 import { APIError, APIRequestResult } from '@polo/common/api/common';
 import { retrieveCommitAPI } from '@polo/common/api/applications';
 import { useClipboard } from '@polo/common/components/hooks/use-clipboard';
-import { can, useAuthMethods, useMe } from '@polo/common/state/me';
+import { can, useAuthMethods, useMe, useVisitor } from '@polo/common/state/me';
 import { useFetchApplication, useGraph, useSessionActions, useStatus } from '@polo/common/state/queries';
 import { IGraphCommit, ISession } from '@polo/common/state/types';
 import { Board } from './board';
 import {
     IconAlertTriangle, IconArrowRight, IconArrowsExchange, IconBox, IconBrandGit, IconCheck, IconClockOff, IconFileText, IconLogin,
-    IconShield, IconTrash,
+    IconShield, IconTrash, IconX,
 } from './icons';
 import { MenuTarget, SessionMenu } from './menu';
 import { boardRows, boardSession, colors, IBoardSession, refModels, short } from './model';
@@ -62,6 +62,8 @@ export const HomePage = () => {
     const { data: graph, error: graphError } = useGraph(name);
     // Who may build in this application (its roles)
     const builder = can(me, name, 'build');
+    // Who may dismiss its failures: whoever signed in, as opening a failure acknowledges it for them
+    const { visitor } = useVisitor();
 
     const [now, setNow] = useState(() => Date.now());
     useEffect(() => {
@@ -76,6 +78,7 @@ export const HomePage = () => {
     const [sheet, setSheet] = useState<TSheet | null>(null);
     const [menu, setMenu] = useState<MenuTarget | null>(null);
     const [fetching, setFetching] = useState(false);
+    const [dismissing, setDismissing] = useState(false);
     const searchRef = useRef<HTMLInputElement>(null);
     const [query, setQuery] = useState('');
 
@@ -93,7 +96,8 @@ export const HomePage = () => {
     const branchModels = useMemo(() => graph && view === 'Tags'
         ? refModels({ graph, sessions: boardSessions, failures: unacknowledged, view: 'Branches', now })
         : models, [graph, models, view]);
-    const board = useMemo(() => boardRows({ models, view, liveOnly, prefix, showOld }), [models, view, liveOnly, prefix, showOld]);
+    const board = useMemo(() => boardRows({ models, view, liveOnly, prefix, showOld, dismissable: !visitor }),
+        [models, view, liveOnly, prefix, showOld, visitor]);
 
     useSessionToasts(name, sessions, unacknowledged, uuid => navigate(`/_polo_/session/failing/${uuid}`));
     useApplicationToasts(application);
@@ -133,6 +137,20 @@ export const HomePage = () => {
     const logs = useCallback((uuid: string) => navigate(`/_polo_/session/${uuid}/logs`), [navigate]);
     const json = useCallback((uuid: string) => window.open(`/_polo_/api/session/${uuid}`, '_blank'), []);
     const openFailure = useCallback((f: ISession) => navigate(`/_polo_/session/failing/${f.uuid}`), [navigate]);
+    // Dismissed failures are acknowledged: they leave the board, the failures list of the top bar keeps them
+    const dismiss = useCallback(async (list: ISession[]) => {
+        if (!list.length) return;
+        setDismissing(true);
+        const results = await actions.acknowledgeFailures(list.map(f => f.uuid));
+        setDismissing(false);
+        const kept = results.filter(r => r.result !== APIRequestResult.SUCCEEDED).length;
+        const done = list.length - kept;
+        if (kept) {
+            showToast({ icon: IconAlertTriangle, color: '#e07a6c', text: `${kept} of ${list.length} failed builds could not be dismissed.` });
+        } else {
+            showToast({ icon: IconX, color: '#bbb4bb', text: `${done === 1 ? 'Failed build' : `${done} failed builds`} dismissed. The failures list, top right, keeps ${done === 1 ? 'it' : 'them'}.` });
+        }
+    }, [actions]);
     const copyLink = useCallback((label: string, path: string) => {
         copy(`${location.origin}${path}`);
         showToast({ icon: IconCheck, color: '#8fc79c', text: `${label} copied: ${path}` });
@@ -229,6 +247,8 @@ export const HomePage = () => {
                 now={now}
                 onSelectApplication={selectApplication}
                 onOpenFailure={openFailure}
+                onDismissAll={visitor ? undefined : () => dismiss(unacknowledged)}
+                dismissing={dismissing}
                 onFetch={fetchNow} />
 
             <div className="ph-content">
@@ -281,6 +301,8 @@ export const HomePage = () => {
                         onWatch={watch}
                         onSwitch={switchTo}
                         onFailure={openFailure}
+                        onDismiss={dismiss}
+                        dismissing={dismissing}
                         onMenu={setMenu} />
                 </>}
                 <a className="ph-powered" target="_blank" rel="noreferrer" href="https://github.com/wufe/polo">Powered by&nbsp;<b>@wufe/polo</b></a>
@@ -321,7 +343,8 @@ export const HomePage = () => {
             onLogs={logs}
             onJSON={json}
             onKill={kill}
-            onFailure={openFailure} />}
+            onFailure={openFailure}
+            onDismiss={visitor ? undefined : f => dismiss([f])} />}
 
         <Toast />
     </div>;
