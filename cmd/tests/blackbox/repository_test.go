@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -97,6 +99,51 @@ func TestTheRepositoryPoloYamlComesFirst(t *testing.T) {
 		return string(encoded) != "null"
 	})
 	mustContain(t, "the failure logs", string(encoded), "apps/web/polo.yaml of the repository cannot be taken: commands.start (required with commands) not defined")
+}
+
+// The clean commands of the repository's polo.yaml run when its session is cleaned up: from the
+// folder of the file, before Polo deletes the session's folder (a build tool's state outside the
+// folder, as Bazel's output base, is freed there)
+func TestTheRepositoryPoloYamlCleansItsSession(t *testing.T) {
+	fixedSince(t, "the repository's polo.yaml is new in v2")
+	t.Parallel()
+	_, testapp := polotest.Binaries(t)
+	marker := filepath.Join(t.TempDir(), "cleaned")
+	file := fmt.Sprintf(`commands:
+  start:
+    - command: %s -detach -log testapp.log -port {{port}} -label from-repository -ppid $PPID
+  stop:
+    - command: kill {{testapp_pid}}
+      continue_on_error: true
+  clean:
+    - command: sh -c 'pwd > %s'
+healthcheck:
+  url: /health
+`, testapp, marker)
+	e := startEnv(t, envOptions{files: map[string]string{
+		"apps/web/index.txt": "web\n",
+		"apps/web/polo.yaml": file,
+	}, prepare: servedOverFile, apps: fileRemote(
+		polotest.App{Name: "app", IsDefault: true, Extra: "paths:\n  - apps/web\n"},
+	)})
+
+	session := e.builtSessionOf("main", "app")
+	uuid := session["uuid"].(string)
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatal("the clean commands ran while the session runs")
+	}
+	if r := e.polo.Do(nil, http.MethodDelete, "/_polo_/api/session/"+uuid, nil); r.StatusCode != http.StatusOK {
+		t.Fatalf("DELETE: %d %s", r.StatusCode, r.Body)
+	}
+	var folder []byte
+	polotest.Eventually(t, 30*time.Second, "the repository's clean commands to run", func() bool {
+		folder, _ = os.ReadFile(marker)
+		return len(folder) > 0
+	})
+	// pwd ran there: the folder of the file existed when they ran
+	if got := strings.TrimSpace(string(folder)); !strings.HasSuffix(got, "/apps/web") {
+		t.Fatalf("the clean commands ran in %q, want the folder of apps/web/polo.yaml", got)
+	}
 }
 
 // builtSessionOf is builtSession of another application

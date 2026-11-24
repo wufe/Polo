@@ -478,9 +478,11 @@ startup:
   options stay with Polo's configuration (`remote`, `credentials`, `paths`, `default_hosts`, `roles`,
   the limits, `branches`, `recycle`, `fetch`, `runtime`…): the session's log warns about one the file
   sets, and leaves it out.
-- Its `commands` replace the application's whole, `start` and `stop`: `start` is required, and `stop`
-  too unless a start command is `fire_and_forget`. They run from the folder of the file: a relative
-  `working_dir` is relative to it.
+- Its `commands` replace the application's whole, `start`, `stop` and `clean`: `start` is required, and
+  `stop` too unless a start command is `fire_and_forget`; without `clean`, none runs. They run from the
+  folder of the file: a relative `working_dir` is relative to it. The `clean` commands run when the
+  session is cleaned up, before Polo deletes its folder: the place to free what a build keeps outside
+  it (a build tool's caches or server).
 - The other options apply one by one, as a branch rule's do (the table of [Branches](#branches)), and
   `warmup` whole.
 - `forwards` of the TCP and UDP protocols are left out with a warning: they open a port on Polo's host,
