@@ -12,6 +12,7 @@
 //	/gzip.html         a gzip-encoded HTML page
 //	/plain.txt         a text/plain response
 //	/status/<code>     an empty response with that status code
+//	/ws                a WebSocket: its first message is the label, then it sends back each message
 //	anything else      an HTML page naming the label and the path
 //
 // With -ppid it exits once that process is gone, so that tests never leave it running.
@@ -33,6 +34,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 func main() {
@@ -132,6 +135,27 @@ func main() {
 			code = http.StatusBadRequest
 		}
 		w.WriteHeader(code)
+	})
+	// The origin is not checked: the tests dial without a browser
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	mux.HandleFunc("/ws", func(w http.ResponseWriter, r *http.Request) {
+		connection, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer connection.Close()
+		if err := connection.WriteMessage(websocket.TextMessage, []byte(*label)); err != nil {
+			return
+		}
+		for {
+			kind, message, err := connection.ReadMessage()
+			if err != nil {
+				return
+			}
+			if err := connection.WriteMessage(kind, message); err != nil {
+				return
+			}
+		}
 	})
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
