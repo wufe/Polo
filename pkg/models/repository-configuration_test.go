@@ -102,3 +102,34 @@ func TestApplyRepository(t *testing.T) {
 		t.Errorf("target = %q", conf.Target)
 	}
 }
+
+// The folder of the polo.yaml is the first of the paths as written, cleaned as NormalizePaths
+// cleans them (which sorts them); an invalid one is skipped
+func TestRepositoryFolderIsTheFirstPathAsWritten(t *testing.T) {
+	cases := []struct {
+		paths []string
+		want  string
+	}{
+		{nil, ""},
+		{[]string{"apps/web", "apps/lib"}, "apps/web"},
+		{[]string{"./apps/web/", "apps/lib"}, "apps/web"},
+		{[]string{"/etc", "../up", "apps/*", "apps/web"}, "apps/web"},
+		{[]string{"."}, ""},
+	}
+	for _, c := range cases {
+		if got := RepositoryFolder(c.paths); got != c.want {
+			t.Errorf("RepositoryFolder(%q) = %q, want %q", c.paths, got, c.want)
+		}
+	}
+
+	// Loaded: the configuration keeps the paths sorted, and the folder as written
+	written := minimalConfiguration()
+	written.Paths = []string{"apps/web", "apps/lib"}
+	conf, err := NewApplicationConfiguration(written, testMutexBuilder)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(conf.Paths, ",") != "apps/lib,apps/web" || conf.RepositoryPath != "apps/web" {
+		t.Fatalf("paths %v, repository path %q", conf.Paths, conf.RepositoryPath)
+	}
+}

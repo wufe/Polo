@@ -479,7 +479,9 @@ func (w *SessionBuildWorker) takeRepositoryConfiguration(session *models.Session
 	if !conf.UsesRepositoryConfiguration() {
 		return nil
 	}
-	folder := models.RepositoryFolder(session.GetPaths())
+	// The first of the paths as written (the session's own are sorted), from the configuration
+	// its paths were set from in this build
+	folder := conf.RepositoryPath
 	var file *models.RepositoryFile
 	for _, name := range models.RepositoryFileNames {
 		inRepository := path.Join(folder, name)

@@ -71,6 +71,18 @@ func NormalizePaths(paths []string) ([]string, []string) {
 	return result, warnings
 }
 
+// FirstPath is the first of paths as written that NormalizePaths keeps as a folder (cleaned,
+// trailing slashes trimmed), "" when none is: the application's folder, whose polo.yaml the
+// sessions take. NormalizePaths sorts them; the first written is the one the person put first.
+func FirstPath(paths []string) string {
+	for _, p := range paths {
+		if valid, _ := NormalizePaths([]string{p}); len(valid) == 1 {
+			return valid[0]
+		}
+	}
+	return ""
+}
+
 // Credentials of an application's remote (credentials in its configuration). The password
 // is read when used, ${ENV} from the environment (utils.SecretValue): Polo's configuration
 // then never holds the key.

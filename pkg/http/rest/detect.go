@@ -134,9 +134,8 @@ func (api *configurationAPI) detect(w http.ResponseWriter, r *http.Request, p ht
 		api.fail(w, invalidConfiguration(err.Error()))
 		return
 	}
-	paths, _ := models.NormalizePaths(request.Paths)
 	result := DetectResponseObject{
-		Remote: utils.RedactSecrets(remote), Branches: branches, Folder: models.RepositoryFolder(paths),
+		Remote: utils.RedactSecrets(remote), Branches: branches, Folder: models.RepositoryFolder(request.Paths),
 		Entries: []versioning.InspectedEntry{}, Presets: []detect.Preset{},
 	}
 	result.Branch = services.ChooseBranch(repository, branches, request.Branch, request.Main)

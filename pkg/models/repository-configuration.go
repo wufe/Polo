@@ -50,12 +50,10 @@ type RepositoryFile struct {
 }
 
 // RepositoryFolder is the folder of an application whose polo.yaml Polo reads: the first of its
-// paths, else the root of the repository ("")
+// paths as written (not as NormalizePaths sorts them), else the root of the repository ("").
+// An application's configuration has it already: RepositoryPath.
 func RepositoryFolder(paths []string) string {
-	if len(paths) == 0 {
-		return ""
-	}
-	return strings.Trim(paths[0], "/")
+	return FirstPath(paths)
 }
 
 // UsesRepositoryConfiguration tells whether the sessions take the polo.yaml of the repository

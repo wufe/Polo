@@ -42,6 +42,9 @@ type ApplicationConfiguration struct {
 	// Only those contents are downloaded, and a watched branch is built again only for the
 	// commits that change something there.
 	Paths []string `yaml:"paths" json:"paths,omitempty"`
+	// RepositoryPath is the first of the paths as written (Paths is sorted), "" without paths: the
+	// folder whose polo.yaml the sessions take (see RepositoryConfiguration). Set at load.
+	RepositoryPath string `yaml:"-" json:"-"`
 	// Credentials sign Polo's own git commands (clone, fetch, reset) in to an http(s) remote,
 	// so that its URL holds no secret. The commands of the sessions never get them.
 	Credentials *Credentials `yaml:"credentials" json:"-"`
@@ -87,6 +90,8 @@ func NewApplicationConfiguration(configuration *ApplicationConfiguration, mutexB
 	for _, warning := range pathWarnings {
 		warn("application.paths: %s", warning)
 	}
+	// Before they are sorted: the folder of the polo.yaml is the first one written
+	configuration.RepositoryPath = FirstPath(configuration.Paths)
 	configuration.Paths = paths
 	if err := configuration.normalizeCredentials(warn); err != nil {
 		return nil, err

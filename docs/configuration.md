@@ -453,8 +453,8 @@ paths:
 ### The repository's `polo.yaml`
 
 The repository may say itself how the application builds and runs: a `polo.yaml` (or `polo.yml`, when
-there is no `polo.yaml`) in the application's folder, the first of its `paths`, else the root of the
-repository. Each session reads it at its commit, once checked out, and what it says comes **before**
+there is no `polo.yaml`) in the application's folder, the first of its `paths` as written (put the
+application's own folder first), else the root of the repository. Each session reads it at its commit, once checked out, and what it says comes **before**
 the application's options and its branch rule's: the commands written in Polo's configuration run for
 the commits whose folder has none. A commit that changes the file builds again like any other change
 under the paths. The build page shows which file a session took.

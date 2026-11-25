@@ -101,6 +101,41 @@ func TestTheRepositoryPoloYamlComesFirst(t *testing.T) {
 	mustContain(t, "the failure logs", string(encoded), "apps/web/polo.yaml of the repository cannot be taken: commands.start (required with commands) not defined")
 }
 
+// The polo.yaml Polo takes is the one of the first path as written (apps/web here), not of the
+// first in alphabetical order (apps/lib): for the sessions, and for Detect
+func TestTheRepositoryPoloYamlIsOfTheFirstPathAsWritten(t *testing.T) {
+	fixedSince(t, "the repository's polo.yaml is new in v2")
+	t.Parallel()
+	_, testapp := polotest.Binaries(t)
+	files := map[string]string{
+		"apps/web/index.txt": "web\n",
+		"apps/web/polo.yaml": repositoryFile(testapp),
+		"apps/lib/lib.txt":   "lib\n",
+		// Taken, it would fail the session: commands without start
+		"apps/lib/polo.yaml": "commands:\n  stop:\n    - command: 'true'\n",
+	}
+	e := startEnv(t, envOptions{files: files, prepare: servedOverFile, apps: fileRemote(
+		polotest.App{Name: "app", IsDefault: true, Extra: "paths:\n  - apps/web\n  - apps/lib\n"},
+	)})
+
+	app := e.builtSessionOf("main", "app")
+	if plain := plainOf(t, app); plain != "plain from-repository" {
+		t.Errorf("app answers %q: apps/web/polo.yaml was not taken", plain)
+	}
+	mustContain(t, "the logs of app", strings.Join(e.sessionLogs(app["uuid"].(string)), "\n"),
+		"Taking apps/web/polo.yaml of the repository")
+
+	admin := becomeAdmin(t, e)
+	r := e.polo.Do(nil, http.MethodPost, "/_polo_/api/configuration/detect",
+		map[string]interface{}{"remote": e.repo.Path, "paths": []string{"apps/web", "apps/lib"}, "branch": "main"}, "Cookie", admin)
+	if r.StatusCode != http.StatusOK {
+		t.Fatalf("detect = %d %s", r.StatusCode, r.Body)
+	}
+	if found := asObject(t, result(t, r)); found["folder"] != "apps/web" || asObject(t, found["repositoryFile"])["path"] != "apps/web/polo.yaml" {
+		t.Fatalf("detect = folder %v, repositoryFile %v; want apps/web", found["folder"], found["repositoryFile"])
+	}
+}
+
 // The clean commands of the repository's polo.yaml run when its session is cleaned up: from the
 // folder of the file, before Polo deletes the session's folder (a build tool's state outside the
 // folder, as Bazel's output base, is freed there)
