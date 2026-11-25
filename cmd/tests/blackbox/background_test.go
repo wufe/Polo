@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -101,6 +102,60 @@ func TestFireAndForgetCommandsRunInTheBackground(t *testing.T) {
 	polotest.Eventually(t, 15*time.Second, "the background process to stop", func() bool {
 		return syscall.Kill(pid, 0) != nil
 	})
+}
+
+// The fire_and_forget commands stop in the reverse order of their start, each once the one
+// started after it is gone: a server goes before the database it started after (it drains with
+// it; a database that waits for its clients, as Postgres's smart shutdown does, then stops at once)
+func TestBackgroundCommandsStopInTheReverseOrder(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "K5: fire_and_forget is parsed but ignored by v1")
+	_, testapp := polotest.Binaries(t)
+	// service.sh <name> <file>: runs until SIGTERM, then writes its name into the file
+	repo := polotest.NewRepository(t, map[string]string{
+		"build.sh":   polotest.BuildScript,
+		"service.sh": "trap 'echo \"$1\" >> \"$2\"; exit 0' TERM\nwhile :; do sleep 0.1; done\n",
+	})
+	stopped := filepath.Join(t.TempDir(), "stopped")
+	polo := polotest.Start(t, func(port int, home string) string {
+		return polotest.GlobalConfiguration(port, home) + fmt.Sprintf(`applications:
+  - name: app
+    remote: %s
+    is_default: true
+    target: http://127.0.0.1:{{port}}
+    healthcheck:
+      url: /health
+      retry_interval: 0.5
+      max_retries: 20
+    startup:
+      timeout: 60
+    commands:
+      start:
+        - command: ./build.sh
+        - command: sh service.sh database %s
+          fire_and_forget: true
+        - command: %s -port {{port}} -label {{name}} -ppid %d
+          fire_and_forget: true
+        - command: sh service.sh application %s
+          fire_and_forget: true
+`, repo.Path, stopped, testapp, os.Getpid(), stopped)
+	})
+	e := &env{t: t, polo: polo, repo: repo, testapp: testapp}
+	e.waitForApp("app")
+	uuid := e.createSession("main", "app")["uuid"].(string)
+	e.waitForStatus(uuid, "started")
+
+	if r := e.polo.Do(nil, http.MethodDelete, "/_polo_/api/session/"+uuid, nil); r.StatusCode != http.StatusOK {
+		t.Fatalf("DELETE: %d %s", r.StatusCode, r.Body)
+	}
+	var order []byte
+	polotest.Eventually(t, 20*time.Second, "both services to stop", func() bool {
+		order, _ = os.ReadFile(stopped)
+		return strings.Count(string(order), "\n") >= 2
+	})
+	if got := strings.Fields(string(order)); strings.Join(got, ",") != "application,database" {
+		t.Fatalf("stopped in the order %v, want the application first, then the database", got)
+	}
 }
 
 // A session whose server is gone (it crashed, or died while Polo was stopped) starts again at

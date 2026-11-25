@@ -26,7 +26,7 @@ type SessionCommandExecution interface {
 	// ResumeBackground follows again the output of the background processes of a session
 	// loaded after a restart
 	ResumeBackground(session *models.Session)
-	// StopBackground stops the background processes of a session
+	// StopBackground stops the background processes of a session, the last started first
 	StopBackground(session *models.Session)
 }
 
@@ -338,8 +338,13 @@ func (ce *sessionCommandExecutionImpl) ResumeBackground(session *models.Session)
 	}
 }
 
+// StopBackground stops them in the reverse order of their start, each once the one started after
+// it is gone: a server goes before the database it started after, and drains with it (a database
+// that waits for its clients to leave, as Postgres's smart shutdown does, then stops at once)
 func (ce *sessionCommandExecutionImpl) StopBackground(session *models.Session) {
-	for _, process := range session.TakeBackgroundProcesses() {
+	processes := session.TakeBackgroundProcesses()
+	for i := len(processes) - 1; i >= 0; i-- {
+		process := processes[i]
 		if execution.ProcessTreeAlive(process.PID) {
 			session.LogInfo([]byte(fmt.Sprintf("Stopping background command (pid %d)", process.PID)))
 			execution.KillProcessTree(process.PID, backgroundStopGrace)

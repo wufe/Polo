@@ -562,7 +562,7 @@ Each command:
 | `continue_on_error` | bool | `false` | A failure is logged, and the next command runs. Without it, a failing start command fails the session. |
 | `timeout` | int | none | Kills the command after this many seconds. Not for `fire_and_forget` commands. |
 | `start_healthchecking` | bool | `false` | Starts the health check once this command is done, while the next commands run. |
-| `fire_and_forget` | bool | `false` | The command is the server: Polo leaves it running, follows its output into the session logs, and stops it (with the processes it started) when the session goes away. |
+| `fire_and_forget` | bool | `false` | The command is the server: Polo leaves it running, follows its output into the session logs, and stops it (with the processes it started) when the session goes away: SIGTERM to its process group, SIGKILL 5 seconds later. Several stop in the reverse order of their start, each once the one started after it is gone: a server goes before the database it started after, and drains with it. |
 
 The first command that is `fire_and_forget` or `start_healthchecking` is the one that starts serving:
 `recycle.replace: stop_first` stops the old session right before it. With neither, that is the first
