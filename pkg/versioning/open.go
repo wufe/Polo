@@ -2,16 +2,50 @@ package versioning
 
 import (
 	"bufio"
+	"errors"
 	"io/fs"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/go-git/go-billy/v5"
 	"github.com/go-git/go-billy/v5/osfs"
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing/cache"
 	"github.com/go-git/go-git/v5/storage/filesystem"
+	"github.com/go-git/go-git/v5/storage/filesystem/dotgit"
 )
+
+// packChanged tells a read that failed because the packs of the clone changed under it. go-git
+// lists the packs of a repository once, when it is opened and first read, while git changes them:
+// each fetch into a partial clone keeps its pack (it never unpacks a promisor pack), whose file
+// git puts in place before its index, and the gc a fetch starts in the background replaces packs
+// with one. Opened again, the repository lists them anew.
+func packChanged(err error) bool {
+	return errors.Is(err, dotgit.ErrPackfileNotFound)
+}
+
+// readAttempts is how many times a read that the packs changed under is made, a moment apart
+const readAttempts = 3
+
+const readRetryDelay = 100 * time.Millisecond
+
+// readRepository opens the repository of folder and reads it: a read that the packs changed under
+// is made again, on the repository opened again. Any other result is read's own.
+func readRepository[T any](folder string, read func(*git.Repository) (T, error)) (T, error) {
+	var result T
+	var err error
+	for attempt := 1; ; attempt++ {
+		var repo *git.Repository
+		if repo, err = openRepository(folder); err != nil {
+			return result, err
+		}
+		if result, err = read(repo); !packChanged(err) || attempt == readAttempts {
+			return result, err
+		}
+		time.Sleep(time.Duration(attempt) * readRetryDelay)
+	}
+}
 
 // openRepository opens the repository of a folder to read it, as git.PlainOpen does, but
 // for the indexes of its packs, read through a buffer: go-git decodes an index with a read

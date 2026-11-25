@@ -1,6 +1,7 @@
 package versioning
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -8,11 +9,13 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/go-git/go-billy/v5"
 	"github.com/go-git/go-billy/v5/osfs"
 	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
+	"github.com/go-git/go-git/v5/plumbing/object"
 )
 
 // countedIndexes counts the reads of the pack indexes that reach the filesystem
@@ -181,5 +184,88 @@ func TestBufferedIndexFileSeeks(t *testing.T) {
 	}
 	if got := next(12); got != "012345678901" {
 		t.Fatalf("from the start again: %q", got)
+	}
+}
+
+// replacePacks makes the packs of the repository anew, as the gc a fetch starts in the
+// background does: one more commit, then one pack of everything in place of the others
+func replacePacks(t *testing.T, folder string) {
+	t.Helper()
+	os.WriteFile(filepath.Join(folder, "file.txt"), []byte(fmt.Sprint(time.Now().UnixNano())), 0644)
+	runGit(t, folder, "add", ".")
+	runGit(t, folder, "commit", "-q", "-m", "another")
+	runGit(t, folder, "repack", "-q", "-a", "-d")
+}
+
+// A repository opened before git replaced its packs cannot read what was in them (go-git lists
+// the packs once): readRepository then reads again, on the repository opened again
+func TestReadRepositoryReadsAgainWhenThePacksChange(t *testing.T) {
+	folder, head := packed(t)
+	first := plumbing.NewHash(runGit(t, folder, "rev-list", "--max-parents=0", "HEAD"))
+
+	stale, err := openRepository(folder)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if _, err := stale.CommitObject(plumbing.NewHash(head)); err != nil {
+		t.Fatalf("the head commit: %v", err)
+	}
+	replacePacks(t, folder)
+	if _, err := stale.CommitObject(first); !packChanged(err) {
+		t.Fatalf("read through the packs as listed before they changed: %v, want a pack change", err)
+	}
+
+	attempts := 0
+	message, err := readRepository(folder, func(repo *git.Repository) (string, error) {
+		attempts++
+		if _, err := repo.CommitObject(plumbing.NewHash(head)); err != nil {
+			return "", err
+		}
+		if attempts == 1 {
+			// Between two reads of the same opening: what a fetch's gc does
+			replacePacks(t, folder)
+		}
+		c, err := repo.CommitObject(first)
+		if err != nil {
+			return "", err
+		}
+		return strings.TrimSpace(c.Message), nil
+	})
+	if err != nil || attempts != 2 || message != "commit 0" {
+		t.Fatalf("read %q in %d attempts: %v; want commit 0, read again once", message, attempts, err)
+	}
+
+	// Any other failure is the read's own: made once
+	attempts = 0
+	_, err = readRepository(folder, func(repo *git.Repository) (*object.Commit, error) {
+		attempts++
+		return repo.CommitObject(plumbing.ZeroHash)
+	})
+	if !errors.Is(err, plumbing.ErrObjectNotFound) || attempts != 1 {
+		t.Fatalf("a missing commit: %v in %d attempts, want ErrObjectNotFound once", err, attempts)
+	}
+}
+
+// A graph read while the packs change fails whole (to be read again), never with refs or
+// commits left out
+func TestBuildGraphFailsWhenThePacksChangeUnderIt(t *testing.T) {
+	folder, head := packed(t)
+	stale, err := openRepository(folder)
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	if _, err := stale.CommitObject(plumbing.NewHash(head)); err != nil {
+		t.Fatalf("the head commit: %v", err)
+	}
+	replacePacks(t, folder)
+	graph, err := buildGraph(stale, GraphOptions{Main: "main", Branches: map[string]string{"main": head}, PerRef: 30, MainDepth: 400})
+	if !packChanged(err) {
+		t.Fatalf("graph read while the packs changed = %+v, %v; want a pack change", graph, err)
+	}
+
+	// Opened again, it reads them all
+	graph, err = BuildGraph(folder, GraphOptions{Main: "main", Branches: map[string]string{"main": head}})
+	if err != nil || len(graph.Refs) != 1 || len(graph.Refs[0].Commits) != 12 {
+		t.Fatalf("graph = %+v, %v; want the 12 commits of main", graph, err)
 	}
 }

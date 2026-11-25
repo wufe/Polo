@@ -43,29 +43,25 @@ type FetchResult struct {
 }
 
 func (fetcher *RepositoryFetcherImpl) Commit(baseFolder string, id string) (*object.Commit, error) {
-	repo, err := openRepository(baseFolder)
-	if err != nil {
-		return nil, err
-	}
-	if len(id) == 40 {
-		return repo.CommitObject(plumbing.NewHash(id))
-	}
-	// An abbreviated ID: ResolveRevision finds it, when unique
-	hash, err := repo.ResolveRevision(plumbing.Revision(id))
-	if err != nil {
-		return nil, err
-	}
-	return repo.CommitObject(*hash)
+	return readRepository(baseFolder, func(repo *git.Repository) (*object.Commit, error) {
+		if len(id) == 40 {
+			return repo.CommitObject(plumbing.NewHash(id))
+		}
+		// An abbreviated ID: ResolveRevision finds it, when unique
+		hash, err := repo.ResolveRevision(plumbing.Revision(id))
+		if err != nil {
+			return nil, err
+		}
+		return repo.CommitObject(*hash)
+	})
 }
 
 // ChangedFiles compares the trees of two commits, without looking for renames: that would
 // read the contents of the files, which a partial clone does not have. Trees are all there.
 func (fetcher *RepositoryFetcherImpl) ChangedFiles(baseFolder string, from string, to string) ([]string, error) {
-	repo, err := openRepository(baseFolder)
-	if err != nil {
-		return nil, err
-	}
-	return changedFiles(repo, from, to)
+	return readRepository(baseFolder, func(repo *git.Repository) ([]string, error) {
+		return changedFiles(repo, from, to)
+	})
 }
 
 func changedFiles(repo *git.Repository, from string, to string) ([]string, error) {
@@ -105,13 +101,52 @@ func diffTrees(fromTree, toTree *object.Tree) ([]string, error) {
 }
 
 func (fetcher *RepositoryFetcherImpl) Fetch(baseFolder string, opts ...GitFetchAllOpt) (*FetchResult, []*FetcherError) {
+	errors := []*FetcherError{}
+
+	// The folder is a clone: git fetches into it
+	if _, err := openRepository(baseFolder); err != nil {
+		errors = append(errors, &FetcherError{err, false})
+		return nil, errors
+	}
+
+	// Fetch
+	err := fetcher.gitClient.FetchAll(baseFolder, opts...)
+	if err != nil && err != git.NoErrAlreadyUpToDate {
+		errors = append(errors, &FetcherError{
+			Error:    fmt.Errorf("%s\n\nEnsure your git cli can do a `fetch` inside %s", err.Error(), baseFolder),
+			Critical: true,
+		})
+	}
+
+	// The refs, once the fetch is over, on the repository opened then: one opened before lists
+	// the packs as they were, and the gc the fetch may start in the background replaces them
+	// while the refs are read (readRepository reads again)
+	read, err := readRepository(baseFolder, fetcher.readRefs)
+	if err != nil {
+		errors = append(errors, &FetcherError{err, false})
+		return nil, errors
+	}
+	return read.result, append(errors, read.problems...)
+}
+
+// refsRead is what readRefs makes of a repository: the result, and the problems that left a
+// ref out
+type refsRead struct {
+	result   *FetchResult
+	problems []*FetcherError
+}
+
+// readRefs reads the branches and tags of repo, and the commits they point to. The packs that
+// changed under a read (packChanged) fail it whole, to be made again: a ref is never left out
+// for that
+func (fetcher *RepositoryFetcherImpl) readRefs(repo *git.Repository) (refsRead, error) {
 	objectsToHashMap := make(map[string]string)
 	hashToObjectsMap := make(map[string]*models.RemoteObject)
 	appBranches := make(map[string]*models.Branch)
 	appTags := make(map[string]*models.Tag)
 	appCommits := []string{}
 	appCommitMap := make(map[string]*object.Commit)
-	errors := []*FetcherError{}
+	problems := []*FetcherError{}
 
 	checkObjectExists := func(hashToObjectsMap map[string]*models.RemoteObject) func(hash string) {
 		return func(hash string) {
@@ -126,31 +161,15 @@ func (fetcher *RepositoryFetcherImpl) Fetch(baseFolder string, opts ...GitFetchA
 
 	registerHash := fetcher.registerObjectHash(objectsToHashMap)
 
-	// Open repository
-	repo, err := openRepository(baseFolder)
-	if err != nil {
-		errors = append(errors, &FetcherError{err, false})
-		return nil, errors
-	}
-
-	// Fetch
-	err = fetcher.gitClient.FetchAll(baseFolder, opts...)
-	if err != nil && err != git.NoErrAlreadyUpToDate {
-		errors = append(errors, &FetcherError{
-			Error:    fmt.Errorf("%s\n\nEnsure your git cli can do a `fetch` inside %s", err.Error(), baseFolder),
-			Critical: true,
-		})
-	}
-
 	// Branches
 	branches, err := repo.Branches()
 	if err != nil {
-		errors = append(errors, &FetcherError{err, false})
+		return refsRead{}, err
 	}
 	defer branches.Close()
 
 	refPrefix := "refs/heads/"
-	branches.ForEach(func(ref *plumbing.Reference) error {
+	err = branches.ForEach(func(ref *plumbing.Reference) error {
 		refName := ref.Name().String()
 		refHash := ref.Hash().String()
 
@@ -169,7 +188,12 @@ func (fetcher *RepositoryFetcherImpl) Fetch(baseFolder string, opts ...GitFetchA
 
 		commit, err := repo.CommitObject(ref.Hash())
 		if err != nil {
-			return err
+			if packChanged(err) {
+				return err
+			}
+			// This branch is left out, the others are read (they all were, before them)
+			problems = append(problems, &FetcherError{fmt.Errorf("branch %s: %w", branchName, err), false})
+			return nil
 		}
 		// The commit of the branch, by its ID too
 		registerHash(refHash, refHash)
@@ -189,7 +213,7 @@ func (fetcher *RepositoryFetcherImpl) Fetch(baseFolder string, opts ...GitFetchA
 		return nil
 	})
 	if err != nil {
-		errors = append(errors, &FetcherError{err, false})
+		return refsRead{}, err
 	}
 
 	// Tags, from their refs: a lightweight one points to its commit, an annotated one to a tag
@@ -198,13 +222,12 @@ func (fetcher *RepositoryFetcherImpl) Fetch(baseFolder string, opts ...GitFetchA
 	// of file reads a minute on Polo's own clones), and finds those of the deleted tags too.
 	tags, err := repo.Tags()
 	if err != nil {
-		errors = append(errors, &FetcherError{err, false})
-		return nil, errors
+		return refsRead{}, err
 	}
 	defer tags.Close()
 
 	tagPrefix := "refs/tags/"
-	tags.ForEach(func(ref *plumbing.Reference) error {
+	err = tags.ForEach(func(ref *plumbing.Reference) error {
 		refName := ref.Name().String()
 		refHash := ref.Hash().String()
 
@@ -217,6 +240,9 @@ func (fetcher *RepositoryFetcherImpl) Fetch(baseFolder string, opts ...GitFetchA
 
 		commit, annotated, err := tagCommit(repo, ref.Hash())
 		if err != nil {
+			if packChanged(err) {
+				return err
+			}
 			// Not the tag of a commit (of a tree, of another tag): left out, the others are read
 			return nil
 		}
@@ -244,6 +270,9 @@ func (fetcher *RepositoryFetcherImpl) Fetch(baseFolder string, opts ...GitFetchA
 
 		return nil
 	})
+	if err != nil {
+		return refsRead{}, err
+	}
 
 	// Only the commits the refs point to: walking the whole history on every fetch (P1)
 	// kept every commit in memory, and took seconds on big repositories. Other commits
@@ -252,15 +281,18 @@ func (fetcher *RepositoryFetcherImpl) Fetch(baseFolder string, opts ...GitFetchA
 		appCommits = append(appCommits, hash)
 	}
 
-	return &FetchResult{
-		AppCommits:       appCommits,
-		ObjectsToHashMap: objectsToHashMap,
-		HashToObjectsMap: hashToObjectsMap,
-		BranchesMap:      appBranches,
-		TagsMap:          appTags,
-		Commits:          appCommits,
-		CommitMap:        appCommitMap,
-	}, errors
+	return refsRead{
+		result: &FetchResult{
+			AppCommits:       appCommits,
+			ObjectsToHashMap: objectsToHashMap,
+			HashToObjectsMap: hashToObjectsMap,
+			BranchesMap:      appBranches,
+			TagsMap:          appTags,
+			Commits:          appCommits,
+			CommitMap:        appCommitMap,
+		},
+		problems: problems,
+	}, nil
 }
 
 // tagCommit is the commit a tag's ref leads to: the one it points to (a lightweight tag), or

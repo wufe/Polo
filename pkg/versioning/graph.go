@@ -5,6 +5,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/go-git/go-git/v5"
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
 )
@@ -69,23 +70,35 @@ func BuildGraph(baseFolder string, opts GraphOptions) (*Graph, error) {
 	if opts.MainDepth <= 0 {
 		opts.MainDepth = 400
 	}
-	repo, err := openRepository(baseFolder)
-	if err != nil {
-		return nil, err
-	}
+	return readRepository(baseFolder, func(repo *git.Repository) (*Graph, error) {
+		return buildGraph(repo, opts)
+	})
+}
+
+// buildGraph reads the graph from repo. A commit that cannot be read leaves out what it leads
+// to (a ref, the rest of a walk), unless the packs changed under the read: then the read fails
+// whole, to be made again (readRepository), rather than give a graph with refs missing
+func buildGraph(repo *git.Repository, opts GraphOptions) (*Graph, error) {
+	var changed error
 	commits := map[string]*object.Commit{}
 	commit := func(hash string) (*object.Commit, error) {
 		if c, ok := commits[hash]; ok {
 			return c, nil
 		}
 		c, err := repo.CommitObject(plumbing.NewHash(hash))
-		if err != nil {
+		if err != nil && !packChanged(err) {
 			// An annotated tag points to its tag object
-			if tag, tagErr := repo.TagObject(plumbing.NewHash(hash)); tagErr == nil {
+			tag, tagErr := repo.TagObject(plumbing.NewHash(hash))
+			if tagErr == nil {
 				c, err = tag.Commit()
+			} else if packChanged(tagErr) {
+				err = tagErr
 			}
 		}
 		if err != nil {
+			if packChanged(err) {
+				changed = err
+			}
 			return nil, err
 		}
 		commits[hash] = c
@@ -192,43 +205,51 @@ func BuildGraph(baseFolder string, opts GraphOptions) (*Graph, error) {
 			for j := range graph.Refs[i].Commits {
 				hash := graph.Refs[i].Commits[j].Hash
 				if _, ok := touches[hash]; !ok {
-					touches[hash] = touchesPaths(commits[hash], commit, opts.Paths)
+					touched, err := touchesPaths(commits[hash], commit, opts.Paths)
+					if packChanged(err) {
+						changed = err
+					}
+					touches[hash] = touched
 				}
 				graph.Refs[i].Commits[j].TouchesPaths = touches[hash]
 			}
 		}
 	}
+	if changed != nil {
+		return nil, changed
+	}
 	return graph, nil
 }
 
 // touchesPaths tells whether c changes something in the checkout of paths since its first
-// parent (a merge: what it brought in); a first commit does. Nil when the trees cannot be read.
-func touchesPaths(c *object.Commit, commit func(string) (*object.Commit, error), paths []string) *bool {
+// parent (a merge: what it brought in); a first commit does. Nil when the trees cannot be read,
+// with the error that prevented it.
+func touchesPaths(c *object.Commit, commit func(string) (*object.Commit, error), paths []string) (*bool, error) {
 	yes := true
 	if c == nil {
-		return nil
+		return nil, nil
 	}
 	if c.NumParents() == 0 {
-		return &yes
+		return &yes, nil
 	}
 	parent, err := commit(c.ParentHashes[0].String())
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	parentTree, err := parent.Tree()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	tree, err := c.Tree()
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	files, err := diffTrees(parentTree, tree)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	touches := ChangesUnderPaths(files, paths)
-	return &touches
+	return &touches, nil
 }
 
 var errNoParent = errors.New("no parent")
