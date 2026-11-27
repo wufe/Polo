@@ -202,7 +202,9 @@ export function refModels({ graph, sessions, failures, view, now }: IAssignInput
         let forkX: number | null = null;
         if (ref.fork && !ref.main) {
             const at = mainCommits.find(c => c.hash === ref.fork);
-            forkX = at ? at.x : mainCommits.length ? mainCommits[0].x : X(weekHours);
+            // A fork older than the commits main lists is on main's dashed past, and never after the
+            // branch's own first commit (the line would reach the row beside it)
+            forkX = at ? at.x : Math.min(mainCommits.length ? mainCommits[0].x : X(weekHours), commits[0]?.x ?? Infinity);
         }
         const merge = ref.mergedAt ? mainCommits.find(c => c.hash === ref.mergedAt) : undefined;
         const model: IRefModel = {

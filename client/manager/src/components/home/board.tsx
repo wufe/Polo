@@ -259,9 +259,16 @@ const RefRow = (p: TRowProps & { row: Extract<TRow, { type: 'ref' }>; focus: str
                     </span>
                 </>;
             })()}
+            {/* The halos cut the lines under the commits, under all of them: a commit close to the next
+                one stays whole (a halo drawn with each commit cut the one before into a crescent) */}
+            {!m.stale && m.commits.map(c => {
+                const size = c.hash === head.hash && !m.ref.mergedAt ? 13 : 10;
+                return <span key={'h' + c.hash} className="halo" style={{ left: c.x + '%', width: size + 6, height: size + 6 }} />;
+            })}
             {!m.stale && m.commits.map(c => {
                 const isHead = c.hash === head.hash && !m.ref.mergedAt;
-                const fill = c.merge ? '#18171a' : isHead ? '#f2f0f2' : m.lane;
+                // A merge is a ring: hollow, it shows the commits it overlaps
+                const fill = c.merge ? 'transparent' : isHead ? '#f2f0f2' : m.lane;
                 const size = isHead ? 13 : 10;
                 const tag = m.isMain ? p.tagsByCommit.get(c.hash) : undefined;
                 // Outside the application's paths: a watched branch is not built again for it
@@ -469,15 +476,18 @@ const Overlay = ({ rows, laneW, focus, height }: { rows: TRow[]; laneW: number; 
         }
         if (m.forkX == null) continue;
         const fx = P(m.forkX), ax = P(m.commits[0]?.x ?? m.head.x), ex = P(m.head.x);
-        const rr = Math.max(0, Math.min(R, ax - fx));
+        // Down from the fork, then a bend toward the branch's first commit, and into it: to its left
+        // too, when its date is older than the fork's (a rebased or cherry-picked commit)
+        const toward = ax < fx ? -1 : 1;
+        const rr = Math.min(R, Math.abs(ax - fx));
         trunks.set(fx, true);
-        let d = `M${fx} ${yMain}V${y - rr}` + (rr > 0.5 ? `Q${fx} ${y} ${fx + rr} ${y}` : '');
+        let d = `M${fx} ${yMain}V${y - rr}` + (rr > 0.5 ? `Q${fx} ${y} ${fx + toward * rr} ${y}` : '') + `H${ax}`;
         if (m.mergeX != null) {
             const mx = P(m.mergeX), mv = mx - 5;
-            const r2 = Math.max(0, Math.min(R, mv - Math.max(ex, fx + rr)));
+            const r2 = Math.max(0, Math.min(R, mv - Math.max(ex, ax)));
             d += `H${mv - r2}` + (r2 > 0.5 ? `Q${mv} ${y} ${mv} ${y - r2}` : '') + `V${yMain + 10}Q${mv} ${yMain + 3} ${mx} ${yMain}`;
         } else {
-            d += `H${Math.max(ex, fx + rr)}`;
+            d += `H${Math.max(ex, ax)}`;
         }
         const muted = m.ref.merged;
         paths.push(<path key={'b' + m.name} d={d} stroke={color} strokeOpacity={(muted ? 0.6 : 0.9) * opacity(m.name)}

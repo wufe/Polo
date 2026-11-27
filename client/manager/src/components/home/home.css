@@ -243,8 +243,9 @@ body:has(> #app > .ph) { background: #18171a; }
 .ph-lane .stale { top: 50%; left: calc(5% + 10px); transform: translateY(-50%); font-family: var(--mono); font-size: 11px; color: var(--fainter); white-space: nowrap; }
 .ph-lane .swap { z-index: 2; top: calc(50% - 18px); height: 9px; border: 1px dashed var(--ok); border-bottom: none; border-radius: 6px 6px 0 0; }
 .ph-lane .swap-label { z-index: 2; top: calc(50% + 12px); transform: translateX(-50%); padding: 0 6px; font-family: var(--mono); font-size: 10px; color: var(--ok); white-space: nowrap; }
-.ph-lane .commit { z-index: 2; top: 50%; padding: 0; border: 2px solid; border-radius: 50%; box-shadow: 0 0 0 3px var(--bg); transform: translate(-50%, -50%); pointer-events: auto; transition: transform .12s; }
-.ph-lane .commit:hover { transform: translate(-50%, -50%) scale(1.35); }
+.ph-lane .halo { z-index: 1; top: 50%; border-radius: 50%; background: var(--bg); transform: translate(-50%, -50%); }
+.ph-lane .commit { z-index: 2; top: 50%; padding: 0; border: 2px solid; border-radius: 50%; transform: translate(-50%, -50%); pointer-events: auto; transition: transform .12s; }
+.ph-lane .commit:hover { z-index: 3; transform: translate(-50%, -50%) scale(1.35); }
 .ph-lane .marker { z-index: 3; top: 50%; width: 22px; height: 22px; border-radius: 50%; border: 2px solid; transform: translate(-50%, -50%); }
 .ph-lane .marker.--primary { transition: left 1.1s cubic-bezier(.6, 0, .2, 1); }
 .ph-lane .marker.--building { border-style: dashed; animation: ph-spin 2.4s linear infinite; }
