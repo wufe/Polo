@@ -154,6 +154,15 @@ func (w *SessionFilesystemWorker) buildStructureCloning(session *models.Session,
 	sessionCommit := session.CommitID
 	credentials := gitCredentials(conf)
 
+	// A folder without its .git (a removal that did not finish) is cloned again: git would take
+	// the repository around the sessions folder for it, if any
+	if _, err := os.Stat(sessionCommitFolder); err == nil && !versioning.IsClone(sessionCommitFolder) {
+		session.LogWarn([]byte(fmt.Sprintf("%s is not a clone (its .git is gone): cloning it again", sessionCommitFolder)))
+		if err := os.RemoveAll(sessionCommitFolder); err != nil {
+			session.LogError([]byte(fmt.Sprintf("Error while deleting commit folder: %s", err.Error())))
+			return "", err
+		}
+	}
 	if _, err := os.Stat(sessionCommitFolder); os.IsNotExist(err) {
 		session.LogInfo([]byte(fmt.Sprintf("Cloning from remote %s into %s", utils.RedactSecrets(appRemote), sessionCommitFolder)))
 		err := w.gitClient.Clone(

@@ -2,8 +2,12 @@ package background
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
+	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/wufe/polo/pkg/models"
@@ -95,11 +99,7 @@ func (w *SessionCleanWorker) startAcceptingSessionCleanRequests() {
 			if shouldTryCleanFolders {
 				if appCleanOnExit {
 					bus.PublishEvent(models.SessionEventTypeFolderClean, session)
-					session.LogInfo([]byte(fmt.Sprintf("Deleting session folder %s", session.Folder)))
-					err := os.RemoveAll(session.Folder)
-					if err != nil {
-						session.LogError([]byte(fmt.Sprintf("Error while removing session folder: %s", err.Error())))
-					}
+					w.removeSessionFolder(session)
 				}
 			}
 
@@ -137,6 +137,52 @@ func (w *SessionCleanWorker) startAcceptingSessionCleanRequests() {
 			session.Application.GetEventBus().PublishEvent(models.ApplicationEventTypeSessionCleaned, session.Application)
 		}
 	}()
+}
+
+// removeSessionFolder deletes the folder of a session that is done, unless a session of the same
+// commit and paths started since (stopped, then started again) and checks it out: it is theirs
+func (w *SessionCleanWorker) removeSessionFolder(session *models.Session) {
+	folder := session.Folder
+	if folder == "" {
+		// Its checkout failed before the folder was known: nothing to delete
+		return
+	}
+	if other := w.sessionStorage.GetAliveApplicationSessionByCommitIDAndPaths(session.CommitID, session.Application, session.GetPaths()); other != nil && other != session {
+		session.LogInfo([]byte(fmt.Sprintf("Keeping session folder %s: session %s uses it", folder, other.UUID)))
+		return
+	}
+	session.LogInfo([]byte(fmt.Sprintf("Deleting session folder %s", folder)))
+	if err := removeFolder(folder); err != nil {
+		session.LogError([]byte(fmt.Sprintf("Error while removing session folder: %s", err.Error())))
+	}
+}
+
+// removedFolderPrefix names the folders being deleted, next to the sessions' folders
+const removedFolderPrefix = ".polo-removed-"
+
+// removeFolder moves folder aside at once (a rename), then deletes it: a session of the same
+// commit that starts while its files go (a node_modules takes seconds) clones a folder of its
+// own, instead of taking this one half deleted, without its .git. What earlier removals left
+// there (a process still writing in the folder) goes too.
+func removeFolder(folder string) error {
+	parent := filepath.Dir(folder)
+	aside := filepath.Join(parent, fmt.Sprintf("%s%s-%d", removedFolderPrefix, filepath.Base(folder), time.Now().UnixNano()))
+	if err := os.Rename(folder, aside); err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil
+		}
+		// Not moved (a file in use, on Windows): deleted where it is
+		return os.RemoveAll(folder)
+	}
+	err := os.RemoveAll(aside)
+	if entries, readErr := os.ReadDir(parent); readErr == nil {
+		for _, entry := range entries {
+			if name := entry.Name(); strings.HasPrefix(name, removedFolderPrefix) && filepath.Join(parent, name) != aside {
+				os.RemoveAll(filepath.Join(parent, name))
+			}
+		}
+	}
+	return err
 }
 
 func (w *SessionCleanWorker) isSessionGettingReplacedBySession(replaced *models.Session, replacement *models.Session) bool {
