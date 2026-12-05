@@ -239,14 +239,44 @@ func hasIndex(repoFolder string) bool {
 	return err == nil
 }
 
+// ceilingEnv has git look for the repository in dir only, never in the folders above it
+// (GIT_CEILING_DIRECTORIES: its parent, before the ones Polo's environment may set). Without it, a
+// session folder whose .git is gone would be the repository around the sessions folder, if any,
+// whose refs Polo's fetch (+refs/*:refs/* --prune) and reset --hard would rewrite
+func ceilingEnv(env []string, dir string) []string {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return env
+	}
+	ceiling := filepath.Dir(abs)
+	if existing := os.Getenv("GIT_CEILING_DIRECTORIES"); existing != "" {
+		ceiling += string(os.PathListSeparator) + existing
+	}
+	return append(env, "GIT_CEILING_DIRECTORIES="+ceiling)
+}
+
+// IsClone tells whether folder is a clone of its own: its .git with its HEAD (or a .git file,
+// pointing to its repository). A removal that did not finish can leave a folder without them
+func IsClone(folder string) bool {
+	info, err := os.Stat(filepath.Join(folder, ".git"))
+	if err != nil {
+		return false
+	}
+	if !info.IsDir() {
+		return true
+	}
+	_, err = os.Stat(filepath.Join(folder, ".git", "HEAD"))
+	return err == nil
+}
+
 // gitCommand builds a git command running in dir.
 // It inherits Polo's environment (PATH, HOME, SSH_AUTH_SOCK, credential helpers):
-// only GIT_TERMINAL_PROMPT is added when prompts are disabled, and the credentials, when
-// the application has some (credentialEnv).
+// only GIT_TERMINAL_PROMPT is added when prompts are disabled, the credentials, when
+// the application has some (credentialEnv), and the ceiling (ceilingEnv).
 func gitCommand(dir string, disableTerminalPrompt bool, credentials *Credentials, args ...string) *exec.Cmd {
 	cmd := exec.Command("git", args...)
 	cmd.Dir = dir
-	cmd.Env = os.Environ()
+	cmd.Env = ceilingEnv(os.Environ(), dir)
 	if credentials != nil {
 		cmd.Env = credentialEnv(cmd.Env, credentials)
 	}
