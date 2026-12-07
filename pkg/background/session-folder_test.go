@@ -96,6 +96,37 @@ func TestCleanKeepsTheFolderOfASessionOfTheSameCommit(t *testing.T) {
 	worker.removeSessionFolder(stopped)
 }
 
+// A session of the same commit that stopped and was not cleaned yet still needs the folder: its
+// clean commands run there, and its retry (a failed health check) starts there again. The last
+// one cleaned deletes it
+func TestCleanKeepsTheFolderOfASessionOfTheSameCommitNotCleanedYet(t *testing.T) {
+	sessions, stopped, again := folderTestSessions(t)
+	worker := &SessionCleanWorker{sessionStorage: sessions}
+	stopped.Folder = filepath.Join(t.TempDir(), folderTestCommit)
+	again.Folder = stopped.Folder
+	writeTree(t, filepath.Join(stopped.Folder, ".git", "HEAD"))
+
+	again.SetStatus(models.SessionStatusStopping)
+	worker.removeSessionFolder(stopped)
+	if !exists(stopped.Folder) {
+		t.Fatal("deleted the folder of a session of the same commit still to be cleaned")
+	}
+	again.SetStatus(models.SessionStatusStopped)
+	worker.removeSessionFolder(again)
+	if exists(stopped.Folder) {
+		t.Fatal("the last session cleaned kept the folder")
+	}
+
+	// Another commit, or other paths, is another folder
+	writeTree(t, filepath.Join(stopped.Folder, ".git", "HEAD"))
+	again.SetStatus(models.SessionStatusStopping)
+	again.SetPaths([]string{"guide"})
+	worker.removeSessionFolder(stopped)
+	if exists(stopped.Folder) {
+		t.Fatal("kept the folder for a session checked out with other paths")
+	}
+}
+
 // gitRecorder records the clones and makes their .git
 type gitRecorder struct {
 	versioning.GitClient

@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -139,15 +140,15 @@ func (w *SessionCleanWorker) startAcceptingSessionCleanRequests() {
 	}()
 }
 
-// removeSessionFolder deletes the folder of a session that is done, unless a session of the same
-// commit and paths started since (stopped, then started again) and checks it out: it is theirs
+// removeSessionFolder deletes the folder of a session that is done, unless another session of the
+// same commit and paths still uses it: it is theirs (see folderUser)
 func (w *SessionCleanWorker) removeSessionFolder(session *models.Session) {
 	folder := session.Folder
 	if folder == "" {
 		// Its checkout failed before the folder was known: nothing to delete
 		return
 	}
-	if other := w.sessionStorage.GetAliveApplicationSessionByCommitIDAndPaths(session.CommitID, session.Application, session.GetPaths()); other != nil && other != session {
+	if other := w.folderUser(session); other != nil {
 		session.LogInfo([]byte(fmt.Sprintf("Keeping session folder %s: session %s uses it", folder, other.UUID)))
 		return
 	}
@@ -155,6 +156,24 @@ func (w *SessionCleanWorker) removeSessionFolder(session *models.Session) {
 	if err := removeFolder(folder); err != nil {
 		session.LogError([]byte(fmt.Sprintf("Error while removing session folder: %s", err.Error())))
 	}
+}
+
+// folderUser is another session of the commit of session checked out with the same paths, and so
+// in its folder, that still needs it: one alive (stopped, then started again at the commit: it
+// checks out the same folder), or one stopping, not cleaned yet: its clean commands run there, and
+// a retry starts there again (a build that fails its health check stops, then is retried). The
+// last of them to be cleaned deletes the folder
+func (w *SessionCleanWorker) folderUser(session *models.Session) *models.Session {
+	paths := session.GetPaths()
+	for _, other := range w.sessionStorage.GetAll() {
+		if other == session || other.Application != session.Application || other.CommitID != session.CommitID || !slices.Equal(other.GetPaths(), paths) {
+			continue
+		}
+		if status := other.GetStatus(); status.IsAlive() || status == models.SessionStatusStopping {
+			return other
+		}
+	}
+	return nil
 }
 
 // removedFolderPrefix names the folders being deleted, next to the sessions' folders
