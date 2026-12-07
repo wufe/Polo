@@ -629,6 +629,11 @@ application's.
   manager, the build page or the helper). The old session serves until then; a restart of Polo waits
   again; a newer commit takes its place; it starts by itself if the old session is gone.
 
+With `stop_first` and `confirm`, a session asked for (from the manager, the API, a link) replaces the
+running sessions of its branch the same way, instead of starting next to them: the watch builds a
+commit once, so when its session is stopped while it builds, the one asked for at that commit is
+what replaces the old one. With `overlap` it starts next to them, as it always did.
+
 #### `port` (*shared*)
 
 | Option | Type | Default | What it does |

@@ -239,12 +239,12 @@ func (w *ApplicationFetchWorker) FetchApplicationRemote(application *models.Appl
 				// This new one will be aware that it is a replacement for another session that is going to expire.
 				// When the new one gets started, the old one gets destroyed.
 				bus.PublishEvent(models.ApplicationEventTypeHotSwap, application, lastSession)
-				buildSession(w.mediator, nil, w.getAllAppSessionsToBeReplaced(appID, appName, checkout))
+				buildSession(w.mediator, nil, w.sessionStorage.GetReplaceableApplicationSessions(appID, checkout))
 			}
 		} else {
 			w.log.Infof("[APP:%s][WATCH] Auto-start on %s", appName, checkout)
 			bus.PublishEvent(models.ApplicationEventTypeAutoStart, application)
-			buildSession(w.mediator, nil, w.getAllAppSessionsToBeReplaced(appID, appName, checkout))
+			buildSession(w.mediator, nil, w.sessionStorage.GetReplaceableApplicationSessions(appID, checkout))
 		}
 	}
 }
@@ -279,19 +279,6 @@ func (w *ApplicationFetchWorker) changesUnderPaths(key string, baseFolder string
 	w.compared[key] = comparison{from: from, to: to, paths: slices.Clone(paths), changed: changed}
 	w.comparedMu.Unlock()
 	return changed
-}
-
-func (w *ApplicationFetchWorker) getAllAppSessionsToBeReplaced(appID, appName string, checkout string) []*models.Session {
-	foundSessions := []*models.Session{}
-	sessions := w.sessionStorage.GetAllAliveApplicationSessions(appID)
-	for _, session := range sessions {
-		sessionCheckout := session.Checkout
-		replacedBy := session.GetReplacedBy()
-		if sessionCheckout == checkout && replacedBy == nil {
-			foundSessions = append(foundSessions, session)
-		}
-	}
-	return foundSessions
 }
 
 func requestSessionBuilder(a *models.Application, ref string) func(*Mediator, *models.Session, []*models.Session) {

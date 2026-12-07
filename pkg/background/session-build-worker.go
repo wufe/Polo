@@ -193,9 +193,19 @@ func (w *SessionBuildWorker) acceptSessionBuild(input *queues.SessionBuildInput)
 		}
 	}
 
+	// A session asked for (the manager, the API, a link) of a checkout whose sessions cannot run
+	// next to another (recycle.replace: stop_first, confirm) replaces them, as the watch's does:
+	// the old one of a branch stops right before the new one serves (confirm: once a builder
+	// switches). With overlap it starts next to them, as it always did
+	replaced := input.SessionsToBeReplaced
+	if !basedOnPreviousSession && len(replaced) == 0 && commitFound &&
+		input.Application.ConfigurationFor(input.Checkout).Recycle.StopsFirst() {
+		replaced = w.sessionStorage.GetReplaceableApplicationSessions(conf.ID, input.Checkout)
+	}
+
 	// The sessions this one replaces stop before it serves (recycle.replace: stop_first):
 	// they don't count, or a single session (max_concurrent_sessions: 1) could never be replaced
-	stopping := stoppingFirst(input.SessionsToBeReplaced)
+	stopping := stoppingFirst(replaced)
 	aliveCount := len(w.sessionStorage.GetAllAliveSessions()) - stopping
 	if aliveCount >= w.limit.Get() {
 		return &queues.SessionBuildResult{
@@ -240,8 +250,8 @@ func (w *SessionBuildWorker) acceptSessionBuild(input *queues.SessionBuildInput)
 
 	appBus.PublishEvent(models.ApplicationEventTypeSessionBuild, input.Application, session)
 
-	if input.SessionsToBeReplaced != nil && len(input.SessionsToBeReplaced) > 0 {
-		session.SetReplaces(input.SessionsToBeReplaced)
+	if len(replaced) > 0 {
+		session.SetReplaces(replaced)
 	}
 
 	// Getting configuration matching this session

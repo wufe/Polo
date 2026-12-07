@@ -307,6 +307,18 @@ func (s *Session) GetAllAliveApplicationSessions(appID string) []*models.Session
 	return filteredSessions
 }
 
+// GetReplaceableApplicationSessions retrieves the alive sessions of a checkout of an application
+// that no other session replaces yet: the ones a new session of the checkout replaces
+func (s *Session) GetReplaceableApplicationSessions(appID string, checkout string) []*models.Session {
+	found := []*models.Session{}
+	for _, session := range s.GetAllAliveApplicationSessions(appID) {
+		if session.Checkout == checkout && session.GetReplacedBy() == nil {
+			found = append(found, session)
+		}
+	}
+	return found
+}
+
 // GetAliveApplicationSessionByCheckout retrieves a single session identified by its
 // status (which must be "alive") and by its checkout
 func (s *Session) GetAliveApplicationSessionByCheckout(checkout string, application *models.Application) *models.Session {
