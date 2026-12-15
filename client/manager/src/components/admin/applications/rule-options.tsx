@@ -57,7 +57,7 @@ const helperOfRule = section('Helper', undefined, [
     field('helper.injection.only'),
 ]);
 const portsOfRule = section('Ports', undefined, [field('port.except')]);
-const repositoryOfRule = section('From the repository', undefined, [field('repository_configuration', 'Off: its sessions leave out the polo.yaml of the repository.')]);
+const repositoryOfRule = section('Repository manifest', undefined, [field('repository_configuration', 'Off: its sessions leave out the repository manifest (polo.yaml).')]);
 
 /** The keys a rule sets for each area, as its first level writes them */
 const areaKeys: Record<TArea, string[]> = {

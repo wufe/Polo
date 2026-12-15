@@ -148,7 +148,7 @@ func NewApp(options AppOptions) *App {
 	staticService := services.NewStaticService(environment, logger, configuration, devServer)
 	queryService := services.NewQueryService(environment, sessionStorage, applicationStorage, logger)
 	requestService := services.NewRequestService(environment, sessionStorage, applicationStorage, mediator)
-	graphService := services.NewGraphService(applicationStorage, logger)
+	graphService := services.NewGraphService(applicationStorage, sessionStorage, logger)
 	notesService := services.NewNotesService(storage.NewNotes(database), applicationStorage, clock, logger)
 	// Detect and the sub-applications read the remotes in clones of their own, next to the
 	// applications'; the last folders of each template are kept there too

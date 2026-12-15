@@ -119,6 +119,8 @@ export interface IGraphCommit {
     merge      : boolean;
     /** Only for an application with paths: whether the commit changes something there */
     touchesPaths?: boolean;
+    /** Only for an application with watch_ignore: whether the commit changes only files it lists (under the paths) */
+    watchIgnored?: boolean;
 }
 
 /** A branch or a tag with its recent commits, oldest first (GET .../graph) */
@@ -144,6 +146,8 @@ export interface IGraph {
     refs       : IGraphRef[];
     /** The folders the sessions get, when not the whole repository */
     paths?     : string[];
+    /** The files whose changes don't build a watched branch again (gitignore patterns) */
+    watchIgnore?: string[];
 }
 
 export interface IStatusData {

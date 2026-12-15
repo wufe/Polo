@@ -111,7 +111,7 @@ export const DetectPanel = ({ state, name, paths: pathsOf, onClose, onUsed }: ID
     </section>;
 };
 
-/** RepositoryFile is the polo.yaml of the folder: it comes before what the page sets */
+/** RepositoryFile is the repository manifest, the polo.yaml of the folder: it comes before what the page sets */
 const RepositoryFile = ({ file, branch, off, shown, toggle }: { file: IRepositoryFile; branch: string; off: boolean; shown: boolean; toggle: () => void }) => {
     const lines = file.content.replace(/\n$/, '').split('\n');
     let notice: React.ReactNode;
@@ -120,7 +120,7 @@ const RepositoryFile = ({ file, branch, off, shown, toggle }: { file: IRepositor
             <span><b className="mono">{file.path}</b> is a configuration of Polo itself (global:, applications:): the sessions leave it out.</span></div>;
     } else if (off) {
         notice = <div className="ap-detect-notice --info"><IconInfoCircle className="icon" />
-            <span><b className="mono">{file.path}</b> is on {branch}, and this application leaves it out (Take its polo.yaml, in Run, is off).</span></div>;
+            <span><b className="mono">{file.path}</b> is on {branch}, and this application leaves it out (Take its manifest, in Run, is off).</span></div>;
     } else if (file.error) {
         notice = <div className="ap-detect-notice --error"><IconAlertCircle className="icon" />
             <span><b className="mono">{file.path}</b> on {branch} comes first, but a session fails on it: {file.error}. The commands here do not run in its place.</span></div>;
@@ -167,7 +167,7 @@ const Preset = ({ preset, first, use }: { preset: IPreset; first: boolean; use: 
         <div className="ap-preset-actions">
             <button type="button" className="ad-btn ap-preset-use" onClick={use}><IconCheck className="icon" />Use</button>
             <button type="button" className="ad-btn" onClick={() => copy(preset.repositoryFile, 'The polo.yaml')}
-                title="The same commands, run from the folder, for a polo.yaml in the repository"><IconCopy className="icon" />Copy as polo.yaml</button>
+                title="The same commands, run from the folder, as a repository manifest (polo.yaml)"><IconCopy className="icon" />Copy as polo.yaml</button>
         </div>
     </div>;
 };

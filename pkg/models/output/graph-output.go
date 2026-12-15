@@ -13,6 +13,9 @@ type ApplicationGraph struct {
 	// Paths are the application's paths, absent without: its commits then tell whether they
 	// change something there (touchesPaths)
 	Paths []string `json:"paths,omitempty"`
+	// WatchIgnore is the application's watch_ignore, absent without: its commits then tell
+	// whether they change only those files (watchIgnored)
+	WatchIgnore []string `json:"watchIgnore,omitempty"`
 }
 
 type GraphRef struct {
@@ -45,6 +48,9 @@ type GraphCommit struct {
 	// TouchesPaths, for an application with paths: whether the commit changes something in
 	// their checkout. A watched branch is not built again for one that does not.
 	TouchesPaths *bool `json:"touchesPaths,omitempty"`
+	// WatchIgnored, for an application with watch_ignore: whether the commit changes only files
+	// it lists (in the checkout of the paths). A watched branch is not built again for one that does.
+	WatchIgnored *bool `json:"watchIgnored,omitempty"`
 }
 
 // SessionHealthcheck is how the health of a session is checked (GET .../session/:uuid/healthcheck),

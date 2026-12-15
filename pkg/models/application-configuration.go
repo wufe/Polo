@@ -42,6 +42,10 @@ type ApplicationConfiguration struct {
 	// Only those contents are downloaded, and a watched branch is built again only for the
 	// commits that change something there.
 	Paths []string `yaml:"paths" json:"paths,omitempty"`
+	// WatchIgnore are the files whose changes don't build a watched branch again: patterns as a
+	// .gitignore at the root of the repository writes them (see versioning.IgnoredFiles). A new
+	// head that changes only those (or files outside the paths) leaves the session as it is.
+	WatchIgnore []string `yaml:"watch_ignore" json:"watchIgnore,omitempty"`
 	// RepositoryPath is the first of the paths as written (Paths is sorted), "" without paths: the
 	// folder whose polo.yaml the sessions take (see RepositoryConfiguration). Set at load.
 	RepositoryPath string `yaml:"-" json:"-"`
@@ -127,6 +131,11 @@ func NewApplicationConfiguration(configuration *ApplicationConfiguration, mutexB
 	// Before they are sorted: the folder of the polo.yaml is the first one written
 	configuration.RepositoryPath = FirstPath(configuration.Paths)
 	configuration.Paths = paths
+	ignore, ignoreWarnings := NormalizeWatchIgnore(configuration.WatchIgnore)
+	for _, warning := range ignoreWarnings {
+		warn("application.watch_ignore: %s", warning)
+	}
+	configuration.WatchIgnore = ignore
 	if err := configuration.normalizeCredentials(warn); err != nil {
 		return nil, err
 	}

@@ -69,7 +69,7 @@ their Options, but an application's `roles`, which its Access page sets), its Se
 hidden). An application's Sub-applications tab makes it a [template](#sub-applications), with a tester that
 reads a branch as the page says it (the folders the pattern matches, the names and hosts they would get,
 those left out) before anything is saved; the list shows each template's sub-applications under it, and
-the Access page gives each its own roles (written in the template, under its folder). Its Detect, on an application, reads the remote at a branch: the [`polo.yaml`](#the-repositorys-poloyaml) of
+the Access page gives each its own roles (written in the template, under its folder). Its Detect, on an application, reads the remote at a branch: the [repository manifest](#repository-manifest-poloyaml) (`polo.yaml`) of
 the application's folder, which comes before what the page sets (it says so), and the presets the folder's
 files suggest (Vite, Next.js, Nuxt, Astro, SvelteKit, React Router, a start script, a Dockerfile, a
 Procfile, Go, Django, FastAPI, Flask, Rust, Rails, Rack, static files), each with what suggests it: Use puts
@@ -83,7 +83,7 @@ one in the draft, Copy as polo.yaml gives the same for the repository. Its API, 
 | `POST /_polo_/api/configuration/applications` | Adds `{"file": "polo.yml", "application": {"name": …, "remote": …, "commands": …}}` at the end of a file's applications (the file by its path or its name). |
 | `GET /_polo_/api/configuration/global`, `PATCH …/global` | The global section, likewise: `restart` says the file differs from what Polo runs with. A change of `auth.roles` or `max_concurrent_sessions` applies at once, the rest at the next start. It goes to the file of the global section, else to the first file. |
 | `POST /_polo_/api/configuration/sub-applications/test` | A template's tester: `{"template": {…as its file would write it}, "application": …, "branch": …}` answers the `branches`, the `branch` read, its `commit`, how many `folders` it has, the `excluded` ones, the template's `warnings`, and the `candidates`: each folder the pattern matches, its `captures`, the `name`, `hosts` and `paths` of its sub-application, and its `state` (`new`, `loaded` from this template, `taken` by another application's name, `error`). An `application` named lends the saved template's secrets the editor has masked. Nothing is saved. |
-| `POST /_polo_/api/configuration/detect` | Detect: reads a branch of a remote, `{"remote": …, "paths": […], "branch": …, "main": "^main$", "application": …, "credentials": {…}}`, and answers its `branches`, the `branch` read (the one asked, else the first the `main` test matches, else the remote's HEAD), its `commit`, the application's `folder` and its `entries`, the folder's `repositoryFile` (the [`polo.yaml`](#the-repositorys-poloyaml) the sessions would take, its `warnings`, the `error` a session would fail on, `ignored` for a configuration of Polo itself) and the `presets` its files suggest. An `application` named lends its saved credentials when the request leaves the password out or masked. Polo keeps a clone of each remote it reads, in `<sessions_folder>/.inspect` (commits and trees only, when the remote serves partial clones); nothing runs. |
+| `POST /_polo_/api/configuration/detect` | Detect: reads a branch of a remote, `{"remote": …, "paths": […], "branch": …, "main": "^main$", "application": …, "credentials": {…}}`, and answers its `branches`, the `branch` read (the one asked, else the first the `main` test matches, else the remote's HEAD), its `commit`, the application's `folder` and its `entries`, the folder's `repositoryFile` (the [repository manifest](#repository-manifest-poloyaml) the sessions would take, its `warnings`, the `error` a session would fail on, `ignored` for a configuration of Polo itself) and the `presets` its files suggest. An `application` named lends its saved credentials when the request leaves the password out or masked. Polo keeps a clone of each remote it reads, in `<sessions_folder>/.inspect` (commits and trees only, when the remote serves partial clones); nothing runs. |
 
 Two differences from JSON Patch, for keys that may be left to their defaults: `add` and `replace` both
 set a key, making the mappings missing on the way, and `remove` of a key that is not set does nothing
@@ -413,12 +413,13 @@ forwards:
 | `remote` | string | required | The git repository: a URL (`https://`, `git@`) or a folder of this machine. Put no password in it: use `credentials`. *shared* |
 | `credentials` | object | | Signs Polo's own git commands in to an `http(s)` remote (below). |
 | `paths` | list of folders | the whole repository | The folders of the repository the sessions get (below). |
+| `watch_ignore` | list of patterns | none | The files whose changes don't build a watched branch again, as a `.gitignore` writes them (below). |
 | `fetch.interval` | int | `60` | How often Polo fetches the remote. |
 | `disable_terminal_prompt` | bool | `true` | Runs Polo's git commands with `GIT_TERMINAL_PROMPT=0`, so that a remote asking for a password fails instead of waiting. *shared* |
 | `recurse_submodules` | bool | `true` | Clones the submodules too. *shared* |
 | `use_folder_copy` | bool | `false` | Builds the folder of a session by copying the application's own clone instead of cloning it. |
 | `clean_on_exit` | bool | `true` | Deletes the folder of a session when the session goes away (not while a failed session is about to be retried). |
-| `repository_configuration` | bool | `true` | The sessions take the `polo.yaml` of the application's folder in the repository over the options below ([The repository's `polo.yaml`](#the-repositorys-poloyaml)). `false` leaves it out. *shared* |
+| `repository_configuration` | bool | `true` | The sessions take the repository manifest, the `polo.yaml` of the application's folder in the repository, over the options below ([Repository manifest](#repository-manifest-poloyaml)). `false` leaves it out. *shared* |
 
 **`credentials`** are what Polo's own git commands (clone, fetch, reset) sign in to an `http(s)`
 remote with, so that the remote's URL holds no secret. The commands of the sessions never get them.
@@ -450,17 +451,44 @@ paths:
   - packages/ui
 ```
 
-### The repository's `polo.yaml`
-
-The repository may say itself how the application builds and runs: a `polo.yaml` (or `polo.yml`, when
-there is no `polo.yaml`) in the application's folder, the first of its `paths` as written (put the
-application's own folder first), else the root of the repository. Each session reads it at its commit, once checked out, and what it says comes **before**
-the application's options and its branch rule's: the commands written in Polo's configuration run for
-the commits whose folder has none. A commit that changes the file builds again like any other change
-under the paths. The build page shows which file a session took.
+**`watch_ignore`** lists the files whose changes don't build a [watched](#branches) branch again, in
+the format of a `.gitignore` at the root of the repository: a pattern without a slash (`*.md`,
+`docs/`) matches at any depth, one with a slash at the start or in the middle (`/CHANGELOG.md`,
+`apps/web/*.snap`) from the root; a trailing `/` is a folder and all it holds, `**` any number of
+folders, `!` takes back a file a pattern before it listed, and an entry starting with `#` is a comment.
+When a branch gets new commits, Polo compares its head with the commit its session was built from: if
+every file that changed (under the `paths`, with them) is listed, the session keeps serving and nothing
+is built. The next commit that changes another file builds the head as usual, the ignored changes with it.
+The board dims the commits the watch skips. Any commit can still be built by hand, and a watched branch
+without a session gets one whatever its commits change. Unlike git, which never looks inside a folder it
+ignores, `!` takes back a file of an ignored folder too (`docs/`, then `!docs/api.md`); a commit that
+changes nothing (`git commit --allow-empty`) builds nothing either. An invalid pattern (an unclosed `[`)
+is left out with a warning. Quote the patterns that start with `*` or `!`: YAML reads them otherwise.
+A [repository manifest](#repository-manifest-poloyaml) may set its own, which replaces this one.
 
 ```yaml
-# Docs/reversenet/polo.yaml
+watch_ignore:
+  - '*.md'
+  - docs/
+  - .github/
+  - '!docs/api.md'
+```
+
+### Repository manifest (`polo.yaml`)
+
+A **repository manifest** is a `polo.yaml` that a repository keeps next to the application's code, to
+say itself how the application builds, runs and is watched. It goes in the application's folder: the
+first of its `paths` as written (put the application's own folder first), else the root of the
+repository. A `polo.yml` is read when there is no `polo.yaml`.
+
+Each session reads the manifest at its commit, once checked out, and what it says comes **before** the
+application's options and its branch rule's: what Polo's configuration says applies to the commits
+whose folder has none. A commit that changes the manifest is always built again, like any other change
+under the paths, even when `watch_ignore` lists it. The build page shows which file a session took, and
+the editor's Detect reads it from a branch of the remote (and copies a preset as one).
+
+```yaml
+# apps/web/polo.yaml: the manifest of an application whose first path is apps/web
 commands:
   start:
     - command: pnpm install --frozen-lockfile --ignore-scripts
@@ -471,30 +499,51 @@ healthcheck:
   url: /
 startup:
   timeout: 600
+watch_ignore:                 # from the root of the repository, not from apps/web
+  - '*.md'
+  - apps/web/stories/
 ```
 
-- It may set `commands`, `healthcheck`, `warmup`, `startup`, `target`, `port`, `forwards`, `headers`,
-  `helper`, `host` and `preserve_host`, as an application does (placeholders included). The other
-  options stay with Polo's configuration (`remote`, `credentials`, `paths`, `default_hosts`, `roles`,
-  the limits, `branches`, `recycle`, `fetch`, `runtime`…): the session's log warns about one the file
-  sets, and leaves it out.
+A manifest is the same YAML as an application of Polo's configuration, without the application around
+it (no `name`, no `applications:`), and holds only these keys, with the same syntax and placeholders
+(`{{port}}`, `{{commit}}`…, [Placeholders](#placeholders)):
+
+| Key | Syntax | Over the application's |
+|---|---|---|
+| `commands` | [`commands`](#commands): `start`, `stop`, `clean` | Replaces them whole (below). |
+| `healthcheck` | [`healthcheck`](#healthcheck-shared) | Field by field. |
+| `startup` | [`startup`](#startup-shared) | `timeout`, `retries`: each, when not zero. |
+| `warmup` | [`warmup`](#warmup) | Replaces it whole. |
+| `target`, `host`, `preserve_host` | [Identity and routing](#identity-and-routing) | Each, when set. |
+| `headers` | [`headers`](#identity-and-routing) | Each list, when not empty. |
+| `forwards` | [`forwards`](#identity-and-routing), HTTP only | The whole list, when not empty. |
+| `helper` | [`helper`](#identity-and-routing) | As a [branch rule](#branches)'s. |
+| `port` | [`port.except`](#port-shared) | When not empty. |
+| `watch_ignore` | [`watch_ignore`](#the-repository): gitignore patterns | Replaces it whole, when set (`[]`: every change builds). |
+
+- The other options stay with Polo's configuration (`remote`, `credentials`, `paths`, `default_hosts`,
+  `roles`, the limits, `branches`, `recycle`, `fetch`, `runtime`…): the session's log warns about one
+  the manifest sets, and leaves it out.
 - Its `commands` replace the application's whole, `start`, `stop` and `clean`: `start` is required, and
   `stop` too unless a start command is `fire_and_forget`; without `clean`, none runs. They run from the
-  folder of the file: a relative `working_dir` is relative to it. The `clean` commands run when the
+  folder of the manifest: a relative `working_dir` is relative to it. The `clean` commands run when the
   session is cleaned up, before Polo deletes its folder: the place to free what a build keeps outside
   it (a build tool's caches or server).
-- The other options apply one by one, as a branch rule's do (the table of [Branches](#branches)), and
-  `warmup` whole.
+- Its `watch_ignore` patterns are read from the root of the repository, as the application's are (not
+  from the folder of the manifest, unlike its commands). The watch reads the manifest of the commit the
+  running session was built from; since a commit that changes the manifest is always built, that is the
+  manifest of the branch's head too.
 - `forwards` of the TCP and UDP protocols are left out with a warning: they open a port on Polo's host,
   which only Polo's configuration may.
-- A file Polo cannot take (not YAML, `commands` without `start`) fails the session, with the reason in
-  its log: the application's own commands do not run in its place.
+- A manifest Polo cannot take (not YAML, `commands` without `start`) fails the session, with the reason
+  in its log: the application's own commands do not run in its place. What Polo cannot read in it (an
+  invalid forward, regex or pattern, malformed headers) is left out, with a warning in the session's log.
 - A `polo.yaml` that is a configuration of Polo itself (with `global:` or `applications:`, as a
-  repository may hold for a Polo of its own) is left out, with a warning.
-- `repository_configuration: false`, on the application or on a branch rule, leaves the file out.
+  repository may hold for a Polo of its own) is not a manifest: it is left out, with a warning.
+- `repository_configuration: false`, on the application or on a branch rule, leaves the manifest out.
 
-Whoever may push to a branch decides what its sessions run, file or not (the build runs the
-repository's scripts): the file only lets them say it in the repository too.
+Whoever may push to a branch decides what its sessions run, manifest or not (the build runs the
+repository's scripts): the manifest only lets them say it in the repository too.
 
 ### Who may do what (`roles`)
 
@@ -797,7 +846,7 @@ folder's own options over them. A monorepo of guides, each on its own host:
 |---|---|---|---|
 | `test` | regex | matches everything | A Go regular expression, not anchored: `main` also matches `domain-fix`, so write `^main$`. An invalid one leaves the application out. |
 | `main` | bool | `false` | The main branch: the requests no session claims go to its session. Polo starts no session for it by itself unless it is also `watch`ed. |
-| `watch` | bool | `false` | Polo starts a session for the branch by itself and builds it again at each new commit (with `paths`, only for commits that change them), replacing the old one as `recycle.replace` says. Its sessions never expire. |
+| `watch` | bool | `false` | Polo starts a session for the branch by itself and builds it again at each new commit (with `paths`, only for commits that change them; with `watch_ignore`, not for commits that change only the files it lists), replacing the old one as `recycle.replace` says. Its sessions never expire. |
 
 A rule may also set the shared options; each one it sets replaces the application's for the checkouts it
 matches:
@@ -818,7 +867,7 @@ matches:
 
 An empty value (`''`, `[]`, `0`) keeps the application's. A branch cannot override `warmup` or
 `commands.clean` (accepted, not applied), nor the application-only options: `name`, `is_default`,
-`default_hosts`, `paths`, `credentials`, `fetch`, `use_folder_copy`, `clean_on_exit`,
+`default_hosts`, `paths`, `watch_ignore`, `credentials`, `fetch`, `use_folder_copy`, `clean_on_exit`,
 `max_concurrent_sessions`, `runtime`, `kubernetes`.
 
 A branch's `remote` is the remote its sessions are cloned from; the branches and commits Polo knows still
@@ -928,7 +977,7 @@ A v1 configuration works in v2 as it is. These answers differ, on purpose:
 | `.yaml` files | Not read | Read, when they have `global:` or `applications:` | Rename a `.yaml` file that must not load. |
 | An application added to a configuration file while Polo runs | Loaded at the next restart | Loaded within 2 seconds ([Reloading](#reloading)) | Nothing. |
 | A password in a remote's URL | Shown (API, manager, logs) | Masked | Move it to [`credentials`](#the-repository). |
-| A `polo.yaml` (or `polo.yml`) in the application's folder of the repository | A file of the repository | Taken by the sessions over the application's options ([The repository's `polo.yaml`](#the-repositorys-poloyaml)), unless it is a configuration of Polo itself (`global:`, `applications:`) | Nothing, or `repository_configuration: false` to leave it out. |
+| A `polo.yaml` (or `polo.yml`) in the application's folder of the repository | A file of the repository | Taken by the sessions over the application's options ([Repository manifest](#repository-manifest-poloyaml)), unless it is a configuration of Polo itself (`global:`, `applications:`) | Nothing, or `repository_configuration: false` to leave it out. |
 | `global.max_concurrent_sessions` changed while Polo runs | Taken at the next start | Taken at once | Nothing. |
 
 ## A complete example
@@ -1019,6 +1068,9 @@ applications:
     paths:
       - apps/dashboard
       - packages/ui
+    watch_ignore:                  # main is not built again for these alone
+      - '*.md'
+      - apps/dashboard/stories/
     roles:
       anonymous: []
     max_concurrent_sessions: 6

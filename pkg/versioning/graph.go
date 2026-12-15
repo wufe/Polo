@@ -23,6 +23,10 @@ type GraphCommit struct {
 	// TouchesPaths tells whether the commit changes something in the checkout of the
 	// application's paths (compared with its first parent); nil when it has none
 	TouchesPaths *bool
+	// WatchIgnored tells whether the commit changes only files the application's watch_ignore
+	// lists, in the checkout of its paths (nothing at all, too): a watched branch is not built
+	// again for it. False for one outside the paths (TouchesPaths says it); nil without watch_ignore
+	WatchIgnored *bool
 }
 
 // GraphRef is a branch or a tag with its recent commits, oldest first
@@ -58,6 +62,10 @@ type GraphOptions struct {
 	MainDepth int
 	// Paths are the application's paths: each commit then tells whether it changes them
 	Paths []string
+	// Ignore is what the watch of each ref leaves (the application's watch_ignore, or the one of
+	// the polo.yaml its session was built from), by ref name: each commit of a ref with patterns
+	// then tells whether it changes only those files
+	Ignore map[string]WatchIgnore
 }
 
 // BuildGraph reads the history of the refs from the repository in baseFolder.
@@ -199,19 +207,23 @@ func buildGraph(repo *git.Repository, opts GraphOptions) (*Graph, error) {
 		graph.Refs = append(graph.Refs, GraphRef{Name: name, Tag: true, Head: hash, Commits: []GraphCommit{graphCommit(c)}, Merged: onMain[hash]})
 	}
 
-	if len(opts.Paths) > 0 {
-		touches := map[string]*bool{}
+	if len(opts.Paths) > 0 || len(opts.Ignore) > 0 {
+		// A commit of several refs (a branch of a branch) is read once for each way they ignore
+		known := map[string]commitChanges{}
 		for i := range graph.Refs {
+			ignore := opts.Ignore[graph.Refs[i].Name]
+			ignored, id := ignore.Files(), ignore.Key()
 			for j := range graph.Refs[i].Commits {
 				hash := graph.Refs[i].Commits[j].Hash
-				if _, ok := touches[hash]; !ok {
-					touched, err := touchesPaths(commits[hash], commit, opts.Paths)
+				if _, ok := known[hash+id]; !ok {
+					changes, err := changesOf(commits[hash], commit, opts.Paths, ignored)
 					if packChanged(err) {
 						changed = err
 					}
-					touches[hash] = touched
+					known[hash+id] = changes
 				}
-				graph.Refs[i].Commits[j].TouchesPaths = touches[hash]
+				graph.Refs[i].Commits[j].TouchesPaths = known[hash+id].touchesPaths
+				graph.Refs[i].Commits[j].WatchIgnored = known[hash+id].watchIgnored
 			}
 		}
 	}
@@ -221,17 +233,49 @@ func buildGraph(repo *git.Repository, opts GraphOptions) (*Graph, error) {
 	return graph, nil
 }
 
-// touchesPaths tells whether c changes something in the checkout of paths since its first
-// parent (a merge: what it brought in); a first commit does. Nil when the trees cannot be read,
-// with the error that prevented it.
-func touchesPaths(c *object.Commit, commit func(string) (*object.Commit, error), paths []string) (*bool, error) {
-	yes := true
+// commitChanges is what a commit changes for the watch: something under the paths (nil without
+// paths), only ignored files (nil without ignored files)
+type commitChanges struct {
+	touchesPaths *bool
+	watchIgnored *bool
+}
+
+// changesOf tells what c changes since its first parent (a merge: what it brought in) for the
+// watch: something in the checkout of paths, only files ignored lists. A first commit changes
+// everything. Nil answers when the trees cannot be read, with the error that prevented it.
+func changesOf(c *object.Commit, commit func(string) (*object.Commit, error), paths []string, ignored IgnoredFiles) (commitChanges, error) {
+	answer := func(b bool) *bool { return &b }
 	if c == nil {
-		return nil, nil
+		return commitChanges{}, nil
 	}
 	if c.NumParents() == 0 {
-		return &yes, nil
+		changes := commitChanges{}
+		if len(paths) > 0 {
+			changes.touchesPaths = answer(true)
+		}
+		if ignored.Any() {
+			changes.watchIgnored = answer(false)
+		}
+		return changes, nil
 	}
+	files, err := changedSinceFirstParent(c, commit)
+	if err != nil {
+		return commitChanges{}, err
+	}
+	changes := commitChanges{}
+	under := true
+	if len(paths) > 0 {
+		under = ChangesUnderPaths(files, paths)
+		changes.touchesPaths = answer(under)
+	}
+	if ignored.Any() {
+		changes.watchIgnored = answer(under && !ChangesToBuild(files, paths, ignored))
+	}
+	return changes, nil
+}
+
+// changedSinceFirstParent are the files c changes since its first parent
+func changedSinceFirstParent(c *object.Commit, commit func(string) (*object.Commit, error)) ([]string, error) {
 	parent, err := commit(c.ParentHashes[0].String())
 	if err != nil {
 		return nil, err
@@ -244,12 +288,7 @@ func touchesPaths(c *object.Commit, commit func(string) (*object.Commit, error),
 	if err != nil {
 		return nil, err
 	}
-	files, err := diffTrees(parentTree, tree)
-	if err != nil {
-		return nil, err
-	}
-	touches := ChangesUnderPaths(files, paths)
-	return &touches, nil
+	return diffTrees(parentTree, tree)
 }
 
 var errNoParent = errors.New("no parent")

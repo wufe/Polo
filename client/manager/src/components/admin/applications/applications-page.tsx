@@ -229,7 +229,7 @@ export const ApplicationsPage = () => {
                         <div className="ap-head-row">
                             {get(draft, 'remote') && <span className="ap-remote">{isFolder(get(draft, 'remote')) ? <IconFolder className="icon" /> : <IconBrandGit className="icon" />}{get(draft, 'remote')}</span>}
                             <button type="button" className={`ad-btn ap-detect-button ${detecting === draftKey ? '--on' : ''}`} disabled={!get(draft, 'remote')}
-                                title="Reads the remote: the polo.yaml of the application’s folder, and how its files suggest it builds and runs"
+                                title="Reads the remote: the repository manifest (polo.yaml) of the application’s folder, and how its files suggest it builds and runs"
                                 onClick={() => setDetecting(detecting === draftKey ? undefined : draftKey)}><IconWand className="icon" />Detect</button>
                         </div>
                     </div>

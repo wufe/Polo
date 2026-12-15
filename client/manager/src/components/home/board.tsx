@@ -177,13 +177,20 @@ type TRowProps = TProps & {
 // The x of a session on the lane of its ref
 const sessionX = (model: IRefModel, s: IBoardSession) => model.commits.find(c => c.hash === s.hash)?.x ?? X(s.hours);
 
-// The session of a ref serves its head as it is when every commit after the session's changes
-// nothing under the application's paths: the watch does not build those again
+// Why the watch does not build a commit again, if it does not: it changes nothing under the
+// application's paths, or only files its watch_ignore lists
+const notBuilt = (c: IGraphCommit) => c.touchesPaths === false ? 'no changes under paths' : c.watchIgnored ? 'only ignored files changed' : null;
+
+// The session of a ref serves its head as it is when the watch builds none of the commits after
+// the session's: why, or null when it does not
 function servesHead(model: IRefModel, primary: IBoardSession | undefined) {
-    if (!primary || model.isTag) return false;
+    if (!primary || model.isTag) return null;
     const at = model.commits.findIndex(c => c.hash === primary.hash);
     const after = model.commits.slice(at + 1);
-    return at >= 0 && after.length > 0 && after.every(c => c.touchesPaths === false);
+    if (at < 0 || after.length === 0) return null;
+    const reasons = new Set(after.map(notBuilt));
+    if (reasons.has(null)) return null;
+    return reasons.size === 1 ? [...reasons][0] : 'nothing to build';
 }
 
 function primaryOf(model: IRefModel) {
@@ -206,8 +213,8 @@ const RefRow = (p: TRowProps & { row: Extract<TRow, { type: 'ref' }>; focus: str
     const status = sessions ? `${sessions} session${sessions > 1 ? 's' : ''}` : fail ? 'Build failed' : 'No session';
     const statusColor = sessions ? '#bbb4bb' : fail ? colors.failed : '#756c75';
     const headWaits = m.sessions.some(s => s.hash === head.hash && s.state === 'waiting');
-    const servedAsIs = headFree && servesHead(m, primary);
-    const meta = servedAsIs ? `head ${short(head.hash)} · no changes under paths, served by ${short(primary!.hash)}`
+    const servedAsIs = headFree ? servesHead(m, primary) : null;
+    const meta = servedAsIs ? `head ${short(head.hash)} · ${servedAsIs}, served by ${short(primary!.hash)}`
         : headFree ? `head ${short(head.hash)} · ${rel(head.hours)}` : headWaits ? `head ${short(head.hash)} waits for a switch` : `head ${short(head.hash)} is live`;
     const replacementProgress = useBuildProgress(replacement?.uuid, !!replacement && replacement.state === 'building');
     const faded = hover && hover !== m.name && !(m.isMain && hover);
@@ -271,11 +278,12 @@ const RefRow = (p: TRowProps & { row: Extract<TRow, { type: 'ref' }>; focus: str
                 const fill = c.merge ? 'transparent' : isHead ? '#f2f0f2' : m.lane;
                 const size = isHead ? 13 : 10;
                 const tag = m.isMain ? p.tagsByCommit.get(c.hash) : undefined;
-                // Outside the application's paths: a watched branch is not built again for it
-                const outside = c.touchesPaths === false;
+                // Outside the application's paths, or only files its watch_ignore lists: a watched
+                // branch is not built again for it
+                const skipped = notBuilt(c);
                 return <React.Fragment key={c.hash}>
-                    <button className="commit" title={`${short(c.hash)} · ${firstLine(c.message)}${outside ? ' · no changes under paths' : ''}`}
-                        style={{ left: c.x + '%', width: size, height: size, background: fill, borderColor: c.merge || isHead ? m.lane : fill, opacity: outside ? 0.4 : undefined }}
+                    <button className="commit" title={`${short(c.hash)} · ${firstLine(c.message)}${skipped ? ' · ' + skipped : ''}`}
+                        style={{ left: c.x + '%', width: size, height: size, background: fill, borderColor: c.merge || isHead ? m.lane : fill, opacity: skipped ? 0.4 : undefined }}
                         onClick={e => { e.stopPropagation(); open(c.hash); }} />
                     {tag && <span className="tag-label" style={{ left: c.x + '%' }}><IconTag className="icon" />{tag}</span>}
                 </React.Fragment>;

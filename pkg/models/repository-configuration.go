@@ -15,9 +15,10 @@ import (
 var RepositoryFileNames = []string{"polo.yaml", "polo.yml"}
 
 // RepositoryKeys are the options a repository's polo.yaml may set: how the sessions build, run and
-// are reached. The others (remote, credentials, paths, default_hosts, roles, the limits, the
-// branches, recycle, fetch, runtime) stay with Polo's configuration
-var RepositoryKeys = []string{"commands", "healthcheck", "warmup", "startup", "target", "port", "forwards", "headers", "helper", "host", "preserve_host"}
+// are reached, and which changes don't build a watched branch again (watch_ignore). The others
+// (remote, credentials, paths, default_hosts, roles, the limits, the branches, recycle, fetch,
+// runtime) stay with Polo's configuration
+var RepositoryKeys = []string{"commands", "healthcheck", "warmup", "startup", "target", "port", "forwards", "headers", "helper", "host", "preserve_host", "watch_ignore"}
 
 // ErrServerConfiguration is a polo.yaml that is a configuration of Polo itself (global:,
 // applications:), as a repository may hold for a Polo of its own: it says nothing of the
@@ -39,6 +40,9 @@ type RepositoryConfiguration struct {
 	Helper       Helper            `yaml:"helper"`
 	Host         string            `yaml:"host"`
 	PreserveHost *bool             `yaml:"preserve_host"`
+	// WatchIgnore, when the file sets it ([] included), replaces the application's: the watch
+	// reads the one of the commit the session was built from (see Session.WatchIgnore)
+	WatchIgnore []string `yaml:"watch_ignore"`
 }
 
 // RepositoryFile is the polo.yaml a session was checked out with: kept as written (the session is
@@ -175,6 +179,17 @@ func (c *RepositoryConfiguration) normalize(folder string, warn func(string, ...
 		warn("headers: %s (ignored)", err.Error())
 		c.Headers = Headers{}
 	}
+	if c.WatchIgnore != nil {
+		patterns, problems := NormalizeWatchIgnore(c.WatchIgnore)
+		for _, problem := range problems {
+			warn("watch_ignore: %s", problem)
+		}
+		// Set, even to nothing: it replaces the application's
+		if patterns == nil {
+			patterns = []string{}
+		}
+		c.WatchIgnore = patterns
+	}
 	validOnly := []string{}
 	for i, pattern := range c.Helper.Injection.Only {
 		if _, err := compilePattern(pattern); err != nil {
@@ -243,4 +258,23 @@ func (a *ApplicationConfiguration) ApplyRepository(repository *RepositoryConfigu
 	if repository.Warmup != nil {
 		a.Warmup = *repository.Warmup
 	}
+	if repository.WatchIgnore != nil {
+		a.WatchIgnore = repository.WatchIgnore
+	}
+}
+
+// RepositoryManifests are the files of the repository whose changes always build a watched branch
+// again, whatever watch_ignore lists: the polo.yaml (and polo.yml) of the application's folder,
+// when the sessions take it. They say how the sessions build and run, and which changes the watch
+// leaves: a commit that changes them is built, and the watch can read watch_ignore from the file
+// of the session's commit, which is then the head's too.
+func (a ApplicationConfiguration) RepositoryManifests() []string {
+	if !a.UsesRepositoryConfiguration() {
+		return nil
+	}
+	files := make([]string, 0, len(RepositoryFileNames))
+	for _, name := range RepositoryFileNames {
+		files = append(files, path.Join(a.RepositoryPath, name))
+	}
+	return files
 }

@@ -97,10 +97,10 @@ export const runtimes: [string, string][] = [
     ['shell', 'The commands run on this host: they build the application and start it.'],
     ['kubernetes', 'Each session is a Helm release in a namespace of its own; Polo installs it, waits for it, and proxies to a service.'],
 ];
-/** Above the commands: the polo.yaml of the repository comes before them */
-export const repository: ISectionDefinition = { title: 'From the repository', note: 'The application’s own polo.yaml', fields: [
-    { path: 'repository_configuration', label: 'Take its polo.yaml', kind: 'bool', def: true, help:
-        'The polo.yaml of the application’s folder (the first of the paths, else the root), at the commit of each session, comes before these options: its commands, health check, startup, target, ports, forwards, headers and helper. The commands here run for the commits without one.' },
+/** Above the commands: the repository manifest comes before them */
+export const repository: ISectionDefinition = { title: 'Repository manifest', note: 'The polo.yaml of the application’s folder', fields: [
+    { path: 'repository_configuration', label: 'Take its manifest', kind: 'bool', def: true, help:
+        'The repository manifest, the polo.yaml of the application’s folder (the first of the paths, else the root), at the commit of each session, comes before these options: its commands, health check, startup, target, ports, forwards, headers, helper and ignored changes. The commands here run for the commits without one.' },
 ] };
 /** Below the commands */
 export const ports: ISectionDefinition = { title: 'Ports', note: 'What {{port}}, {{port2}}… pick from', fields: [
@@ -110,6 +110,10 @@ export const checkout: ISectionDefinition[] = [
     { title: 'Paths', note: 'For monorepos: only what the sessions need', fields: [
         { path: 'paths', label: 'Folders', kind: 'lines', defText: 'the whole repository', example: 'apps/web', help:
             'One a line, from the root of the repository. The sessions get them with the files at the root and in the folders above; a watched branch is built again only for the commits that change something there.' },
+    ] },
+    { title: 'Ignored changes', note: 'What a watched branch is not built again for', fields: [
+        { path: 'watch_ignore', label: 'Files', kind: 'lines', defText: 'none', example: '*.md', help:
+            'Patterns as in a .gitignore at the root of the repository, one a line: *.md, docs/, /CHANGELOG.md, !docs/api.md. A new commit of a watched branch that changes only these files (or files outside the paths) leaves its session as it is; it can still be built by hand. The repository manifest (polo.yaml) may set its own, which replaces these; a change of the manifest always builds.' },
     ] },
     { title: 'Fetching', fields: [
         { path: 'fetch.interval', label: 'Fetch every', kind: 'num', def: 60, unit: 's', help: 'Webhooks fetch right away.' },

@@ -19,6 +19,7 @@ var ErrCommitNotFound = errors.New("Commit not found")
 // A graph is read again only when a ref moved (after a fetch).
 type GraphService struct {
 	applicationStorage *storage.Application
+	sessionStorage     *storage.Session
 	log                logging.Logger
 	mu                 sync.Mutex
 	cache              map[string]cachedGraph
@@ -29,8 +30,8 @@ type cachedGraph struct {
 	graph *versioning.Graph
 }
 
-func NewGraphService(applicationStorage *storage.Application, log logging.Logger) *GraphService {
-	return &GraphService{applicationStorage: applicationStorage, log: log, cache: map[string]cachedGraph{}}
+func NewGraphService(applicationStorage *storage.Application, sessionStorage *storage.Session, log logging.Logger) *GraphService {
+	return &GraphService{applicationStorage: applicationStorage, sessionStorage: sessionStorage, log: log, cache: map[string]cachedGraph{}}
 }
 
 // Graph returns the refs of an application with their recent commits
@@ -53,11 +54,11 @@ func (s *GraphService) Graph(name string) (*output.ApplicationGraph, error) {
 	})
 	main := s.mainBranch(conf, branches)
 
-	graph, err := s.cached(name, main, baseFolder, branches, tags, conf.Paths)
+	graph, err := s.cached(name, main, baseFolder, branches, tags, conf.Paths, s.watchIgnore(application, conf, branches, tags))
 	if err != nil {
 		return nil, err
 	}
-	result := &output.ApplicationGraph{Application: conf.Name, Main: main, Refs: []output.GraphRef{}, Paths: conf.Paths}
+	result := &output.ApplicationGraph{Application: conf.Name, Main: main, Refs: []output.GraphRef{}, Paths: conf.Paths, WatchIgnore: conf.WatchIgnore}
 	if fetchedAt := application.GetFetchedAt(); !fetchedAt.IsZero() {
 		result.FetchedAt = &fetchedAt
 	}
@@ -97,15 +98,38 @@ func (s *GraphService) Commit(name string, id string) (*output.GraphCommit, erro
 	return &c, nil
 }
 
-func (s *GraphService) cached(name, main, baseFolder string, branches, tags map[string]string, paths []string) (*versioning.Graph, error) {
-	key := graphKey(main, branches, tags) + "\npaths:" + strings.Join(paths, ":")
+// watchIgnore is what the watch of each ref leaves, as the fetch worker reads it: the watch_ignore
+// of the polo.yaml its last session was built from, else the application's
+func (s *GraphService) watchIgnore(application *models.Application, conf models.ApplicationConfiguration, refs ...map[string]string) map[string]versioning.WatchIgnore {
+	ignore := map[string]versioning.WatchIgnore{}
+	for _, names := range refs {
+		for ref := range names {
+			patterns := conf.WatchIgnore
+			if last := s.sessionStorage.GetLastByCheckout(conf.Name, ref); last != nil {
+				patterns = last.WatchIgnore()
+			}
+			if len(patterns) > 0 {
+				ignore[ref] = versioning.WatchIgnore{Patterns: patterns, Keep: application.ConfigurationFor(ref).RepositoryManifests()}
+			}
+		}
+	}
+	return ignore
+}
+
+func (s *GraphService) cached(name, main, baseFolder string, branches, tags map[string]string, paths []string, ignore map[string]versioning.WatchIgnore) (*versioning.Graph, error) {
+	ignoreKey := []string{}
+	for ref, w := range ignore {
+		ignoreKey = append(ignoreKey, ref+"="+w.Key())
+	}
+	sort.Strings(ignoreKey)
+	key := graphKey(main, branches, tags) + "\npaths:" + strings.Join(paths, ":") + "\nignore:" + strings.Join(ignoreKey, "\x02")
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	cached, ok := s.cache[name]
 	if ok && cached.key == key {
 		return cached.graph, nil
 	}
-	graph, err := versioning.BuildGraph(baseFolder, versioning.GraphOptions{Main: main, Branches: branches, Tags: tags, Paths: paths})
+	graph, err := versioning.BuildGraph(baseFolder, versioning.GraphOptions{Main: main, Branches: branches, Tags: tags, Paths: paths, Ignore: ignore})
 	if err != nil {
 		if ok {
 			// A fetch may be writing the repository: the last graph is still good
@@ -153,6 +177,6 @@ func graphKey(main string, branches, tags map[string]string) string {
 func graphCommit(c versioning.GraphCommit) output.GraphCommit {
 	return output.GraphCommit{
 		Hash: c.Hash, Message: c.Message, Author: c.Author, AuthorEmail: c.AuthorEmail,
-		Date: c.Date, CommittedAt: c.CommittedAt, Merge: c.Merge, TouchesPaths: c.TouchesPaths,
+		Date: c.Date, CommittedAt: c.CommittedAt, Merge: c.Merge, TouchesPaths: c.TouchesPaths, WatchIgnored: c.WatchIgnored,
 	}
 }

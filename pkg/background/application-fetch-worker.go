@@ -22,16 +22,19 @@ type ApplicationFetchWorker struct {
 	// failed counts the fetches of each application that failed in a row, retried (fetchRetries)
 	failed   map[string]int
 	failedMu sync.Mutex
-	// compared is the last answer of changesUnderPaths for each watched checkout of each
-	// application: the same two commits and paths are compared once, not at every fetch
+	// compared is the last answer of changesToBuild for each watched checkout of each
+	// application: the same two commits, paths and ignored files are compared once, not at
+	// every fetch
 	compared   map[string]comparison
 	comparedMu sync.Mutex
 }
 
-// comparison is whether two commits differ under an application's paths
+// comparison is whether two commits differ in what builds a watched branch: a file under an
+// application's paths that its watch_ignore does not list
 type comparison struct {
 	from, to string
 	paths    []string
+	ignore   string
 	changed  bool
 }
 
@@ -224,9 +227,23 @@ func (w *ApplicationFetchWorker) FetchApplicationRemote(application *models.Appl
 			// the new session has the new paths, built or not
 			newPaths := branches.BranchIsBeingWatched(checkout, w.log) && !slices.Equal(lastSession.GetPaths(), conf.Paths)
 			if sessionCommitID != hash || newPaths {
-				if !newPaths && !w.changesUnderPaths(appID+"\x00"+checkout, baseFolder, conf.Paths, sessionCommitID, hash) {
-					w.log.Debugf("[APP:%s][WATCH] %s is at %s: nothing changed under paths since %s, which its session was built from", appName, checkout, hash, sessionCommitID)
-					continue
+				if !newPaths {
+					// The watch_ignore of the polo.yaml the session was built from, else the
+					// application's: a change of the file builds, so it is the head's too
+					ignore := versioning.WatchIgnore{
+						Patterns: lastSession.WatchIgnore(),
+						Keep:     application.ConfigurationFor(checkout).RepositoryManifests(),
+					}
+					changed, known := w.changesToBuild(appID+"\x00"+checkout, baseFolder, conf.Paths, ignore, sessionCommitID, hash)
+					if !changed {
+						// Said once for each new head, then at debug at every fetch
+						logf := w.log.Infof
+						if known {
+							logf = w.log.Debugf
+						}
+						logf("[APP:%s][WATCH] %s is at %s: %s since %s, which its session was built from: not built again", appName, checkout, hash, nothingToBuild(conf.Paths, ignore.Patterns), sessionCommitID)
+						continue
+					}
 				}
 				if newPaths {
 					w.log.Infof("[APP:%s][WATCH] The paths changed since the session of %s was built: building it again", appName, checkout)
@@ -249,36 +266,50 @@ func (w *ApplicationFetchWorker) FetchApplicationRemote(application *models.Appl
 	}
 }
 
-// changesUnderPaths tells whether the head of a watched branch changes something in the
-// checkout of the application's paths since the commit its last session was built from:
-// several commits may have arrived with one fetch. Without paths, or when the two commits
-// cannot be compared (the session's is gone, after a force push), it does: the branch is built.
-// The answer for a checkout (key: the application and the checkout) is kept: a head that moved
-// outside the paths stays ahead of the session until a commit touches them, and comparing
-// the two trees reads tens of objects of the clone, which would be done again at every fetch.
-func (w *ApplicationFetchWorker) changesUnderPaths(key string, baseFolder string, paths []string, from string, to string) bool {
-	if len(paths) == 0 {
-		return true
+// changesToBuild tells whether the head of a watched branch changes, since the commit its last
+// session was built from, a file in the checkout of the application's paths that its
+// watch_ignore does not list (versioning.ChangesToBuild; the repository's polo.yaml always
+// builds): several commits may have arrived with one fetch. Without paths and watch_ignore, or when the two commits cannot be compared (the
+// session's is gone, after a force push), it does: the branch is built.
+// The answer for a checkout (key: the application and the checkout) is kept, and known says it
+// was: a head that moved outside the paths, or changed only ignored files, stays ahead of the
+// session until a commit changes more, and comparing the two trees reads tens of objects of the
+// clone, which would be done again at every fetch.
+func (w *ApplicationFetchWorker) changesToBuild(key string, baseFolder string, paths []string, ignore versioning.WatchIgnore, from string, to string) (changed bool, known bool) {
+	if len(paths) == 0 && len(ignore.Patterns) == 0 {
+		return true, false
 	}
 	w.comparedMu.Lock()
-	last, known := w.compared[key]
+	last, found := w.compared[key]
 	w.comparedMu.Unlock()
-	if known && last.from == from && last.to == to && slices.Equal(last.paths, paths) {
-		return last.changed
+	if found && last.from == from && last.to == to && slices.Equal(last.paths, paths) && last.ignore == ignore.Key() {
+		return last.changed, true
 	}
 	files, err := w.repositoryFetcher.ChangedFiles(baseFolder, from, to)
 	if err != nil {
 		w.log.Debugf("Comparing %s with %s: %s", from, to, err)
-		return true
+		return true, false
 	}
-	changed := versioning.ChangesUnderPaths(files, paths)
+	changed = versioning.ChangesToBuild(files, paths, ignore.Files())
 	w.comparedMu.Lock()
 	if w.compared == nil {
 		w.compared = map[string]comparison{}
 	}
-	w.compared[key] = comparison{from: from, to: to, paths: slices.Clone(paths), changed: changed}
+	w.compared[key] = comparison{from: from, to: to, paths: slices.Clone(paths), ignore: ignore.Key(), changed: changed}
 	w.comparedMu.Unlock()
-	return changed
+	return changed, false
+}
+
+// nothingToBuild says why the changes of a watched branch don't build it again
+func nothingToBuild(paths []string, ignore []string) string {
+	switch {
+	case len(ignore) == 0:
+		return "nothing changed under paths"
+	case len(paths) == 0:
+		return "only files watch_ignore lists changed"
+	default:
+		return "nothing changed under paths but files watch_ignore lists"
+	}
 }
 
 func requestSessionBuilder(a *models.Application, ref string) func(*Mediator, *models.Session, []*models.Session) {

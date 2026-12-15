@@ -486,6 +486,18 @@ func (session *Session) getMatchingConfiguration() ApplicationConfiguration {
 	return conf
 }
 
+// WatchIgnore is the watch_ignore that decides whether a new commit of the session's checkout
+// builds it again: the one of the polo.yaml the session was built from, when the file sets one,
+// else the application's
+func (session *Session) WatchIgnore() []string {
+	session.RLock()
+	defer session.RUnlock()
+	if session.Application == nil {
+		return nil
+	}
+	return session.getMatchingConfiguration().WatchIgnore
+}
+
 // GetRepository is the polo.yaml of the repository the session takes (nil: none)
 func (session *Session) GetRepository() *RepositoryFile {
 	session.RLock()
