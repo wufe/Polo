@@ -562,7 +562,7 @@ Each command:
 | `continue_on_error` | bool | `false` | A failure is logged, and the next command runs. Without it, a failing start command fails the session. |
 | `timeout` | int | none | Kills the command after this many seconds. Not for `fire_and_forget` commands. |
 | `start_healthchecking` | bool | `false` | Starts the health check once this command is done, while the next commands run. |
-| `fire_and_forget` | bool | `false` | The command is the server: Polo leaves it running, follows its output into the session logs, and stops it (with the processes it started) when the session goes away: SIGTERM to its process group, SIGKILL 5 seconds later. Several stop in the reverse order of their start, each once the one started after it is gone: a server goes before the database it started after, and drains with it. |
+| `fire_and_forget` | bool | `false` | The command is the server: Polo leaves it running, follows its output into the session logs, and stops it (with the processes it started) when the session goes away: SIGTERM to its process group, SIGKILL 5 seconds later. Several stop in the reverse order of their start, each once the one started after it is gone: a server goes before the database it started after, and drains with it. Its output file and what Polo keeps when it fails: see [`logs`](#logs). |
 
 The first command that is `fire_and_forget` or `start_healthchecking` is the one that starts serving:
 `recycle.replace: stop_first` stops the old session right before it. With neither, that is the first
@@ -639,6 +639,43 @@ what replaces the old one. With `overlap` it starts next to them, as it always d
 | Option | Type | Default | What it does |
 |---|---|---|---|
 | `port.except` | list of ints | | Ports Polo never picks for `{{port}}`, `{{port2}}`…. |
+
+#### `logs`
+
+A `fire_and_forget` command writes its output to a file of the sessions folder
+(`<sessions_folder>/<application>/.polo-background/<session>-<n>.log`), which Polo follows into the
+session logs (the last 10,000 lines, in memory) and reads again after a restart of its own. The file
+goes with the session.
+
+| Option | Type | Default | What it does |
+|---|---|---|---|
+| `logs.rotate_size` | int (MB) | `5` | Past this size the file starts over, the part before kept next to it (`….log.1`, replacing the one before): at most twice the size on disk for each command. A change is taken by the running sessions at once. `-1`: never. |
+| `logs.exit_lines` | int | `1000` | When the command fails, its last lines are kept in `polo.db`: when it exits by itself (it crashed, it was killed by something other than Polo) with a status other than 0, or when Polo stops it because the health check failed. When the beginning of a Go crash (`panic:`, `fatal error:`, `SIGABRT: abort`…) is further back, pushed out by the stacks of the goroutines, a quarter of them are the lines before it, a quarter its first lines, then a line saying how many were left out, and the last ones. `-1`: none. |
+| `logs.exit_retention` | int (days) | `14` | How long they are kept. |
+
+Polo's log says how a command ended (`Background command (pid 123) exited by itself: exit status 2`,
+`killed by SIGKILL`, `exit status 137 (SIGKILL)`) with 20 of its lines (from where it crashed, else
+the last); the session log says it too, with where the lines are kept. When the health check gives
+up on a session whose command still runs, the session log lists what ran in its process group before
+Polo stopped it (`Running when stopped: pid 123, up 01:00, cpu 0:42.11: go run .`; Unix only): a
+server still compiling or waiting on something, rather than one that crashed. The command runs under a shell that writes its exit status
+next to the file, so Polo knows it after a restart too, when it is not its parent any more. The
+health check's lines say why the last probe failed (`… Retrying in 30.00 seconds: Get "http://…":
+connection refused`).
+
+What was kept is read, by who may read the application's logs, at:
+
+- `GET /_polo_/api/application/:name/exits`, optionally `?session=<uuid>`: the last 100, newest
+  first, without their lines (`lineCount` says how many).
+- `GET /_polo_/api/exits/:id`: one, with its `lines`.
+
+Each has `application`, `session`, `checkout`, `commit`, `pid`, `command` (secrets masked),
+`reason` (`exited` or `healthcheck_failed`), `status` (as written above), `code` and `signal` when
+known, `at` and `expiresAt`, and `processes` (what ran in its group, as above) for a command the
+health check gave up on.
+
+The files of sessions that are gone (a crash of Polo, a folder left behind) are deleted within the
+hour, and what `polo.db` kept once it expires.
 
 ### Limits
 

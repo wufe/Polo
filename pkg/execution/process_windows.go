@@ -4,6 +4,7 @@ package execution
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"strings"
 )
@@ -31,4 +32,19 @@ func killGroup(pid int) {
 func groupAlive(pid int) bool {
 	out, err := exec.Command("tasklist", "/FI", fmt.Sprintf("PID eq %d", pid), "/NH").Output()
 	return err == nil && strings.Contains(string(out), fmt.Sprint(pid))
+}
+
+// GroupProcesses: Windows has no process groups (nor ps) to list
+func GroupProcesses(_ int) []GroupProcess {
+	return nil
+}
+
+// signalOf: Windows ends processes without signals
+func signalOf(_ *os.ProcessState) string {
+	return "a signal"
+}
+
+// shellSignal: cmd.exe means nothing by an exit code past 128
+func shellSignal(_ int) string {
+	return ""
 }

@@ -53,6 +53,12 @@ Set status to `fixed`, strike the title, add the fixing commit. **Do not delete 
 | TD-012 | A sub-application taken away (its folder gone from the branch, its template changed or removed) leaves its clone in the sessions folder (`<sessions>/<sanitized name>/_base`), and the clones Detect and the templates read (`<sessions>/.inspect/<hash of the remote>`) are never pruned: a remote no template or Detect reads any more keeps its bare clone (commits and trees). Fix: delete the application's folder once its sessions stopped (`Startup.removeApplication`), and the inspector's clones unused for a while | debt | low | open | ✅ |
 | TD-013 | Sub-applications are loaded at start from the last listing of their template (`<sessions>/.inspect/templates`), so that their sessions resume before the remote answers. Without it (the file deleted, or a template whose remote changed while Polo was stopped) their alive sessions are dropped at start like those of any unknown application (`LoadSessions`), and their processes keep running unseen. Fix: keep the sessions of unknown applications aside until the templates have listed their folders once | debt | low | open | ✅ |
 
+### Sessions and processes
+
+| ID | Title | Type | Sev | Status | Ver |
+|---|---|---|---|---|:--:|
+| TD-014 | The output file of a `fire_and_forget` command is rotated by copy and truncate (`execution.FollowRotating`, `logs.rotate_size`): the process keeps its descriptor, so Polo copies what it read to `….log.1`, catches up a few times, then truncates. What the process writes between the last catch-up and the truncation (microseconds, at most one burst of a process writing all the time) is lost from the file and from the session logs. A process that reopens its stdout without `O_APPEND` keeps writing at its old offset after the truncation (a sparse file: holes of zeros). Fix: a pipe Polo reads and writes to files itself, with a helper process holding it across restarts of Polo | debt | low | accepted | ✅ |
+
 ### Review notes and the MCP server
 
 | ID | Title | Type | Sev | Status | Ver |

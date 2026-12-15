@@ -134,7 +134,9 @@ func NewApp(options AppOptions) *App {
 	if portRetriever == nil {
 		portRetriever = net.NewPortRetriever(logger)
 	}
-	sessionCommandExecution := background.NewSessionCommandExecution(portRetriever, commandRunner, configuration, applicationStorage, logger)
+	// How the commands left running for the sessions went wrong, with their last lines
+	backgroundExits := storage.NewBackgroundExits(database)
+	sessionCommandExecution := background.NewSessionCommandExecution(portRetriever, commandRunner, configuration, applicationStorage, backgroundExits, logger)
 	// Where sessions run: the commands on this host by default
 	shellRuntime := background.NewShellRuntime(sessionCommandExecution)
 	runtimes := runtime.NewRegistry(shellRuntime)
@@ -207,6 +209,7 @@ func NewApp(options AppOptions) *App {
 	authenticator.WithClientAddress(routingHandler.ClientAddress).WithConfigurationFile(configuration.GlobalFile)
 	restHandler := rest.NewHandler(environment, staticService, routingHandler, proxyHandler, queryService, requestService, graphService, notesService, hub, health, authenticator, logger)
 	restHandler.RegisterConfiguration(configuration, environment.GetExecutableFolder(), applicationBuilder, authenticator, inspector, subApplications)
+	restHandler.RegisterBackgroundExits(backgroundExits)
 	webhooks.NewHandler(configuration.Global.Webhooks, applicationStorage, sessionStorage, mediator, logger).WithTemplates(subApplications.Kick).Register(restHandler.Router)
 	if configuration.Global.MCP.Enabled {
 		mcp.NewHandler(notesService, applicationStorage, authenticator.Enabled).Register(restHandler.Router)
@@ -233,6 +236,7 @@ func NewApp(options AppOptions) *App {
 		CommandRunner:       commandRunner,
 		Events:              hub,
 		Notes:               notesService,
+		BackgroundExits:     backgroundExits,
 		Auth:                authenticator,
 		Folder:              environment.GetExecutableFolder(),
 		SessionsLimit:       sessionsLimit,

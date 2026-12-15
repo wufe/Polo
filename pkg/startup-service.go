@@ -45,6 +45,7 @@ type Startup struct {
 	commandRunner       execution.CommandRunner
 	events              *events.Hub
 	notes               *services.NotesService
+	backgroundExits     *storage.BackgroundExits
 	auth                *auth.Authenticator
 	// folder is Polo's (POLO_CWD, else the executable's): where the setup code is written
 	folder string
@@ -53,7 +54,8 @@ type Startup struct {
 	// subApplications makes the applications of the templates (nil: none)
 	subApplications *services.SubApplications
 	log             logging.Logger
-	// stop ends the background loops (the expiry of the notes)
+	// stop ends the background loops (the expiry of the notes, the tidying of the output of the
+	// background processes)
 	stop chan struct{}
 
 	stopOnce     sync.Once
@@ -89,6 +91,7 @@ type StartupParams struct {
 	CommandRunner       execution.CommandRunner
 	Events              *events.Hub
 	Notes               *services.NotesService
+	BackgroundExits     *storage.BackgroundExits
 	Auth                *auth.Authenticator
 	Folder              string
 	SessionsLimit       *models.SessionsLimit
@@ -135,6 +138,7 @@ func NewStartup(params StartupParams) *Startup {
 		commandRunner:       params.CommandRunner,
 		events:              params.Events,
 		notes:               params.Notes,
+		backgroundExits:     params.BackgroundExits,
 		auth:                params.Auth,
 		folder:              params.Folder,
 		sessionsLimit:       params.SessionsLimit,
@@ -187,6 +191,7 @@ func (s *Startup) Start(options *StartupOptions) {
 	if s.notes != nil {
 		go s.notes.ExpireNotes(s.stop)
 	}
+	go s.tidyBackgroundOutputs()
 	if options.StartDevServer && s.devServer != nil {
 		if err := s.devServer.Start(); err != nil {
 			s.log.Errorf("The Vite dev server did not start: %s", err)
@@ -628,6 +633,38 @@ func (s *Startup) Shutdown(ctx context.Context) {
 	if s.database != nil {
 		if err := s.database.Close(); err != nil {
 			s.log.Warnf("Error while closing the database: %s", err)
+		}
+	}
+}
+
+// backgroundTidyInterval is how often the kept ends of the background processes expire, and the
+// files of their output no session follows any more go
+const backgroundTidyInterval = time.Hour
+
+// tidyBackgroundOutputs removes the kept ends of the background processes past their retention
+// (logs.exit_retention), and the output files of processes no alive session has (see
+// background.SweepBackgroundOutputs): now, then every backgroundTidyInterval until stop is closed
+func (s *Startup) tidyBackgroundOutputs() {
+	for {
+		now := time.Now()
+		if s.backgroundExits != nil {
+			if removed, err := s.backgroundExits.Expire(now); err != nil {
+				s.log.Errorf("Could not expire the kept ends of the background commands: %s", err)
+			} else if removed > 0 {
+				s.log.Debugf("%d kept ends of background commands expired", removed)
+			}
+		}
+		alive := map[string]bool{}
+		for _, session := range s.sesStorage.GetAllAliveSessions() {
+			alive[session.UUID] = true
+		}
+		if removed := background.SweepBackgroundOutputs(s.configuration.Global.SessionsFolder, alive, now); removed > 0 {
+			s.log.Debugf("%d output files of background commands no session has removed", removed)
+		}
+		select {
+		case <-s.stop:
+			return
+		case <-time.After(backgroundTidyInterval):
 		}
 	}
 }

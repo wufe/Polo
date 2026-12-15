@@ -57,6 +57,40 @@ type ApplicationConfiguration struct {
 	// applications of the files)
 	Template string `yaml:"-" json:"template,omitempty"`
 	Folder   string `yaml:"-" json:"folder,omitempty"`
+	// Logs is what Polo keeps of the output of the commands left running (fire_and_forget)
+	Logs LogsConfiguration `yaml:"logs" json:"logs"`
+}
+
+// LogsConfiguration is what Polo keeps of the output of the commands left running for the
+// sessions (fire_and_forget), besides the session logs (the last 10,000 lines, in memory)
+type LogsConfiguration struct {
+	// RotateSize is the size, in MB, past which the file a background command writes its output
+	// into starts over, the part before kept next to it (<file>.1): at most twice this much on
+	// disk per command. Negative: never. Default 5
+	RotateSize int `yaml:"rotate_size" json:"rotateSize"`
+	// ExitLines are how many of its last lines Polo keeps when one ends by itself with a status
+	// other than 0, or is stopped because the session failed its health check (see
+	// BackgroundExit). Negative: none. Default 1000: a Go program that crashes prints why first,
+	// then every goroutine
+	ExitLines int `yaml:"exit_lines" json:"exitLines"`
+	// ExitRetention is how many days Polo keeps them. Default 14
+	ExitRetention int `yaml:"exit_retention" json:"exitRetention"`
+}
+
+// The defaults of LogsConfiguration
+const (
+	DefaultLogsRotateSize    = 5
+	DefaultLogsExitLines     = 1000
+	DefaultLogsExitRetention = 14
+)
+
+// RotateBytes is the size past which the output file of a background command starts over, in
+// bytes (0: never)
+func (l LogsConfiguration) RotateBytes() int64 {
+	if l.RotateSize <= 0 {
+		return 0
+	}
+	return int64(l.RotateSize) << 20
 }
 
 func NewApplicationConfiguration(configuration *ApplicationConfiguration, mutexBuilder utils.MutexBuilder) (*ApplicationConfiguration, error) {
@@ -250,6 +284,15 @@ func NewApplicationConfiguration(configuration *ApplicationConfiguration, mutexB
 	}
 	if configuration.MaxConcurrentSessions == 0 {
 		configuration.MaxConcurrentSessions = 5
+	}
+	if configuration.Logs.RotateSize == 0 {
+		configuration.Logs.RotateSize = DefaultLogsRotateSize
+	}
+	if configuration.Logs.ExitLines == 0 {
+		configuration.Logs.ExitLines = DefaultLogsExitLines
+	}
+	if configuration.Logs.ExitRetention <= 0 {
+		configuration.Logs.ExitRetention = DefaultLogsExitRetention
 	}
 	if configuration.Port.Except == nil {
 		configuration.Port.Except = []int{}

@@ -69,7 +69,27 @@ type Database interface {
 	TouchAPIKey(id string, at time.Time) error
 	// DeleteAPIKeys removes keys of a user: those IDs, or all of them without IDs
 	DeleteAPIKeys(userID string, ids ...string) error
+	// SaveBackgroundExit keeps how a background process of a session ended, with its last lines;
+	// LoadBackgroundExits returns those of an application (of one of its sessions too, when
+	// session is not empty), newest first, at most limit of them, as the JSON they were saved as;
+	// LoadBackgroundExit returns one, nil when there is none; DeleteExpiredBackgroundExits removes
+	// those that expired before a time, and returns how many
+	SaveBackgroundExit(exit BackgroundExitRecord) error
+	LoadBackgroundExits(application string, session string, limit int) ([][]byte, error)
+	LoadBackgroundExit(id string) ([]byte, error)
+	DeleteExpiredBackgroundExits(before time.Time) (int64, error)
 	Close() error
+}
+
+// BackgroundExitRecord is the end of a background process as the database keeps it: the JSON of
+// the models.BackgroundExit, and what it is found and expired by
+type BackgroundExitRecord struct {
+	ID          string
+	Application string
+	Session     string
+	At          time.Time
+	ExpiresAt   time.Time
+	Data        []byte
 }
 
 // APIKeyRecord is an API key as the database keeps it: its hash, and the key sealed (never in
@@ -310,6 +330,18 @@ var migrations = []string{
 		created_at INTEGER NOT NULL
 	);
 	CREATE INDEX note_images_by_note ON note_images (note_id)`,
+	// 7: how the commands left running for the sessions (fire_and_forget) ended when they went
+	// wrong, with their last lines (the JSON of a models.BackgroundExit), until they expire
+	`CREATE TABLE background_exits (
+		id TEXT PRIMARY KEY,
+		application TEXT NOT NULL,
+		session TEXT NOT NULL,
+		data BLOB NOT NULL,
+		at INTEGER NOT NULL,
+		expires_at INTEGER NOT NULL
+	);
+	CREATE INDEX background_exits_by_application ON background_exits (application, at);
+	CREATE INDEX background_exits_by_expiry ON background_exits (expires_at)`,
 }
 
 // migrate runs the migrations the database has not had, each with its version in a transaction
@@ -436,6 +468,51 @@ func (d *sqliteDatabase) DeleteExpiredNotes(openBefore time.Time, resolvedBefore
 	// Their images
 	_, err = d.db.Exec(`DELETE FROM note_images WHERE note_id NOT IN (SELECT id FROM notes)`)
 	return removed, err
+}
+
+func (d *sqliteDatabase) SaveBackgroundExit(exit BackgroundExitRecord) error {
+	_, err := d.db.Exec(`INSERT INTO background_exits (id, application, session, data, at, expires_at) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT(id) DO UPDATE SET data = excluded.data, expires_at = excluded.expires_at`,
+		exit.ID, exit.Application, exit.Session, exit.Data, exit.At.UnixNano(), exit.ExpiresAt.UnixNano())
+	return err
+}
+
+func (d *sqliteDatabase) LoadBackgroundExits(application string, session string, limit int) ([][]byte, error) {
+	query, args := `SELECT data FROM background_exits WHERE application = ?`, []interface{}{application}
+	if session != "" {
+		query, args = query+` AND session = ?`, append(args, session)
+	}
+	rows, err := d.db.Query(query+` ORDER BY at DESC, rowid DESC LIMIT ?`, append(args, limit)...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	exits := [][]byte{}
+	for rows.Next() {
+		var data []byte
+		if err := rows.Scan(&data); err != nil {
+			return nil, err
+		}
+		exits = append(exits, data)
+	}
+	return exits, rows.Err()
+}
+
+func (d *sqliteDatabase) LoadBackgroundExit(id string) ([]byte, error) {
+	var data []byte
+	err := d.db.QueryRow(`SELECT data FROM background_exits WHERE id = ?`, id).Scan(&data)
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	return data, err
+}
+
+func (d *sqliteDatabase) DeleteExpiredBackgroundExits(before time.Time) (int64, error) {
+	result, err := d.db.Exec(`DELETE FROM background_exits WHERE expires_at < ?`, before.UnixNano())
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected()
 }
 
 func (d *sqliteDatabase) DeleteNote(id string) error {

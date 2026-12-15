@@ -69,6 +69,8 @@ func (w *SessionHealthcheckWorker) startHealthchecking(session *models.Session) 
 		interval := intervalFromSeconds(healthcheck.RetryInterval)
 
 		retryCount := 0
+		// why the last probe failed, at the end of the lines that say it did
+		failure := ""
 
 		time.Sleep(interval)
 
@@ -93,8 +95,10 @@ func (w *SessionHealthcheckWorker) startHealthchecking(session *models.Session) 
 			} else {
 				healthy, err = sessionRuntime.Probe(context.Background(), session, target)
 			}
+			failure = ""
 			if err != nil {
 				w.log.Debugf("Healthcheck of session %s: %s", session.UUID, err.Error())
+				failure = ": " + err.Error()
 			}
 			if !healthy {
 				retryCount++
@@ -118,7 +122,7 @@ func (w *SessionHealthcheckWorker) startHealthchecking(session *models.Session) 
 						session.SetKillReason(models.KillReasonHealthcheckFailed)
 					}
 
-					session.LogError([]byte("Session healthcheck failed. Destroying session"))
+					session.LogError([]byte("Session healthcheck failed. Destroying session" + failure))
 					w.mediator.DestroySession.Enqueue(session, nil)
 					w.sessions.Remove(session)
 					session.GetEventBus().PublishEvent(models.SessionEventTypeHealthcheckFailed, session)
@@ -126,7 +130,7 @@ func (w *SessionHealthcheckWorker) startHealthchecking(session *models.Session) 
 					return
 				}
 
-				session.LogError([]byte(fmt.Sprintf("[%d/%d] Session healthcheck failed. Retrying in %.2f seconds", retryCount, maxRetries, healthcheck.RetryInterval)))
+				session.LogError([]byte(fmt.Sprintf("[%d/%d] Session healthcheck failed. Retrying in %.2f seconds%s", retryCount, maxRetries, healthcheck.RetryInterval, failure)))
 			} else {
 				status := session.GetStatus()
 				if status == models.SessionStatusStarting {

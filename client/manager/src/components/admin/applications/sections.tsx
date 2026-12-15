@@ -44,6 +44,11 @@ export const health: ISectionDefinition[] = [
         { path: 'max_concurrent_sessions', label: 'Alive sessions', kind: 'num', def: 5, help: 'Of this application.' },
         { path: 'recycle.inactivity_timeout', label: 'Stop when unused for', kind: 'num', def: 3600, unit: 's', help: 'Watched branches never stop. A negative value turns it off.' },
     ] },
+    { title: 'Logs', note: 'The output of the commands left running (fire_and_forget), kept in a file next to the session', fields: [
+        { path: 'logs.rotate_size', label: 'Start the file over at', kind: 'num', def: 5, unit: 'MB', help: 'The part before is kept next to it, so at most twice this on disk. Taken at once. -1: never.' },
+        { path: 'logs.exit_lines', label: 'Lines kept when one fails', kind: 'num', def: 1000, help: 'Its last lines (and where a Go crash began), when it exits by itself with a status other than 0 or is stopped by the health check. -1: none.' },
+        { path: 'logs.exit_retention', label: 'Kept for', kind: 'num', def: 14, unit: 'days' },
+    ] },
 ];
 export const requests: ISectionDefinition[] = [
     { title: 'Requests', note: 'What the session gets', fields: [

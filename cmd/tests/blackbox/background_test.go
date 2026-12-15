@@ -233,3 +233,160 @@ func TestASessionWhoseServerIsGoneStartsAgain(t *testing.T) {
 		t.Fatalf("alive sessions = %v", alive)
 	}
 }
+
+var testappPID = regexp.MustCompile(`listening on 127\.0\.0\.1:\d+ \(pid (\d+)`)
+
+// A server that dies by itself (a Go program crashing: SIGABRT dumps its goroutines, exit status
+// 2): Polo says how in the session's log, keeps its last lines (logs.exit_lines) and serves them;
+// after a restart of Polo too, which is not its parent any more then (its shell writes the code)
+func TestTheLastLinesOfAServerThatDiesAreKept(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "a server that died left only 'Background command exited', its output deleted")
+	_, testapp := polotest.Binaries(t)
+	repo := polotest.NewRepository(t, map[string]string{"build.sh": polotest.BuildScript})
+	polo := polotest.Start(t, func(port int, home string) string {
+		return polotest.GlobalConfiguration(port, home) + fmt.Sprintf(`applications:
+  - name: app
+    remote: %s
+    is_default: true
+    target: http://127.0.0.1:{{port}}
+    healthcheck:
+      url: /health
+      retry_interval: 0.5
+      max_retries: 20
+    startup:
+      timeout: 60
+      retries: 3
+    logs:
+      exit_lines: 40
+    commands:
+      start:
+        - command: ./build.sh
+        - command: %s -port {{port}} -label {{name}} -ppid %d
+          fire_and_forget: true
+`, repo.Path, testapp, os.Getpid())
+	})
+	e := &env{t: t, polo: polo, repo: repo, testapp: testapp}
+	e.waitForApp("app")
+	uuid := e.createSession("main", "app")["uuid"].(string)
+
+	// The pid of the server running, once it is not the one given
+	serverPID := func(not int) int {
+		pid := 0
+		polotest.Eventually(t, 60*time.Second, "a running server", func() bool {
+			s := e.sessionByCheckout("main")
+			if s == nil || s["status"] != "started" {
+				return false
+			}
+			for _, message := range e.sessionLogs(s["uuid"].(string)) {
+				if match := testappPID.FindStringSubmatch(message); match != nil {
+					pid, _ = strconv.Atoi(match[1])
+				}
+			}
+			return pid != 0 && pid != not && syscall.Kill(pid, 0) == nil
+		})
+		return pid
+	}
+	// The ends kept of the application, newest first, once there are count of them
+	exits := func(count int) []interface{} {
+		var list []interface{}
+		polotest.Eventually(t, 30*time.Second, fmt.Sprintf("%d ends kept", count), func() bool {
+			r := e.polo.Get("/_polo_/api/application/app/exits")
+			if r.StatusCode != http.StatusOK {
+				t.Fatalf("exits: %d %s", r.StatusCode, r.Body)
+			}
+			list = asArray(t, result(t, r))
+			return len(list) >= count
+		})
+		return list
+	}
+	check := func(summary map[string]interface{}) {
+		t.Helper()
+		if summary["status"] != "exit status 2" || summary["reason"] != "exited" || summary["session"] != uuid || summary["checkout"] != "main" {
+			t.Fatalf("kept %v", summary)
+		}
+		if _, ok := summary["lines"]; ok || summary["lineCount"].(float64) < 1 {
+			t.Fatalf("the list gives the lines: %v", summary)
+		}
+		r := e.polo.Get("/_polo_/api/exits/" + summary["id"].(string))
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("exit: %d %s", r.StatusCode, r.Body)
+		}
+		lines := asArray(t, asObject(t, result(t, r))["lines"])
+		text := fmt.Sprint(lines...)
+		// Go prints why first (SIGABRT: abort), then every goroutine and the registers, more than
+		// 40 lines: the beginning of the crash is kept with its end
+		if len(lines) > 40 || !strings.Contains(text, "SIGABRT: abort") || !strings.Contains(text, "goroutine") || !strings.Contains(text, "lines left out") {
+			t.Fatalf("kept %d lines: %v", len(lines), lines)
+		}
+	}
+
+	// It crashes while Polo is its parent
+	pid := serverPID(0)
+	syscall.Kill(pid, syscall.SIGABRT)
+	check(asObject(t, exits(1)[0]))
+	if !e.logsContain(uuid, "exited by itself: exit status 2") {
+		t.Fatalf("the session log does not say how it ended: %v", e.sessionLogs(uuid))
+	}
+
+	// Polo restarts, the server started again crashes: its shell said how
+	pid = serverPID(pid)
+	polo.Restart()
+	e.waitForApp("app")
+	e.waitForStatus(uuid, "started")
+	syscall.Kill(pid, syscall.SIGABRT)
+	check(asObject(t, exits(2)[0]))
+
+	if r := e.polo.Get("/_polo_/api/exits/none"); r.StatusCode != http.StatusNotFound {
+		t.Fatalf("an unknown end: %d", r.StatusCode)
+	}
+}
+
+func TestWhatRanWhenTheHealthcheckGaveUpIsKept(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "a server that never answered was stopped without a word on what it was doing")
+	repo := polotest.NewRepository(t, map[string]string{"README.md": "never answers"})
+	polo := polotest.Start(t, func(port int, home string) string {
+		return polotest.GlobalConfiguration(port, home) + fmt.Sprintf(`applications:
+  - name: app
+    remote: %s
+    is_default: true
+    target: http://127.0.0.1:{{port}}
+    healthcheck:
+      url: /health
+      retry_interval: 0.5
+      max_retries: 3
+    startup:
+      timeout: 60
+    commands:
+      start:
+        - command: sleep 297
+          fire_and_forget: true
+`, repo.Path)
+	})
+	e := &env{t: t, polo: polo, repo: repo}
+	e.waitForApp("app")
+	uuid := e.createSession("main", "app")["uuid"].(string)
+
+	var exit map[string]interface{}
+	polotest.Eventually(t, 60*time.Second, "the end kept", func() bool {
+		r := e.polo.Get("/_polo_/api/application/app/exits")
+		if r.StatusCode != http.StatusOK {
+			t.Fatalf("exits: %d %s", r.StatusCode, r.Body)
+		}
+		list := asArray(t, result(t, r))
+		if len(list) == 0 {
+			return false
+		}
+		exit = asObject(t, list[0])
+		return true
+	})
+	if exit["reason"] != "healthcheck_failed" || exit["session"] != uuid || exit["lineCount"].(float64) != 0 {
+		t.Fatalf("kept %v", exit)
+	}
+	// The command itself, not the shell Polo runs it in
+	processes := fmt.Sprint(asArray(t, exit["processes"])...)
+	if !strings.Contains(processes, ": sleep 297") || strings.Contains(processes, "status=$?") {
+		t.Fatalf("what ran: %v", exit["processes"])
+	}
+}
