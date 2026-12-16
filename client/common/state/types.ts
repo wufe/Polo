@@ -163,6 +163,27 @@ export interface ISessionStatus {
     replacedBy: string;
     awaitingConfirmation?: boolean;
     pendingReplacement?  : string;
+    /** What the session replacing this one does (the helper shows it: helper.activity) */
+    activity?: ISessionActivity;
+}
+
+/**
+ * ISessionActivity is what the session replacing another does: building (its start commands),
+ * starting (its health check), switching (the other stops first), waiting (for a builder to
+ * switch to it), live (it serves) or failed
+ */
+export interface ISessionActivity {
+    kind: 'building' | 'starting' | 'switching' | 'waiting' | 'live' | 'failed';
+    /** Its UUID, for who may watch it */
+    session?: string;
+    commitID: string;
+    commitMessage?: string;
+    /** Seconds since it started */
+    seconds: number;
+    /** The start command it runs (who may watch it): the step-th of steps, its program */
+    step?: number;
+    steps?: number;
+    command?: string;
 }
 
 export interface IManagerConfiguration {

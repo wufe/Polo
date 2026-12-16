@@ -11,6 +11,7 @@ import { ReviewLayer, TSelection } from '../review/review-layer';
 import { useNotes } from '../review/use-notes';
 import { CommitMessage, Peek, usePeek } from './commit-message';
 import { usePendingSwitch } from './use-pending-switch';
+import { busyKinds, THelperActivityMode, useActivity } from './use-activity';
 
 type TView = 'collapsed' | 'menu' | 'confirm';
 
@@ -19,6 +20,8 @@ type TProps = {
     placement: TPlacement;
     /** Its Logs leads to the build page: for who may watch the session */
     logs: boolean;
+    /** What it shows of the session replacing this one (helper.activity) */
+    activityMode: THelperActivityMode;
 }
 
 // Under five minutes left, the ring and the timer turn red, and the dock stays out
@@ -26,6 +29,26 @@ const expiringSeconds = 300;
 
 // The ring around the mark: r = 12.5 in a 28px box
 const ringLength = 2 * Math.PI * 12.5;
+
+// A new commit that is live says so for 10 seconds; its ring stays green until the reload
+const liveLine = 10000;
+
+// A failure of the new commit, once seen (its Logs, the menu), unfolds no more in this tab
+const seenFailureKey = 'polo-helper-seen-failure';
+const loadSeenFailure = () => {
+    try {
+        return sessionStorage.getItem(seenFailureKey) ?? '';
+    } catch {
+        return '';
+    }
+};
+const saveSeenFailure = (commitID: string) => {
+    try {
+        sessionStorage.setItem(seenFailureKey, commitID);
+    } catch {
+        // It unfolds again at the next page
+    }
+};
 
 const formatTime = (seconds: number) => {
     const h = Math.floor(seconds / 3600), m = Math.floor((seconds % 3600) / 60), s = seconds % 60;
@@ -69,7 +92,7 @@ const saveReviewing = (reviewing: boolean) => {
  * Its Review leaves notes on the elements of the page (design: Polo Review Notes): a coding
  * agent reads them through Polo's MCP server.
  */
-export const HelperSession = ({ session, placement: initial, logs }: TProps) => {
+export const HelperSession = ({ session, placement: initial, logs, activityMode }: TProps) => {
     const [view, setView] = useState<TView>('collapsed');
     const [hidden, setHidden] = useState(loadHidden);
     const [reviewing, setReviewing] = useState(loadReviewing);
@@ -91,6 +114,26 @@ export const HelperSession = ({ session, placement: initial, logs }: TProps) => 
     // the ring breathes, and the menu offers the switch
     const pending = usePendingSwitch(session.uuid, notes.canWrite);
     const [switching, setSwitching] = useState(false);
+    // What the session replacing this one does (helper.activity, design: Polo badge: session
+    // activity): the bloom ring turns while it builds, starts or switches, and with expand the
+    // dot unfolds by itself with a line saying it
+    const { activity: act, seconds: actSeconds } = useActivity(session.uuid, activityMode);
+    const busy = !!act && busyKinds.includes(act.kind);
+    const actKey = act ? `${act.kind}:${act.commitID}` : '';
+    const [folded, setFolded] = useState('');
+    const [seenFailure, setSeenFailure] = useState(loadSeenFailure);
+    useEffect(() => {
+        if (act?.kind !== 'live') return;
+        const timeout = setTimeout(() => setFolded(actKey), liveLine);
+        return () => clearTimeout(timeout);
+    }, [actKey]);
+    const failureSeen = act?.kind === 'failed' && seenFailure === act.commitID;
+    const seeFailure = () => {
+        if (act?.kind !== 'failed') return;
+        saveSeenFailure(act.commitID);
+        setSeenFailure(act.commitID);
+    };
+    const unfolded = !!act && activityMode === 'expand' && folded !== actKey && !failureSeen;
     const [copied, setCopied] = useState<'link' | 'perma' | null>(null);
     const copyTimeout = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     const copy = useClipboard();
@@ -208,7 +251,9 @@ export const HelperSession = ({ session, placement: initial, logs }: TProps) => 
     const timer = expires && <span className={`time ${expiring ? '--expiring' : ''}`} title="Time left">{time}</span>;
     const top = placement.y === 'top';
     const classes = ['helper', placement.x === 'right' && '--right', top && '--top', dragging && '--dragging',
-        reviewMode && '--reviewing', pending && '--pending', (open || expiring || dragging || reviewMode) && '--expanded'].filter(Boolean).join(' ');
+        reviewMode && '--reviewing', (pending || act?.kind === 'waiting') && '--pending', busy && '--busy',
+        act?.kind === 'live' && '--live', act?.kind === 'failed' && '--failed',
+        (open || expiring || dragging || reviewMode || unfolded) && '--expanded'].filter(Boolean).join(' ');
 
     if (hidden) {
         return <div ref={ref} className={classes}>
@@ -229,15 +274,50 @@ export const HelperSession = ({ session, placement: initial, logs }: TProps) => 
     const ring = <span className="dot">
         <svg className="ring" viewBox="0 0 28 28" aria-hidden="true">
             <circle className="track" cx="14" cy="14" r="12.5" />
-            {expires && <circle className="left" cx="14" cy="14" r="12.5"
+            {expires && !busy && <circle className="left" cx="14" cy="14" r="12.5"
                 strokeDasharray={ringLength} strokeDashoffset={(ringLength * (1 - left)).toFixed(2)} />}
         </svg>
-        <PoloMark width={15} />
+        {/* The bloom ring: a comet of light around the mark, its haze, its spark, an aura */}
+        {busy && <span className="bloom" aria-hidden="true"><i className="aura" /><i className="haze" /><i className="arc" /><i className="orbit"><b /></i></span>}
+        <PoloMark width={15} className="mark" />
         {/* Outside review, the dot keeps the count of the open notes */}
         {!reviewMode && notes.available && openCount > 0 && <span className="badge" aria-label={`${openCount} open notes`}>{openCount}</span>}
     </span>;
 
+    const commit = act ? act.commitID.slice(0, 7) : '';
+    const actTime = <span className="time">{formatTime(actSeconds)}</span>;
+    const say = act && <span className="say" title={act.commitMessage || undefined}>
+        {act.kind === 'building' && <>Building <b className="commit">{commit}</b>
+            {act.command && act.steps ? <span className="step">{act.command} {act.step}/{act.steps}</span> : null}{actTime}</>}
+        {act.kind === 'starting' && <>Starting <b className="commit">{commit}</b>{actTime}</>}
+        {act.kind === 'switching' && <>Switching to <b className="commit">{commit}</b>{actTime}</>}
+        {act.kind === 'waiting' && <><b className="commit">{commit}</b> is built</>}
+        {act.kind === 'live' && <><b className="commit">{commit}</b> is live</>}
+        {act.kind === 'failed' && <><b className="commit">{commit}</b> failed</>}
+    </span>;
+    const action: { label: string; tone: string; go: () => void; disabled?: boolean } | null = !act ? null
+        : act.kind === 'waiting' && pending ? { label: switching ? 'Switching…' : 'Switch', tone: '--bloom', go: switchTo, disabled: switching }
+        : act.kind === 'live' ? { label: 'Reload', tone: '', go: () => location.reload() }
+        : act.kind === 'failed' && logs && act.session ? { label: 'Logs', tone: '--warn', go: () => {
+            seeFailure();
+            location.href = `/_polo_/session/failing/${act.session}`;
+        } }
+        : null;
+    const spoken = !act ? '' : {
+        building: `Polo is building ${commit}`,
+        starting: `Polo is starting ${commit}`,
+        switching: `Polo is switching to ${commit}`,
+        waiting: `${commit} is built and waits for a switch`,
+        live: `${commit} is live: reload the page to open it`,
+        failed: `${commit} failed to start`,
+    }[act.kind];
+    const toggle = () => {
+        seeFailure();
+        setView(open ? 'collapsed' : 'menu');
+    };
+
     return <><div ref={ref} className={classes}>
+        <span className="sr-only" role="status">{spoken}</span>
         {reviewMode && notesOpen && <NotesPanel notes={notes} located={located} session={session}
             current={selection && 'note' in selection ? selection.note : null} open={id => setSelection({ note: id })} />}
         {open && <Peek peek={peek} />}
@@ -285,6 +365,18 @@ export const HelperSession = ({ session, placement: initial, logs }: TProps) => 
                     </button>
                     <button className="stop" onClick={() => review(false)} title="Stop reviewing · Esc or Alt+Shift+R" aria-label="Stop reviewing"><Icon name="close" /></button>
                 </span>
+            </div>
+            // Something replaces the session: the line says what, away from the corner, and its
+            // action (Switch, Reload, Logs) sits at its end, out of the dot's button
+            : act ? <div className={`dock --activity ${open ? '--open' : ''} ${expiring ? '--expiring' : ''}`}>
+                <button className="dock-main" {...handle} onClick={toggle} aria-expanded={open}
+                    aria-label={open ? 'Close the Polo session helper' : 'Open the Polo session helper'} title="Polo session · drag to move">
+                    {ring}
+                    <span className="more">{say}</span>
+                </button>
+                {action && <span className="more-action">
+                    <button className={`act-button ${action.tone}`} onClick={action.go} disabled={action.disabled}>{action.label}</button>
+                </span>}
             </div>
             // The dot: the mark in the ring of the time left; the branch and the time unfold away from the corner
             : <button className={`dock ${open ? '--open' : ''} ${expiring ? '--expiring' : ''}`} {...handle}

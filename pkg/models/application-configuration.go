@@ -198,7 +198,9 @@ func NewApplicationConfiguration(configuration *ApplicationConfiguration, mutexB
 			validOnly = append(validOnly, pattern)
 		}
 		configuration.Branches[i].Helper.Injection.Only = validOnly
+		configuration.Branches[i].Helper.Activity = normalizeHelperActivity(branch.Helper.Activity, prefix+".helper", warn)
 	}
+	configuration.Helper.Activity = normalizeHelperActivity(configuration.Helper.Activity, "application.helper", warn)
 	if configuration.Fetch.Interval <= 0 {
 		configuration.Fetch.Interval = 60
 	}
@@ -350,6 +352,9 @@ func (a *ApplicationConfiguration) OverrideWith(override SharedConfiguration) {
 	}
 	if len(override.Helper.Injection.Only) > 0 {
 		a.Helper.Injection.Only = override.Helper.Injection.Only
+	}
+	if override.Helper.Activity != "" {
+		a.Helper.Activity = override.Helper.Activity
 	}
 	if len(override.Forwards) > 0 {
 		a.Forwards = override.Forwards
@@ -544,6 +549,40 @@ type Fetch struct {
 type Helper struct {
 	Position  HelperPosition  `json:"position"`
 	Injection HelperInjection `json:"injection"`
+	// Activity is what the helper shows while a new commit of the session's branch builds,
+	// starts or waits to replace it: off (unset), ring or expand
+	Activity HelperActivity `json:"activity"`
+}
+
+// HelperActivity is what the helper shows while the session that replaces its own builds,
+// starts or waits: nothing more than before (off), a ring of light around its mark (ring), or
+// the ring and a line saying what happens, unfolded by itself (expand)
+type HelperActivity string
+
+const (
+	HelperActivityOff    HelperActivity = "off"
+	HelperActivityRing   HelperActivity = "ring"
+	HelperActivityExpand HelperActivity = "expand"
+)
+
+// Mode is the activity the helper shows: off when unset
+func (a HelperActivity) Mode() HelperActivity {
+	switch a {
+	case HelperActivityRing, HelperActivityExpand:
+		return a
+	}
+	return HelperActivityOff
+}
+
+// normalizeHelperActivity keeps a known value of helper.activity, and leaves another out
+// with a warning (off, as v1)
+func normalizeHelperActivity(value HelperActivity, location string, warn func(string, ...interface{})) HelperActivity {
+	switch value {
+	case "", HelperActivityOff, HelperActivityRing, HelperActivityExpand:
+		return value
+	}
+	warn("%s.activity is %q: off, ring or expand (ignored)", location, string(value))
+	return ""
 }
 
 type HelperInjection struct {

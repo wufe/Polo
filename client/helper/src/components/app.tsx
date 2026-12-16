@@ -8,12 +8,15 @@ import { HelperStatusContext } from './contexts';
 import { HelperOverlay } from './overlay/helper-overlay';
 import { HelperStatusProvider } from './status/helper-status-provider';
 import { loadPlacement, placeHost, TPlacement } from './placement';
+import { readActivityMode, THelperActivityMode } from './session/use-activity';
 
 type TProps = {
     session: IAPISession | null;
     placement: TPlacement;
     /** Its Logs leads to the build page: for who may watch the session */
     logs: boolean;
+    /** What it shows of the session replacing this one (helper.activity) */
+    activity: THelperActivityMode;
 }
 export const App = (props: TProps) => {
 
@@ -33,7 +36,7 @@ export const App = (props: TProps) => {
         <HelperStatusContext.Consumer>
             {({ helperStatus }) => <HelperOverlay helperStatus={helperStatus} />}
         </HelperStatusContext.Consumer>
-        <HelperSession session={props.session} placement={props.placement} logs={props.logs} />
+        <HelperSession session={props.session} placement={props.placement} logs={props.logs} activityMode={props.activity} />
     </HelperStatusProvider>
 };
 
@@ -72,7 +75,8 @@ const mount = (host: HTMLElement) => {
     const container = document.createElement('div');
     shadow.append(style, container);
     const root = createRoot(container);
-    root.render(<App session={session} placement={placement} logs={host.getAttribute('data-logs') !== 'false'} />);
+    root.render(<App session={session} placement={placement} logs={host.getAttribute('data-logs') !== 'false'}
+        activity={readActivityMode(host.getAttribute('data-activity'))} />);
     return root;
 };
 
@@ -92,6 +96,7 @@ setInterval(() =>
         helper.setAttribute('data-pos-x', mountedOn?.getAttribute('data-pos-x') ?? 'left');
         helper.setAttribute('data-pos-y', mountedOn?.getAttribute('data-pos-y') ?? 'bottom');
         helper.setAttribute('data-logs', mountedOn?.getAttribute('data-logs') ?? 'true');
+        helper.setAttribute('data-activity', mountedOn?.getAttribute('data-activity') ?? 'off');
         document.body.prepend(helper);
 
         mountedOn = helper;

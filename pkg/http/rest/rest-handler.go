@@ -200,9 +200,20 @@ func (h *Handler) getSessionStatus(query *services.QueryService) httprouter.Hand
 	return func(w http.ResponseWriter, r *http.Request, p httprouter.Params) {
 		uuid := p.ByName("uuid")
 		age, err := query.GetSessionStatus(uuid)
-		if application, checkout, _ := h.place(uuid); !auth.Can(r, application, checkout, auth.Build) {
+		application, checkout, _ := h.place(uuid)
+		if !auth.Can(r, application, checkout, auth.Build) {
 			// Who may not switch: the session waiting to replace theirs is not theirs to know
 			age.PendingReplacement = ""
+		}
+		// What replaces the session is for its helper; its build (the session, the command it
+		// runs) for who may watch it
+		if age.Activity != nil {
+			if !auth.Can(r, application, checkout, auth.Helper) {
+				age.Activity = nil
+			} else if !auth.Can(r, application, checkout, auth.Watch) {
+				age.Activity.Session = ""
+				age.Activity.Step, age.Activity.Steps, age.Activity.Command = 0, 0, ""
+			}
 		}
 
 		var c []byte

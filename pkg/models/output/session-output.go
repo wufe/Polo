@@ -61,4 +61,26 @@ type SessionStatus struct {
 	AwaitingConfirmation bool `json:"awaitingConfirmation,omitempty"`
 	// PendingReplacement is the session waiting for a confirmation to replace this one
 	PendingReplacement string `json:"pendingReplacement,omitempty"`
+	// Activity is what the session replacing this one does (the helper shows it): none when
+	// nothing replaces it
+	Activity *SessionActivity `json:"activity,omitempty"`
+}
+
+// SessionActivity is what the session replacing another does, for the helper of the other:
+// building (its start commands), starting (its health check), switching (the other stops
+// first: recycle.replace stop_first), waiting (for a builder to switch to it: confirm), live
+// (it serves) or failed
+type SessionActivity struct {
+	Kind string `json:"kind"`
+	// Session is its UUID (for who may watch it: its build page)
+	Session       string `json:"session,omitempty"`
+	CommitID      string `json:"commitID"`
+	CommitMessage string `json:"commitMessage,omitempty"`
+	// Seconds since it started
+	Seconds int `json:"seconds"`
+	// Step is the start command it runs, the Step-th of Steps; Command its program (who may
+	// watch it)
+	Step    int    `json:"step,omitempty"`
+	Steps   int    `json:"steps,omitempty"`
+	Command string `json:"command,omitempty"`
 }

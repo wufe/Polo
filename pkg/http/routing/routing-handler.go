@@ -378,6 +378,7 @@ func (h *Handler) buildSessionEnhancerProxy(session *models.Session) proxy.Build
 			director(r)
 			if pages(r) {
 				applicationConditions(version(r), r.Header)
+				pageEncoding(r.Header)
 			}
 		}
 		reverseProxy.ModifyResponse = func(r *http.Response) error {
@@ -424,7 +425,7 @@ func (h *Handler) buildSessionEnhancerProxy(session *models.Session) proxy.Build
 				data = data.WithoutRuntime()
 			}
 			// Its Logs opens the build page: for who may watch the session
-			helper := renderHelper(h.static.GetSessionHelperContent(), data, conf.Helper.Position, mayOnSession(r.Request, session, auth.Watch))
+			helper := renderHelper(h.static.GetSessionHelperContent(), data, conf.Helper, mayOnSession(r.Request, session, auth.Watch))
 			page := injectHelper(string(body), helper, conf.Helper.Injection.Always, conf.CompiledHelperInjectionPatterns(), r.Request.URL.Path)
 			if page != string(body) {
 				// The application's validators are of the page without the helper
@@ -461,9 +462,10 @@ func gunzip(data []byte) ([]byte, error) {
 	return io.ReadAll(reader)
 }
 
-// renderHelper fills the helper template with the session (as base64 JSON), its position and
-// whether it leads to the build log (logs)
-func renderHelper(template string, session output.Session, position models.HelperPosition, logs bool) string {
+// renderHelper fills the helper template with the session (as base64 JSON), its position, what
+// it shows of the session replacing this one (helper.activity) and whether it leads to the
+// build log (logs)
+func renderHelper(template string, session output.Session, conf models.Helper, logs bool) string {
 	serializedSession, err := json.Marshal(session)
 	if err != nil {
 		serializedSession = []byte(`{}`)
@@ -471,11 +473,46 @@ func renderHelper(template string, session output.Session, position models.Helpe
 	// The JSON travels as base64, so it is not escaped any further: escaped backslashes
 	// used to be doubled here, so a backslash in a commit message (C:\path) came out as two
 	helper := strings.ReplaceAll(template, "%%currentSession%%", base64.StdEncoding.EncodeToString(serializedSession))
-	positionX, positionY := position.GetStyle()
+	positionX, positionY := conf.Position.GetStyle()
 	helper = strings.ReplaceAll(helper, "SESSION_HELPER_X", positionX)
 	helper = strings.ReplaceAll(helper, "SESSION_HELPER_Y", positionY)
+	helper = strings.ReplaceAll(helper, "SESSION_HELPER_ACTIVITY", string(conf.Activity.Mode()))
 	helper = strings.ReplaceAll(helper, "SESSION_HELPER_LOGS", strconv.FormatBool(logs))
 	return helper
+}
+
+// pageEncoding asks the application for a page Polo can read to add the helper: gzip (which
+// it decodes and encodes again) when the browser takes it, else no encoding. A page in another
+// encoding (br, zstd) used to pass through without the helper, its <body> out of sight
+func pageEncoding(header http.Header) {
+	if acceptsGzip(header.Get("Accept-Encoding")) {
+		header.Set("Accept-Encoding", "gzip")
+	} else {
+		header.Del("Accept-Encoding")
+	}
+}
+
+// acceptsGzip tells whether an Accept-Encoding takes gzip: named, or *, without q=0
+func acceptsGzip(accept string) bool {
+	for _, part := range strings.Split(accept, ",") {
+		coding, params, _ := strings.Cut(strings.TrimSpace(part), ";")
+		coding = strings.ToLower(strings.TrimSpace(coding))
+		if coding != "gzip" && coding != "x-gzip" && coding != "*" {
+			continue
+		}
+		q := 1.0
+		for _, param := range strings.Split(params, ";") {
+			if name, value, ok := strings.Cut(strings.TrimSpace(param), "="); ok && strings.EqualFold(strings.TrimSpace(name), "q") {
+				if parsed, err := strconv.ParseFloat(strings.TrimSpace(value), 64); err == nil {
+					q = parsed
+				}
+			}
+		}
+		if q > 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // injectHelper inserts helper right after the <body> tag of page.

@@ -3,6 +3,7 @@ package services
 import (
 	"sort"
 	"strings"
+	"time"
 
 	integrations_output_models "github.com/wufe/polo/pkg/integrations/models/output"
 	"github.com/wufe/polo/pkg/logging"
@@ -64,7 +65,11 @@ func (s *QueryService) GetSessionStatus(uuid string) (output.SessionStatus, erro
 	if session == nil {
 		return output.SessionStatus{}, ErrSessionNotFound
 	}
-	return models.MapSessionStatus(session), nil
+	status := models.MapSessionStatus(session)
+	// What the session that replaces it does (the helper shows it: helper.activity)
+	last := s.sessionStorage.GetLastByCheckout(session.ApplicationName, session.Checkout)
+	status.Activity = models.MapSessionActivity(session, last, time.Now())
+	return status, nil
 }
 
 func (s *QueryService) GetSessionIntegrationsStatus(uuid string) (*integrations_output_models.Session, error) {

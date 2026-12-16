@@ -43,6 +43,7 @@ func runCommands(ctx context.Context, commands SessionCommandExecution, session 
 				return err
 			}
 		}
+		session.NoteStep(i+1, len(list), command.Command)
 		if err := commands.ExecCommand(ctx, &command, session); err != nil {
 			if !command.ContinueOnError {
 				return err

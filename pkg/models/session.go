@@ -144,7 +144,9 @@ type Session struct {
 	replaces   []*Session
 	replacedBy *Session
 	// heldBy is the held session waiting to replace this one (recycle.replace: confirm)
-	heldBy                 *Session
+	heldBy *Session
+	// progress is where the session is while it starts, for the helper of the one it replaces
+	progress               *sessionProgress
 	diagnostics            []DiagnosticsData
 	bus                    *SessionLifetimeEventBus
 	log                    logging.Logger
@@ -294,6 +296,12 @@ func newSession(
 	}
 	session.createdAt = session.clock.Now()
 	session.killReason = KillReasonNone
+	// Each attempt starts again from the beginning
+	if session.progress == nil {
+		session.progress = &sessionProgress{}
+	} else {
+		session.progress.reset()
+	}
 	session.Context = NewContextStore(mutexBuilder)
 	if session.Application != nil {
 		session.configuration = session.getMatchingConfiguration()

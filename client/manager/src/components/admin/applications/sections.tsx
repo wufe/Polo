@@ -66,6 +66,9 @@ export const requests: ISectionDefinition[] = [
 export const helper: ISectionDefinition = { title: 'Helper', note: 'Injected into the HTML pages of the sessions', fields: [
     { path: 'helper.position', label: 'Position', kind: 'choice', def: 'bottom-left',
         options: [['bottom-left', 'Bottom left'], ['bottom-right', 'Bottom right'], ['top-left', 'Top left'], ['top-right', 'Top right']] },
+    { path: 'helper.activity', label: 'Activity', kind: 'choice', def: 'off',
+        options: [['off', 'Off'], ['ring', 'Ring only'], ['expand', 'Expand: the ring and a line']],
+        help: 'What the helper shows while a new commit of the branch builds, starts or waits to be switched to: nothing more, a ring of light around its dot (the line on hover), or the ring and a line that unfolds by itself.' },
     { path: 'helper.injection.always', label: 'Into fragments too', kind: 'bool', def: false, help: 'HTML responses without a <body>, wrapped in one. Pages with a <body> always get it.' },
     { path: 'helper.injection.only', label: 'Fragments of these paths', kind: 'lines', def: [], example: '^/partials/', help: 'The same, only where the path matches one of these regexes, one a line.' },
 ] };

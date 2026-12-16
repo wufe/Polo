@@ -42,11 +42,15 @@ func TestInjectHelper(t *testing.T) {
 // Regression: escaped backslashes were doubled in the session JSON before it was base64-encoded,
 // so a backslash in a commit message came out as two (S5)
 func TestRenderHelperEmbedsTheSessionAsJSON(t *testing.T) {
-	template := `<div data-pos-x="SESSION_HELPER_X" data-pos-y="SESSION_HELPER_Y" data-logs="SESSION_HELPER_LOGS"></div><script>JSON.parse(atob(` + "`%%currentSession%%`" + `))</script>`
+	template := `<div data-pos-x="SESSION_HELPER_X" data-pos-y="SESSION_HELPER_Y" data-activity="SESSION_HELPER_ACTIVITY" data-logs="SESSION_HELPER_LOGS"></div><script>JSON.parse(atob(` + "`%%currentSession%%`" + `))</script>`
 	session := output.Session{UUID: "u", CommitMessage: "Fix \"quotes\", C:\\path and ünïcødé\n"}
-	helper := renderHelper(template, session, models.HelperPosition("top-right"), false)
-	if !strings.Contains(helper, `data-pos-x="right" data-pos-y="top" data-logs="false"`) {
-		t.Fatalf("position or logs not applied: %s", helper)
+	helper := renderHelper(template, session, models.Helper{Position: "top-right", Activity: models.HelperActivityExpand}, false)
+	if !strings.Contains(helper, `data-pos-x="right" data-pos-y="top" data-activity="expand" data-logs="false"`) {
+		t.Fatalf("position, activity or logs not applied: %s", helper)
+	}
+	// Unset, the helper shows no activity, as before helper.activity
+	if unset := renderHelper(template, session, models.Helper{}, true); !strings.Contains(unset, `data-activity="off"`) {
+		t.Fatalf("an unset activity is not off: %s", unset)
 	}
 	encoded := regexp.MustCompile("atob\\(`([^`]*)`\\)").FindStringSubmatch(helper)[1]
 	decoded, err := base64.StdEncoding.DecodeString(encoded)
@@ -81,6 +85,29 @@ func TestGunzip(t *testing.T) {
 	data.ReadFrom(zipped)
 	if got, _ := gunzip(data.Bytes()); string(got) != "<body>page</body>" {
 		t.Fatalf("round trip = %q", got)
+	}
+}
+
+// Regression: a page the application sent in Brotli (dev.verve.bminds.io: a browser takes br
+// first) passed through without the helper, Polo decoding gzip only
+func TestPagesAreAskedInAnEncodingPoloReads(t *testing.T) {
+	cases := []struct{ accept, want string }{
+		{"gzip, deflate, br, zstd", "gzip"},
+		{"br;q=1.0, gzip;q=0.8", "gzip"},
+		{"br, *", "gzip"},
+		{"br, zstd", ""},
+		{"gzip;q=0, br", ""},
+		{"", ""},
+	}
+	for _, c := range cases {
+		header := http.Header{}
+		if c.accept != "" {
+			header.Set("Accept-Encoding", c.accept)
+		}
+		pageEncoding(header)
+		if got := header.Get("Accept-Encoding"); got != c.want {
+			t.Errorf("Accept-Encoding %q: asked %q, want %q", c.accept, got, c.want)
+		}
 	}
 }
 

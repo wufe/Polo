@@ -196,6 +196,8 @@ who may read the note (visitors too: `visitorNoteImage`), and sent by `get_note`
 an open note a year after its last change, a resolved one 180 days after its resolution (checked every six
 hours, `NotesService.ExpireNotes`, started by `Startup`).
 
+The helper's activity (`helper.activity`: `off`, the default, `ring` or `expand`; design: Polo badge: session activity) says what the session replacing the page's does: the status of its session carries it (`activity`, `models.MapSessionActivity`: building, starting, switching, waiting, live, failed, from the replacement's progress, `session-progress.go`, which its event bus and `runCommands` note), the helper polls it (`use-activity.ts`) and turns the bloom ring around its dot (`.bloom` in `helper.css`, CSS only), unfolding the line by itself with `expand`. Pages that get the helper are asked in gzip or no encoding (`pageEncoding`): Polo decodes gzip only, and a page in Brotli passed through without the helper.
+
 `vite build` writes into `pkg/services/static/`, which is embedded and served by `StaticService`. Keep `pkg/services/static/.gitkeep` committed: `//go:embed static/*` needs at least one file to compile on a fresh clone (the build writes it back after emptying the folder).
 
 ## Tech Debt

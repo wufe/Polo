@@ -199,6 +199,7 @@ func (c *RepositoryConfiguration) normalize(folder string, warn func(string, ...
 		validOnly = append(validOnly, pattern)
 	}
 	c.Helper.Injection.Only = validOnly
+	c.Helper.Activity = normalizeHelperActivity(c.Helper.Activity, "helper", warn)
 	if c.Warmup != nil {
 		if c.Warmup.RetryInterval == 0 {
 			c.Warmup.RetryInterval = 5

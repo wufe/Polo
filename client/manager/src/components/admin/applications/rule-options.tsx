@@ -53,6 +53,7 @@ const sections: Partial<Record<TArea, ISectionDefinition[]>> = {
 };
 const helperOfRule = section('Helper', undefined, [
     field('helper.position'),
+    field('helper.activity'),
     field('helper.injection.always', 'Only On changes something: a rule cannot turn it off.'),
     field('helper.injection.only'),
 ]);

@@ -10,6 +10,7 @@
 //	/health            200 "ok" (500 with -unhealthy)
 //	/echo              JSON describing the request (method, path, query, host, headers)
 //	/gzip.html         a gzip-encoded HTML page
+//	/negotiated.html   an HTML page in the encoding asked for: br (fake bytes) first, then gzip
 //	/plain.txt         a text/plain response
 //	/status/<code>     an empty response with that status code
 //	/ws                a WebSocket: its first message is the label, then it sends back each message
@@ -124,6 +125,25 @@ func main() {
 		gz := gzip.NewWriter(w)
 		defer gz.Close()
 		gz.Write([]byte(page(r.URL.Path)))
+	})
+	// Like a server that compresses with Brotli whenever the browser takes it (dev.verve.bminds.io):
+	// the bytes are not real Brotli, nobody can read them, Polo included
+	mux.HandleFunc("/negotiated.html", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Header().Set("Vary", "Accept-Encoding")
+		accept := r.Header.Get("Accept-Encoding")
+		switch {
+		case strings.Contains(accept, "br"):
+			w.Header().Set("Content-Encoding", "br")
+			w.Write([]byte("\x1b\x03not really brotli"))
+		case strings.Contains(accept, "gzip"):
+			w.Header().Set("Content-Encoding", "gzip")
+			gz := gzip.NewWriter(w)
+			defer gz.Close()
+			gz.Write([]byte(page(r.URL.Path)))
+		default:
+			w.Write([]byte(page(r.URL.Path)))
+		}
 	})
 	mux.HandleFunc("/plain.txt", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain")

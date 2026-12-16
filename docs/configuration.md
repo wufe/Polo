@@ -403,6 +403,7 @@ forwards:
 | Option | Type | Default | What it does |
 |---|---|---|---|
 | `helper.position` | string | `bottom-left` | `bottom-left`, `bottom-right`, `top-left` or `top-right`. |
+| `helper.activity` | string | `off` | What the helper shows while the session that replaces its own (a new commit of a watched branch, or a session asked for with `recycle.replace: stop_first` or `confirm`) builds, starts, waits to be switched to, serves or fails. `off`: nothing more than before. `ring`: a ring of light turns around its dot, and hovering it shows a line saying what happens (`Building 5e8518a 0:42`, `Switching to 5e8518a`, `5e8518a is live`…). `expand`: the ring, and the line unfolds by itself, with a button when there is something to do: Switch (`confirm`, for builders), Reload (the new commit serves), Logs (it failed, for who may `watch`). The program the build runs and its step show on hover to who may `watch`. Another value is ignored with a warning. |
 | `helper.injection.always` | bool | `false` | Also injects the helper into HTML responses that have no `<body>` tag (fragments), wrapping them in one. Pages with a `<body>` always get it. |
 | `helper.injection.only` | list of regexes | | The same, only for the paths that match one of these. An invalid regex is skipped with a warning. |
 
@@ -855,7 +856,7 @@ matches:
 |---|---|
 | `host`, `remote`, `target`, `preserve_host`, `disable_terminal_prompt`, `recurse_submodules`, `repository_configuration` | when set |
 | `roles` | role by role |
-| `helper.position`, `helper.injection.only` | when set |
+| `helper.position`, `helper.activity`, `helper.injection.only` | when set |
 | `helper.injection.always` | only when `true` (a branch cannot turn it off) |
 | `forwards` | the whole list, when not empty (an invalid forward of a branch is skipped with a warning) |
 | `headers.add`, `.set`, `.replace`, `.del` | each list, when not empty |

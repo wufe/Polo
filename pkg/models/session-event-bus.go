@@ -60,6 +60,10 @@ func (b *SessionLifetimeEventBus) GetChan() <-chan SessionBuildEvent {
 // PublishEvent never blocks: when nobody reads the channel and it is full, the oldest
 // event makes room (it used to empty half of it, losing recent events)
 func (b *SessionLifetimeEventBus) PublishEvent(eventType SessionEventType, session *Session) {
+	if session != nil {
+		// The helper of the session it replaces says where it is
+		session.noteEvent(eventType)
+	}
 	event := SessionBuildEvent{EventType: eventType, Session: session}
 	b.Lock()
 	hub := b.hub
