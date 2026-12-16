@@ -119,6 +119,7 @@ export const HelperSession = ({ session, placement: initial, logs, activityMode 
     // dot unfolds by itself with a line saying it
     const { activity: act, seconds: actSeconds } = useActivity(session.uuid, activityMode);
     const busy = !!act && busyKinds.includes(act.kind);
+    const settled = act?.kind === 'live' || act?.kind === 'failed';
     const actKey = act ? `${act.kind}:${act.commitID}` : '';
     const [folded, setFolded] = useState('');
     const [seenFailure, setSeenFailure] = useState(loadSeenFailure);
@@ -279,6 +280,8 @@ export const HelperSession = ({ session, placement: initial, logs, activityMode 
         </svg>
         {/* The bloom ring: a comet of light around the mark, its haze, its spark, an aura */}
         {busy && <span className="bloom" aria-hidden="true"><i className="aura" /><i className="haze" /><i className="arc" /><i className="orbit"><b /></i></span>}
+        {/* Live or failed: a whole ring of its colour, in bloom */}
+        {settled && <span className="bloom --settled" aria-hidden="true"><i className="aura" /><i className="haze" /><i className="arc" /></span>}
         <PoloMark width={15} className="mark" />
         {/* Outside review, the dot keeps the count of the open notes */}
         {!reviewMode && notes.available && openCount > 0 && <span className="badge" aria-label={`${openCount} open notes`}>{openCount}</span>}

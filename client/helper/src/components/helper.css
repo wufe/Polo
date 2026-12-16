@@ -314,10 +314,18 @@ button {
     border-color: color-mix(in srgb, var(--bloom) 30%, rgba(255, 255, 255, 0.1));
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22), 0 0 26px -4px color-mix(in srgb, var(--bloom) 45%, transparent);
 }
-.helper.--live .ring .track { stroke: var(--ok); }
-.helper.--failed .ring .track { stroke: var(--warn); }
+/* Live and failed: a whole ring of the state's colour, in bloom (the same haze, an aura around
+   it); nothing turns: it is done */
+.helper.--live { --state: #9ae4aa; }
+.helper.--failed { --state: #ec6755; }
+.helper.--live .ring .track, .helper.--failed .ring .track { stroke: transparent; }
+.helper.--live .dock, .helper.--failed .dock {
+    border-color: color-mix(in srgb, var(--state) 34%, rgba(255, 255, 255, 0.1));
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22), 0 0 26px -4px color-mix(in srgb, var(--state) 50%, transparent);
+}
 .mark { position: relative; }
 .helper.--busy .mark { filter: drop-shadow(0 0 3px color-mix(in srgb, var(--bloom) 85%, transparent)); }
+.helper.--live .mark, .helper.--failed .mark { filter: drop-shadow(0 0 3px color-mix(in srgb, var(--state) 85%, transparent)); }
 .bloom { position: absolute; inset: 0; pointer-events: none; animation: helper-drift 6s ease-in-out infinite; }
 .bloom i, .bloom b { position: absolute; border-radius: 50%; }
 .bloom .aura {
@@ -351,12 +359,34 @@ button {
     background: #fff;
     box-shadow: 0 0 4px 1px #fff, 0 0 10px 3px var(--bloom), 0 0 20px 7px color-mix(in srgb, var(--bloom) 40%, transparent);
 }
+.bloom.--settled { animation: none; }
+.bloom.--settled .arc, .bloom.--settled .haze {
+    --state-hi: color-mix(in srgb, var(--state) 72%, #fff);
+    background: conic-gradient(from 210deg, var(--state), var(--state-hi) 22%, var(--state) 48%, var(--state-hi) 76%, var(--state));
+    animation: none;
+}
+/* The light spills outwards: the dot stays dark, the mark sharp */
+.bloom.--settled .haze {
+    inset: -7px;
+    filter: blur(6px);
+    opacity: 0.9;
+    -webkit-mask: radial-gradient(farthest-side, transparent 54%, #000 64%, #000 72%, transparent);
+    mask: radial-gradient(farthest-side, transparent 54%, #000 64%, #000 72%, transparent);
+}
+.bloom.--settled .aura {
+    inset: -14px;
+    background: radial-gradient(closest-side, transparent 40%, color-mix(in srgb, var(--state) 55%, transparent) 50%, color-mix(in srgb, var(--state) 16%, transparent) 74%, transparent);
+    opacity: 0.5;
+    animation: helper-breathe 3.2s ease-in-out infinite;
+}
+@keyframes helper-breathe { 50% { transform: scale(1.18); opacity: 0.75; } }
 @keyframes helper-spin { to { transform: rotate(360deg); } }
 @keyframes helper-aura { 50% { transform: scale(1.2); opacity: 0.65; } }
 @keyframes helper-drift { 50% { filter: hue-rotate(-28deg); } }
 @media (prefers-reduced-motion: reduce) {
     .bloom, .bloom .arc, .bloom .haze, .bloom .orbit { animation: none; }
     .bloom .aura { animation-duration: 3.6s; }
+    .bloom.--settled .aura { animation-duration: 4.8s; }
 }
 
 /* The dock while something replaces the session: the dot and the line in one button, the
@@ -377,11 +407,12 @@ button {
 .dock:focus-within .more { max-width: 320px; padding-right: 10px; opacity: 1; }
 .helper:hover .dock.--activity .more, .helper.--expanded .dock.--activity .more { max-width: 320px; }
 .helper.--right .dock:focus-within .more { padding-right: 0; padding-left: 10px; }
-.say { display: flex; align-items: center; gap: 6px; min-width: 0; padding-left: 4px; font-size: 13px; font-weight: 600; }
-.helper.--right .say { padding-left: 0; padding-right: 4px; }
+/* Away from the ring, and its bloom */
+.say { display: flex; align-items: center; gap: 6px; min-width: 0; padding-left: 10px; font-size: 13px; font-weight: 600; }
+.helper.--right .say { padding-left: 0; padding-right: 10px; }
 .say .commit { font-family: var(--mono); font-size: 11px; font-weight: 500; color: #cdc8ff; }
 .helper.--failed .say, .helper.--failed .say .commit { color: #f2b8ae; }
-.helper.--live .say .commit { color: var(--ok); }
+.helper.--live .say .commit { color: var(--state); }
 .say .time { font-family: var(--mono); font-size: 11px; font-weight: 400; color: var(--muted); }
 /* The start command, hovered */
 .say .step {
