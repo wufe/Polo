@@ -112,3 +112,66 @@ func TestTheHelperGetsIntoPagesTheApplicationWouldSendInBrotli(t *testing.T) {
 	}
 	mustContain(t, "the page of a browser taking br only", body, `id="polo-session-helper"`, "<h1>")
 }
+
+// Visitors whose role has helper (not watch) follow the switch too: the status of the session of
+// their page still answers once the new commit stopped it (recycle.replace: stop_first), and
+// their helper says when the new one serves, instead of building on until they reload. Without
+// watch, it names neither the new session nor what it runs
+func TestVisitorsFollowTheSwitchOfTheirSession(t *testing.T) {
+	t.Parallel()
+	fixedSince(t, "helper.activity is new in v2")
+	e := startEnv(t, envOptions{auth: []string{"Authorization", "Bearer " + builderToken}, globalExtra: []string{
+		"auth:",
+		"  cookie_secret: test-cookie-secret-0123456789abcdef",
+		"  tokens:",
+		"    - name: ci",
+		"      token: " + builderToken,
+	}, apps: func(remote string) []polotest.App {
+		return []polotest.App{{Name: "app", Remote: remote, IsDefault: true,
+			ExtraCommands:       []string{"sleep 4"},
+			StartHealthchecking: true,
+			Extra:               "recycle:\n  replace: stop_first\nhelper:\n  activity: expand\nroles:\n  anonymous: [use, helper]\n" + watchedMain}}
+	}})
+	old := e.startedSession("main", "")["uuid"].(string)
+	if page := e.polo.Get("/_polo_/", e.auth...); len(page.Body) > 0 {
+		if r := e.polo.Get("/page", "Accept", "text/html"); r.StatusCode != http.StatusOK || !hasHelper(string(r.Body)) || !strings.Contains(string(r.Body), `data-activity="expand"`) {
+			t.Fatalf("a visitor's page: %d, helper %v", r.StatusCode, hasHelper(string(r.Body)))
+		}
+	}
+	// What the visitor's helper asks for: the status of the session of its page
+	lastCode := 0
+	visitor := func() object {
+		r := e.polo.Get("/_polo_/api/session/" + old + "/status")
+		lastCode = r.StatusCode
+		if r.StatusCode != http.StatusOK {
+			return nil
+		}
+		return asObject(t, result(t, r))
+	}
+	activity := func() map[string]interface{} {
+		a, _ := visitor()["activity"].(map[string]interface{})
+		return a
+	}
+	if s := visitor(); s == nil || s["activity"] != nil {
+		t.Fatalf("the visitor's status before a new commit: %d %v", lastCode, s)
+	}
+
+	commit := e.repo.Commit("main", "Second commit", map[string]string{"second.txt": "2"})
+	var building map[string]interface{}
+	polotest.Eventually(t, 60*time.Second, "the visitor's helper to say that the new commit builds", func() bool {
+		building = activity()
+		return building != nil && building["kind"] == "building" && building["commitID"] == commit
+	})
+	for _, key := range []string{"session", "step", "steps", "command"} {
+		if _, found := building[key]; found {
+			t.Fatalf("a visitor who may not watch gets the %s of the build: %v", key, building)
+		}
+	}
+	polotest.Eventually(t, 60*time.Second, "the visitor's helper to say that the new commit serves", func() bool {
+		a := activity()
+		return a != nil && a["kind"] == "live" && a["commitID"] == commit
+	})
+	if s := visitor(); s == nil || s["status"] == "started" {
+		t.Fatalf("the session of the visitor's page after the switch: %d %v", lastCode, s)
+	}
+}

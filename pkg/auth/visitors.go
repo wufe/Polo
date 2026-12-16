@@ -11,7 +11,7 @@ import (
 // get what their roles say (capabilities.go: nothing by default); of Polo itself only what goes
 // with those capabilities: following a session (watch: its build page, the log of its start, its
 // health check, its failure; with helper too, the build log of a running session, the helper's
-// Logs), its helper (helper: the status of its session, its exit),
+// Logs), its helper (helper: the status of its session, stopped too, its exit),
 // its notes and their images (read_notes), opening it (use: tracking it), and starting or stopping sessions (build:
 // the handlers check the application). Everything else asks for a sign-in. Of the logs they get
 // the build only, unless logs; of the session not where it runs (output.Session.WithoutRuntime).
@@ -86,8 +86,10 @@ func (a *Authenticator) visitorMay(r *http.Request) bool {
 			return watch && status == models.SessionStatusStartFailed
 		}
 		if match := visitorStatusAPI.FindStringSubmatch(path); match != nil {
-			status, helper := may(match[1], Helper)
-			return helper && status.IsAlive()
+			// Also once it stopped: the helper of a page whose session a new commit replaced
+			// (recycle.replace: stop_first) follows the switch there, until the new one serves
+			_, helper := may(match[1], Helper)
+			return helper
 		}
 		if match := visitorNotesAPI.FindStringSubmatch(path); match != nil {
 			_, read := may(match[1], ReadNotes)

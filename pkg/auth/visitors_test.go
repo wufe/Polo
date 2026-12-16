@@ -92,9 +92,16 @@ func TestVisitorsMayOnlyWatchSessionsStart(t *testing.T) {
 // The helper gives visitors the status of their session and its exit; its Logs (the build page)
 // needs watch too
 func TestTheHelperCapabilityLetsVisitorsUseTheHelper(t *testing.T) {
-	const running = "00000000-0000-0000-0000-000000000004"
+	const (
+		running = "00000000-0000-0000-0000-000000000004"
+		// Replaced by a new commit (stop_first): the helper of its page follows the switch
+		stopping = "00000000-0000-0000-0000-000000000005"
+		stopped  = "00000000-0000-0000-0000-000000000006"
+	)
+	statuses := map[string]models.SessionStatus{running: models.SessionStatusStarted, stopping: models.SessionStatusStopping, stopped: models.SessionStatusStopped}
 	lookup := func(uuid string) (models.SessionStatus, string, string, bool) {
-		return models.SessionStatusStarted, "app", "main", uuid == running
+		status, found := statuses[uuid]
+		return status, "app", "main", found
 	}
 	conf := models.AuthConfiguration{Tokens: []models.AuthToken{{Name: "ci", Token: "0123456789abcdef0123"}}, Roles: models.Roles{"anonymous": {"use"}}}
 	without := newTestAuthenticator(t, conf).WithSessions(lookup)
@@ -105,9 +112,13 @@ func TestTheHelperCapabilityLetsVisitorsUseTheHelper(t *testing.T) {
 		want         bool
 	}{
 		{"GET", "/_polo_/api/session/" + running + "/status", true},
+		{"GET", "/_polo_/api/session/" + stopping + "/status", true},
+		{"GET", "/_polo_/api/session/" + stopped + "/status", true},
 		{"DELETE", "/_polo_/api/session/<none>/track", true},
 		{"GET", "/_polo_/api/session/00000000-0000-0000-0000-000000000099/status", false},
 		{"DELETE", "/_polo_/api/session/" + running, false}, // stopping it is for builders
+		{"POST", "/_polo_/api/session/" + stopped + "/track", false},
+		{"GET", "/_polo_/api/session/" + stopped + "/logs/<none>", false},
 		// Its Logs is the build page: watch
 		{"GET", "/_polo_/session/" + running + "/logs/page", false},
 		{"GET", "/_polo_/api/session/" + running + "/logs/<none>", false},
